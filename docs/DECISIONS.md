@@ -25,3 +25,5 @@
 - 011 用凭据绑定 tenant 和 character，raw 与 actor 各有凭据。客户端 _actor.characterId 若出现则必须与绑定值一致，缺省仍可查当前凭据对应角色。_actor.userId 不用于认证。
 - 012 原文时间暂只接受 13 位整数并保留原值。批次按内容摘要去重，消息按来源、角色、内容、时间去重。同一时间同一内容的真实重复消息会合并，待 NJJ 消息 ID 明确后升级索引。
 - 013 独立 /data/blackbox SQLite 卷，SQLite 在线备份，恢复只在停止应用后进行。Probe 保持独立。
+
+- 014 · 2026-12-13。0.2.2 的容器 CMD 去除 Python 的 -I，保留 -u 输出。Python -I 会移除脚本目录，导致同目录 blackbox 包无法导入。部署 ZIP 的 Docker 构建上下文为解压后的 blackbox_memory 目录。

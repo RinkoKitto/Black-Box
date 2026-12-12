@@ -3,4 +3,4 @@ WORKDIR /opt/blackbox
 COPY blackbox /opt/blackbox/blackbox
 COPY run.py /opt/blackbox/run.py
 EXPOSE 18764
-CMD ["python", "-IBu", "run.py"]
+CMD ["python", "-u", "run.py"]

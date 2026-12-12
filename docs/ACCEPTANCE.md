@@ -29,3 +29,8 @@
 ## Phase 02 本地验收
 
 虚构消息入库、重复批次写入零条、重启仍可读取、主动记录的搜索与阅读、跨角色及 raw/actor 权限、SQLite 备份恢复通过 Python 自动测试。H618 ARM64 构建、NJJ 实际上传、CORS/超时和磁盘故障处理留待设备验收。同时间同来源同内容的真实重复消息当前可能合并，未来待消息 ID 验证后处理。
+
+
+## 0.2.2 安装修复
+
+原 ZIP 内有完整 blackbox Python 包，Dockerfile COPY 指向该目录。Work 无 Docker/Podman，无法直接检查 H618 生成的镜像层。新增解压构建目录测试，验证 WORKDIR、COPY 目标和普通 Python 模式的 import。H618 需要重建镜像后检查容器的实际目录与 ready 日志。
