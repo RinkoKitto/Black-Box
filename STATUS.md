@@ -1,9 +1,5 @@
 # 项目状态 · 2026-12-12
 
-Phase 00 已验收。GitHub 私有仓库 [RinkoKitto/Black-Box](https://github.com/RinkoKitto/Black-Box)，首次提交 aecfed2 已与远端核对。
+Phase 01 用户报告 H618 安装并连接成功，MCP 版本和原文、召回、主动工具的参数见 [调查](docs/NJJ_INTEGRATION.md)。尚未确认消息 ID、重试与 13 位时间单位。
 
-Phase 01 探针 0.1.0、部署文件、协议调查及手机操作单已准备。Work Linux x86_64，Python 3.12.16。9 项自动化检查和独立 MCP 客户端回环抽查通过。见 [验收](docs/ACCEPTANCE.md)。
-
-**设备验证未完成**。没有连接 Windows、H618 或 NJJ，未检查健康应用配置。未获得 NJJ 版本与完整写入协议，未实际构建 ARM64 镜像。截图支持界面结论，不能确认自动调用载荷、注入及重试。
-
-下一步只做隔离测试角色的连线与发现。未接触真实历史、收费模型或现有服务。无正式记忆存储、索引、Dream 或切换。
+Phase 02 最小 SQLite 内核已实现。Work 本地测试覆盖写入、同批重试、重启、隔离、备份与恢复。HAOS 包已生成，真机部署和 NJJ 请求验收待执行。没有导入真实聊天、模型或 Dream。当前探针独立存在。下一步在测试角色上安装 Black Box Memory 并验证此前未知字段。

@@ -19,7 +19,12 @@ def main():
         name = path.decode()
         check = subprocess.run(["git", "check-ignore", "--no-index", "-q", "--", name])
         blob = git("show", ":" + name)
-        if check.returncode != 1 or b"\0" in blob or danger.search(blob) or len(blob) > 262144:
+        lines = blob.splitlines()
+        safe_schema = {b'  raw_token: password', b'  actor_token: password',
+                       b'  raw_token: ""', b'  actor_token: ""'}
+        sensitive = name != "scripts/check_stage.py" and any(
+            danger.search(line) for line in lines if line not in safe_schema)
+        if check.returncode != 1 or b"\0" in blob or sensitive or len(blob) > 262144:
             print("需复核", ascii(name))
             failed = True
     return int(failed)

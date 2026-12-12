@@ -40,3 +40,9 @@ read_memory 接受 id。record_memory 接受 text。probe_raw 和 probe_summary 
 只向标准输出写结构，HAOS 可能留存应用日志。utc 是到达时间，slot 是凭据分区。shape 保留常用字段和类型，未知键显示 ?序号，只看前 20 键、前两项和六层。10/13 位时间只标长度，不推定单位。count_fields 只记 1 至 100 的整数条数。registered 表示是否已声明，工具名限已配置名称和固定词表组合，其他显示 unknown。仅用无敏感内容的工具名。auth_denied 和 origin_denied 不带值。
 
 call_tag 是分区、工具和参数用启动时随机密钥生成的短标记，重复只说明载荷可能相同。arguments_actor_tag、params_actor_tag、meta_actor_tag 对应三个位置的 _actor。启动后才可同批比较，重启失效。标签不能认证身份。看不到未列名的键、头部注入及原始值，不能由缺少标签断言客户端没发。禁止为排查开启原文日志。
+
+## 2026-12-12 真机测试归档（用户报告）
+
+用户通过 Windows Samba 安装 Probe 0.1.0 至 H618 HAOS，局域网服务 `http://192.168.0.112:18763/mcp` 启动成功。NJJ 标准 MCP、Bearer、跳过 Worker proxy 连通。仅软糯糯测试角色与虚构对话。用户报告初始化请求 2025-03-26，tools/list、tools/call、自动及主动 search_memory、主动 read_memory(id)、record_memory(text)、原文 ingest_raw 成功调用。自动查询同时传 query、question、limit、top_k、n_results，开启身份注入有 _actor.characterId。原文 messages 各含 role/content/timestamp，另有 source、顶层 timestamp、_actor.userId、_actor.characterId 及一个尚未辨明的整数参数。时间戳显示 13 位。503 时聊天继续。上述属于用户报告的设备观察，未由本工作环境直接读取抓包。
+
+尚未确定该整数键、实际 role 值、消息唯一 ID、批次数量、时间戳单位、失败重试与补传。自动总结 save_memory 和删除 delete_memory 暂缓。Phase 02 仅接受上述已观察字段并要求服务端凭据绑定身份。自动查询缺少 _actor 时依靠凭据绑定角色。上传原文凭据与主动工具凭据分开。
