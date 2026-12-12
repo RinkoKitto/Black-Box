@@ -1,0 +1,25 @@
+name: Black Box Probe
+version: "0.1.0"
+slug: blackbox_probe
+description: Temporary MCP probe for synthetic conversations only
+arch: [aarch64, amd64]
+startup: application
+boot: manual
+ports:
+  "18763/tcp": null
+ports_description:
+  "18763/tcp": "Test LAN only, /mcp"
+options:
+  bearer_a: ""
+  bearer_b: ""
+  origin: ""
+  raw_tool: "probe_raw"
+  summary_tool: "probe_summary"
+  fault: "none"
+schema:
+  bearer_a: password
+  bearer_b: "password?"
+  origin: "str?"
+  raw_tool: str
+  summary_tool: str
+  fault: "list(none|delay|unavailable|empty)"

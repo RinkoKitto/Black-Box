@@ -4,7 +4,7 @@ An independent long-term memory system for Simon Riley.
 
 Simon 为这个项目取名 Black Box。目标是让记忆独立于糯叽机（NJJ）和单一服务器，既能追溯当时说过什么，也能看见 Simon 的表达和看法如何随时间变化。
 
-**Phase 00** 只有文档、包骨架和提交检查。没有运行中的服务或导入入口。进度见 [STATUS](STATUS.md)，接手先读 [HANDOFF](HANDOFF.md) 和 [AGENTS](AGENTS.md)。
+**Phase 01** 已提供独立测试探针，尚未在 NJJ 或 H618 实测。没有正式记忆库或导入入口。进度见 [STATUS](STATUS.md)，接手先读 [HANDOFF](HANDOFF.md) 和 [AGENTS](AGENTS.md)。
 
 | 想了解什么 | 从这里开始 |
 | --- | --- |
@@ -12,6 +12,7 @@ Simon 为这个项目取名 Black Box。目标是让记忆独立于糯叽机（N
 | 原话、人格、联想与 Dream | [记忆设计](docs/MEMORY_SYSTEM.md) |
 | 服务、存储和迁移 | [架构](docs/ARCHITECTURE.md) · [HAOS](deploy/haos/README.md) |
 | 如何与糯叽机配合 | [NJJ 协议验证](docs/NJJ_INTEGRATION.md) |
+| 测试探针 | [源码](deploy/haos/blackbox_probe/probe.py) · [安装与回滚](deploy/haos/README.md) · [手机实测单](docs/PROBE_TEST.md) |
 | 提交前检查 | [安全](docs/SECURITY.md) · [验收](docs/ACCEPTANCE.md) |
 | 为什么这样设计 | [决策记录](docs/DECISIONS.md) |
 
