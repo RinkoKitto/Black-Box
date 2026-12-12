@@ -1,0 +1,9 @@
+[project]
+name = "blackbox-simon"
+version = "0.0.0"
+description = "An independent long-term memory system for Simon Riley."
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["src"]
