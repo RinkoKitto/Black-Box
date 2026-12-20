@@ -1,6 +1,7 @@
 name: Black Box Memory
-version: "0.2.2"
+version: "0.2.3"
 slug: blackbox_memory
+description: "Black Box 独立长期记忆服务，提供 MCP 记忆检索、读取、主动记录与原文存储。"
 arch: [aarch64, amd64]
 startup: application
 boot: manual

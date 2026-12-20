@@ -1,4 +1,4 @@
-# Black Box Memory 0.2.2 测试安装
+# Black Box Memory 0.2.3 测试安装
 
 Samba ZIP 解压得到 blackbox_memory 目录，复制到 HAOS 的 本机 /addons 下（或该 HAOS 实例识别的本地应用目录），独立于 blackbox_probe。刷新本地应用、安装后填独立的 raw_token 与 actor_token，每个至少 32 位随机字符。tenant 与 character 为测试专用标识，character 必须与 NJJ _actor.characterId 一致。NJJ 原文模块使用 raw_token，测试角色的主动工具模块使用 actor_token。NJJ 自动召回可能使用同一模块凭据，建议给测试角色的记忆模式配置 actor_token，上传原文另建仅限该角色的模块。不得把 raw_token 开放给角色主动调用。
 
@@ -8,4 +8,4 @@ Samba ZIP 解压得到 blackbox_memory 目录，复制到 HAOS 的 本机 /addon
 
 备份脚本在仓库 `scripts/backup_memory.py`。在有 Python 的可信设备读取本应用数据副本后执行 `PYTHONPATH=src python scripts/backup_memory.py backup memory.sqlite archive.sqlite`。恢复时确保应用停止，目标文件不存在，再执行 `PYTHONPATH=src python scripts/backup_memory.py restore memory.sqlite archive.sqlite`。脚本检查 SQLite 完整性。备份路径存仓库外，避免传播私人原文。
 
-此 ZIP 包内含 `config.yaml`、`Dockerfile`、`run.py` 和 `blackbox/` 源码。Supervisor 构建需要获取 Python 官方多架构镜像。本版仅在 Work 用解压后的构建上下文模拟 Docker COPY，并从目标工作目录验证导入。Work 尚无 Docker/Podman，H618 镜像内部结构需由安装日志或盒子上的容器检查补充确认。
+此 ZIP 包内含 `config.yaml`、`Dockerfile`、`run.py` 和 `blackbox/` 源码。Supervisor 构建需要获取 Python 官方多架构镜像。H618 已运行原版 0.2.3，主机端口 18764 已映射。此处本地候选未部署。恢复使用全新目标，保持应用停止，保留旧库和备份。
