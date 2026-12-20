@@ -8,12 +8,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def ignored(paths):
     result = subprocess.run(
-        ["git", "check-ignore", "--no-index", "--stdin"],
-        cwd=ROOT, input="\n".join(paths) + "\n", text=True, capture_output=True,
+        ["git", "check-ignore", "--no-index", "-z", "--stdin"],
+        cwd=ROOT, input=("\0".join(paths) + "\0").encode(), capture_output=True,
     )
     if result.returncode not in (0, 1):
         raise RuntimeError(result.stderr)
-    return set(result.stdout.splitlines())
+    return set(filter(None, result.stdout.decode().split("\0")))
 
 
 class PrivacyTests(unittest.TestCase):
