@@ -26,6 +26,7 @@ class RetryProbe(Probe):
         self.lock = threading.Lock()
         self.actor, self.marker = actor, marker
         self.first = None
+        self.unseen = set()
         self.started = time.monotonic()
         super().__init__(address, dict(bearer_a=credential, raw_tool="ingest_raw"))
         self.RequestHandlerClass = RetryHandler
@@ -85,6 +86,7 @@ class RetryProbe(Probe):
                         self.emit("waiting_for_marker")
                         return
                     self.first = data
+                    self.unseen = set(index(data))
                     self.fault = "unavailable"
                     self.emit("first_503", count=len(data["messages"]),
                               fields=sorted(compare(data, data)["fields"]))
@@ -94,7 +96,9 @@ class RetryProbe(Probe):
                     except ValueError:
                         self.emit("no_overlap_or_source_changed")
                         return
-                    self.emit("overlap", **report)
+                    self.unseen.difference_update(index(data))
+                    self.emit("overlap", **report, first_not_seen_again=len(self.unseen),
+                              first_seen_again=len(self.first["messages"])-len(self.unseen))
             except PermissionError:
                 self.local.reject = True
                 self.emit("actor_denied")
