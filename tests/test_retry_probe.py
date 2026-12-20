@@ -1,0 +1,64 @@
+import contextlib
+import io
+import json
+import secrets
+import sys
+import threading
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from retry_probe import RetryProbe
+from test_phase02_http import Client, STAMP
+
+
+class RetryHTTP(unittest.TestCase):
+    def setUp(self):
+        self.cred = secrets.token_hex(16)
+        self.log = io.StringIO()
+        self.enterContext(contextlib.redirect_stdout(self.log))
+        self.app = self.enterContext(RetryProbe(("127.0.0.1", 0), self.cred, "test-A", "demo-79"))
+        t = threading.Thread(target=self.app.serve_forever, daemon=True)
+        t.start()
+        self.addCleanup(t.join)
+        self.addCleanup(self.app.shutdown)
+        self.client = Client(self.app.server_port, self.cred)
+        self.first = dict(role="user", timestamp=STAMP, content="demo-79", messageId="value-17")
+        self.second = dict(self.first, timestamp=STAMP+1, content="response", messageId="value-16")
+
+    def send(self, rows, status=200, actor="test-A"):
+        args = dict(messages=rows, _actor=dict(characterId=actor), sessionId="test-session")
+        self.client.rpc("tools/call", dict(name="ingest_raw", arguments=args), status)
+
+    def test_scope_and_marker(self):
+        Client(self.app.server_port, "").rpc("initialize", {}, 401)
+        self.client.initialize()
+        self.assertEqual({t["name"] for t in self.client.rpc("tools/list", {})["result"]["tools"]},
+                         {"search_memory", "ingest_raw"})
+        self.send([self.first], 403, "test-B")
+        self.send([self.second])
+        self.send([self.first, self.first], 403)
+        self.assertIsNone(self.app.first)
+        self.send([self.first], 503)
+        self.send([self.second])
+        self.assertIn("no_overlap_or_source_changed", self.log.getvalue())
+        self.assertEqual(self.client.call("search_memory", query="query-83"), "")
+        self.send([self.first])
+        self.assertIn("equal_in_sample", self.log.getvalue())
+
+    def test_order_and_no_disclosure(self):
+        self.send([self.first, self.second], 503)
+        self.send([self.second, dict(self.first, messageId="value-18")])
+        out = self.log.getvalue()
+        result = json.loads(out.splitlines()[-1])
+        self.assertEqual(result["matched"], 2)
+        self.assertEqual(result["fields"]["message.messageId"]["status"], "changed")
+        for value in (self.cred, "value-1", "demo-79", "response", "test-session", str(STAMP), "test-A"):
+            self.assertNotIn(value, out + repr(self.app.first))
+
+    def test_no_ids(self):
+        self.first.pop("messageId")
+        self.send([self.first], 503)
+        self.send([self.first])
+        result = json.loads(self.log.getvalue().splitlines()[-1])
+        self.assertEqual(list(result["fields"]), ["batch.sessionId"])
