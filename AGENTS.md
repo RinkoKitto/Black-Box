@@ -7,3 +7,5 @@
 - 不改动现有 HAOS、健康 MCP、HTTPS 或智能家居。未经许可核验和授权不复制第三方源码。
 - 只实现当前阶段需要的功能。避免重复逻辑、无用占位和提前安装依赖。重要决策及原因写入 docs/DECISIONS.md。
 - 每阶段结束更新 STATUS.md、HANDOFF.md 和验收证据，说明实际结果、风险与下一步。
+
+- 后续执行见 [CODEX.md](CODEX.md)。每次重要开发更新交接。阶段门槛见 [ROADMAP.md](ROADMAP.md)。
