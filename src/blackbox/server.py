@@ -123,7 +123,7 @@ class Handler(BaseHTTPRequestHandler):
             if 'id' not in request:
                 return self.respond(202, origin=cors)
             if method == 'initialize':
-                result = {'protocolVersion': params.get('protocolVersion') if params.get('protocolVersion') in VERSIONS else VERSIONS[0], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'blackbox', 'version': '0.2.0'}}
+                result = {'protocolVersion': params.get('protocolVersion') if params.get('protocolVersion') in VERSIONS else VERSIONS[0], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'blackbox', 'version': '0.2.3'}}
             elif method == 'tools/list':
                 result = {'tools': TOOLS}
             elif method == 'ping':

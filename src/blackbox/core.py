@@ -1,4 +1,5 @@
 """Minimal SQLite memory store with credential-bound scopes."""
+from contextlib import closing
 import hashlib
 import json
 import sqlite3
@@ -67,7 +68,7 @@ class Store:
                 raise ValueError('invalid role')
             content = msg.get('content')
             stamp = msg.get('timestamp')
-            if not isinstance(content, str) or len(content) > 100000 or isinstance(stamp, bool) or not isinstance(stamp, int) or not 10**12 <= stamp < 10**14:
+            if not isinstance(content, str) or len(content) > 100000 or isinstance(stamp, bool) or not isinstance(stamp, int) or not 10**12 <= stamp < 10**13:
                 raise ValueError('invalid content or 13-digit timestamp')
             normalized.append((msg['role'], content, stamp))
         digest = hashlib.sha256(json.dumps([source, normalized], ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
@@ -109,15 +110,28 @@ class Store:
         return [f'mem-{id} {text}' for id, text, _ in rows]
 
     def backup(self, target):
-        target = Path(target)
-        if target.exists():
-            raise FileExistsError(target)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with sqlite3.connect(target) as copy:
-                self.db.backup(copy)
-                if copy.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
-                    raise ValueError('backup integrity failed')
-        except BaseException:
-            target.unlink(missing_ok=True)
-            raise
+        copy_database(self.db, target)
+
+
+def copy_database(source, target):
+    """Take a complete SQLite snapshot, including committed WAL pages."""
+    target = Path(target)
+    if source.execute("PRAGMA user_version").fetchone() != (1,):
+        raise ValueError("unsupported Black Box schema")
+    required = {"messages", "batches", "memories", "memory_versions"}
+    tables = {row[0] for row in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not required <= tables:
+        raise ValueError("missing Black Box tables")
+    if any(Path(str(target) + suffix).exists() for suffix in ("-wal", "-shm", "-journal")):
+        raise FileExistsError("target has existing SQLite sidecars")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.touch(exist_ok=False)
+    try:
+        with closing(sqlite3.connect(target)) as copy:
+            source.backup(copy)
+            if (copy.execute("PRAGMA integrity_check").fetchall() != [("ok",)]
+                    or copy.execute("PRAGMA foreign_key_check").fetchone() is not None):
+                raise ValueError("backup integrity failed")
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
