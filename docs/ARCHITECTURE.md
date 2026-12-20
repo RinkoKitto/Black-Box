@@ -10,3 +10,7 @@
 4. 迁移时暂停写入或取得一致快照，连同附件、人工修订、索引元数据和清单加密备份。独立环境恢复并核对摘要、数量、来源链接和抽样检索。通过后再切换，保留旧实例只读回退点。
 
 **待确认**　NJJ 调用契约、目标机 SQLite 能力、资源峰值、容器架构与卷。SiliconFlow 候选为 BAAI/bge-m3 和 BAAI/bge-reranker-v2-m3，准确标识、可用性、费用和数据处理条款尚未验证。向外发送查询或片段也属于数据外发，需另行确认。
+
+## 2026-12-18 · 运行架构
+
+run.py 从 Supervisor 的 /data/options.json 绑定单个租户和角色，raw 和 actor 分权。容器内 18764 的 /mcp 接收 JSON-RPC POST。主机映射默认关闭。/data/blackbox/memory.sqlite 为源码指定路径，非设备文件核验。SQLite WAL，schema 1。batches 和 messages 存原文，memories 与 memory_versions 存主动记录，当前搜索只查后者。不得把摘要当原文。尚无正式迁移和 Dream。

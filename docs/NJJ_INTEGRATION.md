@@ -46,3 +46,29 @@ call_tag 是分区、工具和参数用启动时随机密钥生成的短标记�
 用户通过 Windows Samba 安装 Probe 0.1.0 至 H618 HAOS，局域网服务 `http://192.168.0.112:18763/mcp` 启动成功。NJJ 标准 MCP、Bearer、跳过 Worker proxy 连通。仅软糯糯测试角色与虚构对话。用户报告初始化请求 2025-03-26，tools/list、tools/call、自动及主动 search_memory、主动 read_memory(id)、record_memory(text)、原文 ingest_raw 成功调用。自动查询同时传 query、question、limit、top_k、n_results，开启身份注入有 _actor.characterId。原文 messages 各含 role/content/timestamp，另有 source、顶层 timestamp、_actor.userId、_actor.characterId 及一个尚未辨明的整数参数。时间戳显示 13 位。503 时聊天继续。上述属于用户报告的设备观察，未由本工作环境直接读取抓包。
 
 尚未确定该整数键、实际 role 值、消息唯一 ID、批次数量、时间戳单位、失败重试与补传。自动总结 save_memory 和删除 delete_memory 暂缓。Phase 02 仅接受上述已观察字段并要求服务端凭据绑定身份。自动查询缺少 _actor 时依靠凭据绑定角色。上传原文凭据与主动工具凭据分开。
+
+## 2026-12-18 · NJJ 协议补记
+
+原仓 Probe 用户报告涉及 query、question、limit、top_k、n_results，及 _actor.characterId。当前 Memory 在 arguments 检查 characterId，权限来自服务端凭据，未传 _actor 时仍受绑定范围限制。_actor.userId 不参与认证。原文 source 与 messages 内 role、content、timestamp 用于指纹。模拟 id 不参与。不能把未知整数当消息 ID。用测试角色核对消息和批次字段类型、时戳单位、同批重试与部分重发，禁止记录真实载荷或请求头。
+
+### Memory 0.2.3 手机验收起点
+
+Windows 已于 2026-12-18 验证设备端 MCP。手机必须在同一受信局域网。新建独立测试角色专用模块，选标准 MCP、Bearer、跳过 Worker，地址 http://盒子局域网地址:18764/mcp 。只在手机输入测试 actor 凭据，禁用历史、原文、总结和共享范围。先运行诊断，记录客户端版本、发现工具名及是否报错。发现 ingest_raw 不代表 actor 具有上传权限。
+
+确认测试角色 ID 与服务端绑定匹配后再测试身份注入。若不匹配，保留拒绝结果，不为绕过检查关闭身份。仅使用虚构会话，先以测试标记查询，空结果也可成功。仅在新空间写入虚构标记后，用该次返回的 ID 验证读取，旧空间 mem-1 不适用。若涉及外发或收费须先确认。单凭据不能证明跨角色隔离，禁止与第二个角色共享凭据。不要上传含凭据的截图。
+
+执行范围截图只显示所选角色名称。已提供 scripts/njj-character-check.html，在糯叽机 App Store → Apps 中以空白应用运行，读取 Nuojiji.getCharList()，只核对测试角色 ID 和类型。四项模拟测试通过，手机端接口和 MCP 注入值对应关系待验证。不要自动绑定。
+
+用户实测名册可返回数字形和 UUID 形字符串。保留原始类型，不将数字形 ID 当时间戳。设备已切换测试角色绑定，尚待验证 MCP 注入。
+
+### 2026-12-19 · 02.7 查询复测（部分验证）
+
+23:14 手机截图显示 search_memory 返回空，未见 actor mismatch。后续用户报告主动写入成功。截图汇总仍有红叉，展开卡显示无结果，无法确认请求中是否注入 _actor 或由模型主动调用。query 和 question 均为整句，limit、top_k、n_results 均为 5。本地 test_07_njj_full_message_and_keyword 验证 0.2.3 的连续子串匹配行为，整句未命中返回空文本且 isError 为 false，单独标记可命中，错角色报错。未修改线上检索逻辑。
+
+23:26 手机两次 search_memory 均返回 mem-2 和完整虚构正文，自动查询及主动工具检索通过。23:36 展开卡证明 read_memory(id="mem-2") 成功，正文与两次检索一致。不要重复写入。
+
+用户确认 23:36 仍在原会话，测试角色无法新建对话。NJJ 同角色跨会话未测，不清空聊天、不复制角色。用户确认 Read-Mem2.cmd 显示 PASS。Windows 新进程仅传 mem-2 即读回 NJJ 写入的虚构原文并在本机逐字比对通过。跨客户端读取通过（用户报告），NJJ 跨会话仍未测。无需重复运行。
+
+## 02.3 · 离线对照工具
+
+私有 main 的 0508867 已记录前一轮 35 项快照。新增 scripts/compare_retry.py 后本地共 38 项，37 通过、1 项预期失败。工具只用于同一隔离测试角色、同一会话的两次虚构上传。在标准输入传入由两个 ingest_raw arguments 对象组成的 JSON 数组，最大 2 MB。仅比较重合部分，以角色、毫秒时间和正文配对，配对有歧义则拒绝。只输出计数、固定字段类型与相等关系。缺失字段不推断，发现会话变化或类型异常时整组不能作为稳定 ID 证据。不得传入凭据、真实聊天或原探针的类型占位符。未接入设备。待核对真实客户端重发行为。
