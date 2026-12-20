@@ -56,6 +56,15 @@ class RetryHTTP(unittest.TestCase):
         for value in (self.cred, "value-1", "demo-79", "response", "test-session", str(STAMP), "test-A"):
             self.assertNotIn(value, out + repr(self.app.first))
 
+    def test_cumulative_coverage(self):
+        self.send([self.first, self.second], 503)
+        self.send([self.first])
+        self.send([self.first])
+        self.send([self.second])
+        reports = [json.loads(line) for line in self.log.getvalue().splitlines()[1:]]
+        self.assertEqual([r["first_not_seen_again"] for r in reports], [1, 1, 0])
+        self.assertEqual([r["first_seen_again"] for r in reports], [1, 1, 2])
+
     def test_no_ids(self):
         self.first.pop("messageId")
         self.send([self.first], 503)

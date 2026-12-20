@@ -161,6 +161,32 @@ class Acceptance(unittest.TestCase):
             rows = snapshot(self.path)["messages"]
             self.assertEqual(sorted(row[7] for row in rows), [STAMP, STAMP+1, STAMP+2])
 
+    def test_03_rolling_uploads_after_failed_first_batch(self):
+        # Two hypothetical traces fit the same overlap counts against the first
+        # batch. Only one resends all original rows. No phone content is used.
+        messages = [dict(role="user", content=TEXT, timestamp=STAMP+i) for i in range(33)]
+        first = messages[:31]
+        with running(self.path) as (_, _, _, raw, *_):
+            for source, second, missing in [
+                ("sliding", messages[2:32], {STAMP}),
+                ("recovered", [messages[0]] + messages[3:32], set()),
+            ]:
+                windows = [messages[1:31], second, messages[3:33]]
+                initial = {m["timestamp"] for m in first}
+                for rows, expected in zip(windows, (30, 29, 28)):
+                    self.assertEqual(len(rows), 30)
+                    self.assertEqual(len(initial.intersection(m["timestamp"] for m in rows)), expected)
+                    raw.call("ingest_raw", source=source, messages=rows)
+
+                def stamps():
+                    return [r[7] for r in snapshot(self.path)["messages"] if r[8] == source]
+
+                expected_all = {m["timestamp"] for m in messages}
+                self.assertCountEqual(stamps(), expected_all - missing)
+                raw.call("ingest_raw", source=source, messages=first)
+                raw.call("ingest_raw", source=source, messages=first)
+                self.assertCountEqual(stamps(), expected_all)
+
     def test_03_invalid_tail_is_atomic(self):
         with running(self.path) as (_, _, _, raw, *_):
             first = dict(role="user", content=TEXT, timestamp=STAMP)
