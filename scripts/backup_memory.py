@@ -1,6 +1,7 @@
 """Use on a stopped app's copied data directory, or on a trusted local host."""
 import argparse
-import shutil
+from contextlib import closing
+from blackbox.core import copy_database
 import sqlite3
 from pathlib import Path
 
@@ -9,25 +10,13 @@ parser.add_argument('action', choices=['backup', 'restore'])
 parser.add_argument('database', type=Path)
 parser.add_argument('archive', type=Path)
 args = parser.parse_args()
-if args.action == 'backup':
-    if not args.database.is_file():
-        parser.error('database missing')
-    from blackbox.core import Store
-    store = Store(args.database)
-    try:
-        store.backup(args.archive)
-    finally:
-        store.close()
-else:
-    if args.database.exists() or not args.archive.is_file():
-        parser.error('stop the app, remove old target only after a verified copy, then restore to a new path')
-    with sqlite3.connect(f'file:{args.archive}?mode=ro', uri=True) as source:
-        if source.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
-            parser.error('archive failed integrity check')
-    args.database.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(args.archive, args.database)
-    with sqlite3.connect(args.database) as restored:
-        if restored.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
-            args.database.unlink()
-            parser.error('restored database failed integrity check')
-print('ok')
+source, target = ((args.database, args.archive) if args.action == "backup"
+                  else (args.archive, args.database))
+if not source.is_file():
+    parser.error("source missing")
+try:
+    with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        copy_database(db, target)
+except (ValueError, OSError, sqlite3.Error) as exc:
+    parser.error(f"snapshot failed ({type(exc).__name__}), use a valid source and a fresh destination")
+print("ok")
