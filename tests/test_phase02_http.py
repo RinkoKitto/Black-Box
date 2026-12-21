@@ -280,6 +280,21 @@ class Acceptance(unittest.TestCase):
                            arguments=dict(query=marker, _actor={"characterId": "B"})))
             self.assertEqual(denied["error"]["message"], "actor mismatch")
 
+    def test_07_sentence_marks_only_on_literal_miss(self):
+        with running(self.path) as (a, b, u, *_):
+            text = "虚构港口A42的编号是什么？只回复编号，查不到说未知。 编号为 7269"
+            mid = a.record(text)
+            q = "虚构港口a42的编号是什么，只回复编号，查不到说未知"
+            args = dict(query=q, question=q, limit=5, top_k=5, n_results=5)
+            self.assertEqual(a.call("search_memory", **args), mid + " " + text)
+            for other in (b, u):
+                self.assertEqual(other.call("search_memory", **args), "")
+            for miss in ("虚构港口A42 编号", "虚构港口%_？", "？！", q.replace("编号", "密码")):
+                self.assertEqual(a.call("search_memory", query=miss), "")
+            literal = a.record(q)
+            self.assertEqual(a.call("search_memory", **args), literal + " " + q)
+            self.assertEqual(a.call("read_memory", id=mid), text)
+
     def test_07_auto_and_tool_search_return_same_record(self):
         with running(self.path) as (a, b, *_):
             marker = "紫杉车站842"
