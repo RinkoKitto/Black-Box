@@ -21,8 +21,13 @@ def require(condition, label):
 def snapshot(db):
     require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "integrity")
     require(not db.execute("PRAGMA foreign_key_check").fetchall(), "foreign keys")
-    return {name: db.execute(f"SELECT * FROM {name} ORDER BY rowid").fetchall()
+    result = {name: db.execute(f"SELECT * FROM {name} ORDER BY rowid").fetchall()
             for name in TABLES}
+    # A v1 source becomes a v2 database with empty receipt tables on open.
+    upgraded = db.execute("PRAGMA user_version").fetchone()[0] == 2
+    for name in ("batch_items", "receipts", "record_requests"):
+        result[name] = db.execute(f"SELECT * FROM {name} ORDER BY rowid").fetchall() if upgraded else []
+    return result
 
 
 def check_fixture(db):

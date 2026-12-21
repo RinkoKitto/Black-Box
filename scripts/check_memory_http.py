@@ -34,7 +34,7 @@ def check(host, port, authenticated=False, mobile_fixture=False):
         print("PASS: fresh MCP client matched mem-2 exactly")
         return
     version = client.initialize()
-    print("initialize OK; version:", version if version in ("0.2.0", "0.2.3", "0.2.4") else "other")
+    print("initialize OK; version:", version if version in ("0.2.0", "0.2.3", "0.2.4", "0.2.5") else "other")
     tools = client.rpc("tools/list", {})["result"]["tools"]
     if not {"record_memory", "search_memory", "read_memory"} <= {t["name"] for t in tools}:
         raise AssertionError("missing actor tools")
