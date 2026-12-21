@@ -2,6 +2,7 @@
 import http.client
 import json
 import multiprocessing as mp
+import runpy
 import secrets
 import sqlite3
 import tempfile
@@ -77,8 +78,12 @@ def serve(pipe, path, identities):
 
 @contextmanager
 def running(path):
-    identities = [dict(tenant=t, character=c, permission=p, **{"token": secrets.token_urlsafe(32)})
-                  for p in ("actor", "raw") for t, c in (("T", "A"), ("T", "B"), ("U", "A"))]
+    addon = Path(__file__).resolve().parents[1] / "deploy/haos/blackbox_memory/run.py"
+    fields = ("actor_token", "raw_token", "test_character_actor", "test_character_raw",
+              "test_tenant_actor", "test_tenant_raw")
+    config = dict(tenant="T", character="A", test_character="B", test_tenant="U")
+    config.update({field: secrets.token_urlsafe(32) for field in fields})
+    identities = runpy.run_path(str(addon))["bindings"](config)
     rx, tx = mp.Pipe(False)
     proc = mp.Process(target=serve, args=(tx, path, identities))
     proc.start()
@@ -249,11 +254,11 @@ class Acceptance(unittest.TestCase):
                          messages=[dict(role="user", content=TEXT, timestamp=stamp)])
             self.assertEqual(len(snapshot(self.path)["messages"]), 2)
 
-    @unittest.expectedFailure
     def test_03_distinct_synthetic_ids(self):
         with running(self.path) as (_, b, u, raw, *rest):
             self.assertEqual(raw.ingest(id="mock-1"), 1)
             self.assertEqual(raw.ingest(id="mock-2"), 1)
+            self.assertEqual(raw.ingest(id="mock-1"), 0)
 
     def test_07_njj_full_message_and_keyword(self):
         with running(self.path) as (a, b, *_):
