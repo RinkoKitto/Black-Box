@@ -21,7 +21,9 @@ TOOLS = [
         'source': {'type': 'string'},
         'conversation_id': {'type': ['string', 'integer', 'null']},
     }),
-    tool('record_memory', {'text': {'type': 'string'}}),
+    tool('record_memory', {'text': {'type': 'string'},
+                           'request_id': {'type': ['string', 'integer', 'null'],
+                                          'description': 'Unique per new write. Reuse only for retries.'}}),
     tool('read_memory', {'id': {'type': 'string'}}),
     tool('search_memory', {'query': {'type': 'string'}, 'question': {'type': 'string'}, 'limit': {'type': 'integer'}, 'top_k': {'type': 'integer'}, 'n_results': {'type': 'integer'}}),
 ]
@@ -68,7 +70,7 @@ class Server(ThreadingHTTPServer):
         if identity['permission'] != 'actor':
             raise PermissionError('actor capability required')
         if name == 'record_memory':
-            return {'id': self.store.record(tenant, character, args.get('text'))}
+            return {'id': self.store.record(tenant, character, args.get('text'), request_id=args.get('request_id'))}
         if name == 'read_memory':
             row = self.store.read(tenant, character, args.get('id'))
             if row is None:
@@ -133,7 +135,7 @@ class Handler(BaseHTTPRequestHandler):
             if 'id' not in request:
                 return self.respond(202, origin=cors)
             if method == 'initialize':
-                result = {'protocolVersion': params.get('protocolVersion') if params.get('protocolVersion') in VERSIONS else VERSIONS[0], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'blackbox', 'version': '0.2.4'}}
+                result = {'protocolVersion': params.get('protocolVersion') if params.get('protocolVersion') in VERSIONS else VERSIONS[0], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'blackbox', 'version': '0.2.5'}}
             elif method == 'tools/list':
                 result = {'tools': TOOLS}
             elif method == 'ping':
