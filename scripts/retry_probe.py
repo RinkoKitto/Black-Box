@@ -35,6 +35,8 @@ class RetryProbe(Probe):
         self.actor, self.marker = actor, marker
         self.first = None
         self.unseen = set()
+        self.prior = set()
+        self.was_known = set()
         self.started = time.monotonic()
         super().__init__(address, dict(bearer_a=credential, raw_tool="ingest_raw"))
         self.RequestHandlerClass = RetryHandler
@@ -67,10 +69,14 @@ class RetryProbe(Probe):
         if args.get("_actor", {}).get("characterId") != self.actor:
             raise PermissionError
         rows = list(index(args).values())
+        def scope(obj):
+            return {k: obj[k] for k in SESSION if k in obj}
+
+        batch_scope = scope(args)
         data = self.fields(args, SESSION)
         data["source"] = self.tag(args.get("source", "njj"))
         data["messages"] = [
-            dict(self.fields(row, MESSAGE + SESSION), role=self.tag(row["role"]),
+            dict(self.fields(row, MESSAGE + SESSION), role=self.tag([batch_scope, scope(row), row["role"]]),
                  content=self.tag(row["content"]), timestamp=int(self.tag(row["timestamp"]), 16))
             for row in rows]
         marked = {signature for signature, row in zip(index(data), rows)
@@ -81,13 +87,24 @@ class RetryProbe(Probe):
         # Called with the lock held by both the GUI and incoming requests.
         if self.until is None or now < self.until:
             return
-        self.emit("window_end", count=len(self.first["messages"]), repeats=self.repeats,
+        summary = {}
+        if self.phase == "B":
+            missing = self.unseen - self.was_known
+            summary = dict(prior_matches=len(self.was_known),
+                           new_to_probe=len(self.first["messages"])-len(self.was_known),
+                           unseen_but_prior=len(self.unseen & self.was_known),
+                           new_not_repeated=len(missing),
+                           marker_uncovered=len(self.marked_rows & missing))
+        self.emit("window_end", **summary, count=len(self.first["messages"]), repeats=self.repeats,
                   unseen=len(self.unseen), marker_repeated=not self.marked_rows.isdisjoint(
                       set(index(self.first)) - self.unseen))
         self.phase = "B" if self.phase == "A" else "done"
         self.marker = self.second
         self.first = self.until = None
         self.unseen.clear()
+        self.was_known.clear()
+        if self.phase == "done":
+            self.prior.clear()
         self.marked_rows.clear()
         self.repeats = 0
 
@@ -119,15 +136,27 @@ class RetryProbe(Probe):
                 if self.phase == "done":
                     return
                 data, marked = self.sample(args)
+                signatures = set(index(data))
+                if self.phase == "A" or (self.first is None and not marked):
+                    # Only earlier valid batches, never the deliberately failed batch.
+                    if len(self.prior) + len(signatures) > 20000:
+                        self.local.reject = True
+                        self.emit("coverage_limit")
+                        self.phase = "done"
+                        self.prior.clear()
+                        return
+                    self.prior.update((data["source"], sig) for sig in signatures)
                 if self.first is None:
                     if not marked:
                         self.emit("waiting_for_marker")
                         return
                     self.first = data
-                    self.unseen = set(index(data))
+                    self.unseen = signatures
                     self.marked_rows = marked
                     self.until = now + self.WINDOW
                     if self.phase == "B":
+                        self.was_known = {sig for sig in signatures
+                                          if (data["source"], sig) in self.prior}
                         self.fault = "unavailable"
                     self.emit("first_503" if self.phase == "B" else "first_200", count=len(data["messages"]),
                               fields=sorted(compare(data, data)["fields"]))
@@ -138,8 +167,8 @@ class RetryProbe(Probe):
                     except ValueError:
                         self.emit("no_overlap_or_source_changed")
                         return
-                    self.unseen.difference_update(index(data))
-                    self.emit("overlap", **report, marker_match=bool(self.marked_rows.intersection(index(data))),
+                    self.unseen.difference_update(signatures)
+                    self.emit("overlap", **report, marker_match=bool(self.marked_rows.intersection(signatures)),
                               first_not_seen_again=len(self.unseen),
                               first_seen_again=len(self.first["messages"])-len(self.unseen))
             except PermissionError:
