@@ -2,10 +2,10 @@ import http.client
 import json
 import secrets
 import tempfile
-import threading
+from contextlib import ExitStack
 import unittest
 from pathlib import Path
-from blackbox.server import Server
+from test_phase02_http import loopback
 from blackbox.core import Store
 
 class MemoryTests(unittest.TestCase):
@@ -21,17 +21,11 @@ class MemoryTests(unittest.TestCase):
             {'token': self.actor, 'tenant':'test', 'character':'owl', 'permission':'actor'},
             {'token': self.other, 'tenant':'test', 'character':'fox', 'permission':'actor'},
         ]
+        self.runtime = self.enterContext(ExitStack())
         self.start()
 
     def start(self):
-        self.srv = Server(('127.0.0.1', 0), self.db, self.identities)
-        self.thread = threading.Thread(target=self.srv.serve_forever)
-        self.thread.start()
-
-    def tearDown(self):
-        self.srv.shutdown()
-        self.thread.join()
-        self.srv.server_close()
+        self.srv = self.runtime.enter_context(loopback(self.db, self.identities))
 
     def call(self, tool, args, credential=None):
         c = http.client.HTTPConnection(*self.srv.server_address)
@@ -59,9 +53,7 @@ class MemoryTests(unittest.TestCase):
         self.assertIn('error', self.call('read_memory', {'id':ident}, self.other)[1])
         self.assertIn('error', self.call('search_memory', {'query':'纸灯', '_actor':{'characterId':'fox'}})[1])
         self.srv.store.backup(Path(self.tmp.name)/'backup.sqlite')
-        self.srv.shutdown()
-        self.thread.join()
-        self.srv.server_close()
+        self.runtime.close()
         self.start()
         self.assertEqual(self.call('read_memory', {'id':ident})[1]['result']['content'][0]['text'], '纸灯是蓝色')
         restored = Store(Path(self.tmp.name)/'backup.sqlite')

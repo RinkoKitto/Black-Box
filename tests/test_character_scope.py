@@ -1,14 +1,12 @@
 """Regression checks for opaque IDs and reversible scope changes."""
 import secrets
 import tempfile
-import threading
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from blackbox.server import Server
-from test_phase02_http import Client
+from test_phase02_http import connected, loopback
 
 
 class CharacterScope(unittest.TestCase):
@@ -21,16 +19,8 @@ class CharacterScope(unittest.TestCase):
         def bound(character):
             identity = dict(tenant="sample", character=character, permission="actor")
             identity["token"] = credential
-            with Server(("127.0.0.1", 0), path, [identity]) as srv:
-                thread = threading.Thread(target=srv.serve_forever, args=(0.01,))
-                thread.start()
-                try:
-                    client = Client(srv.server_port, credential)
-                    client.initialize()
-                    yield client
-                finally:
-                    srv.shutdown()
-                    thread.join()
+            with loopback(path, [identity]) as srv:
+                yield connected(srv.server_port, [identity])[0]
 
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "sample.sqlite"

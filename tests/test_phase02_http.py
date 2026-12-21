@@ -7,6 +7,7 @@ import secrets
 import sqlite3
 import tempfile
 import time
+import threading
 import unittest
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -70,6 +71,25 @@ class Client:
         return json.loads(self.call("ingest_raw", messages=[msg], source=source))["inserted"]
 
 
+def connected(port, identities):
+    clients = [Client(port, item["token"]) for item in identities]
+    for client in clients:
+        client.version = client.initialize()
+    return clients
+
+
+@contextmanager
+def loopback(path, identities):
+    with Server(("127.0.0.1", 0), path, identities) as service:
+        worker = threading.Thread(target=service.serve_forever, args=(0.01,))
+        worker.start()
+        try:
+            yield service
+        finally:
+            service.shutdown()
+            worker.join()
+
+
 def serve(pipe, path, identities):
     with Server(("127.0.0.1", 0), path, identities) as service:
         pipe.send(service.server_port)
@@ -92,10 +112,7 @@ def running(path):
         if not rx.poll(10):
             raise TimeoutError("startup")
         port = rx.recv()
-        clients = [Client(port, item["token"]) for item in identities]
-        for client in clients:
-            client.version = client.initialize()
-        yield clients
+        yield connected(port, identities)
     finally:
         rx.close()
         proc.terminate()
