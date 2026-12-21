@@ -14,7 +14,13 @@ def tool(name, fields):
 
 
 TOOLS = [
-    tool('ingest_raw', {'messages': {'type': 'array'}, 'source': {'type': 'string'}}),
+    tool('ingest_raw', {
+        'messages': {'type': 'array', 'items': {'type': 'object', 'properties': {
+            'id': {'type': ['string', 'integer', 'null']},
+        }}},
+        'source': {'type': 'string'},
+        'conversation_id': {'type': ['string', 'integer', 'null']},
+    }),
     tool('record_memory', {'text': {'type': 'string'}}),
     tool('read_memory', {'id': {'type': 'string'}}),
     tool('search_memory', {'query': {'type': 'string'}, 'question': {'type': 'string'}, 'limit': {'type': 'integer'}, 'top_k': {'type': 'integer'}, 'n_results': {'type': 'integer'}}),
@@ -25,7 +31,6 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, address, db_path, identities, origin=''):
-        self.store = Store(db_path)
         self.store_lock = threading.RLock()
         self.identities = identities
         if not identities or len({v['token'] for v in identities}) != len(identities):
@@ -39,7 +44,12 @@ class Server(ThreadingHTTPServer):
         self.origin = origin
         if origin and not re.fullmatch(r'https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?', origin):
             raise ValueError('invalid origin')
-        super().__init__(address, Handler)
+        self.store = Store(db_path)
+        try:
+            super().__init__(address, Handler)
+        except Exception:
+            self.store.close()
+            raise
 
     def server_close(self):
         self.store.close()
@@ -123,7 +133,7 @@ class Handler(BaseHTTPRequestHandler):
             if 'id' not in request:
                 return self.respond(202, origin=cors)
             if method == 'initialize':
-                result = {'protocolVersion': params.get('protocolVersion') if params.get('protocolVersion') in VERSIONS else VERSIONS[0], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'blackbox', 'version': '0.2.3'}}
+                result = {'protocolVersion': params.get('protocolVersion') if params.get('protocolVersion') in VERSIONS else VERSIONS[0], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'blackbox', 'version': '0.2.4'}}
             elif method == 'tools/list':
                 result = {'tools': TOOLS}
             elif method == 'ping':

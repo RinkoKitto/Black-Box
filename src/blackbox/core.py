@@ -29,6 +29,15 @@ CREATE INDEX IF NOT EXISTS memories_scope ON memories(tenant, character);
 '''
 
 
+def optional_id(item, field):
+    value = item.get(field)
+    if value is None or value == '':
+        return None
+    if type(value) not in (int, str) or not str(value).strip() or len(str(value)) > 256:
+        raise ValueError('invalid message or conversation identifier')
+    return value
+
+
 class Store:
     def __init__(self, path):
         path = Path(path)
@@ -62,6 +71,8 @@ class Store:
         source = args.get('source', 'njj')
         if not isinstance(source, str) or not 0 < len(source) <= 128:
             raise ValueError('invalid source')
+        conversation = optional_id(args, 'conversation_id')
+        occurrences = {}
         normalized = []
         for msg in messages:
             if not isinstance(msg, dict) or not isinstance(msg.get('role'), str) or not msg['role']:
@@ -70,7 +81,18 @@ class Store:
             stamp = msg.get('timestamp')
             if not isinstance(content, str) or len(content) > 100000 or isinstance(stamp, bool) or not isinstance(stamp, int) or not 10**12 <= stamp < 10**13:
                 raise ValueError('invalid content or 13-digit timestamp')
-            normalized.append((msg['role'], content, stamp))
+            entry = (msg['role'], content, stamp)
+            identifier = optional_id(msg, 'id')
+            # Anonymous rows retain the largest multiplicity witnessed in one
+            # upload. Positions relative to other messages can shift on retry.
+            occurrence = 1
+            if identifier is None:
+                occurrence = occurrences.get(entry, 0) + 1
+                occurrences[entry] = occurrence
+            # Keep both legacy hashes for ordinary anonymous rows.
+            if conversation is not None or identifier is not None or occurrence > 1:
+                entry += (('v2', conversation, identifier, occurrence),)
+            normalized.append(entry)
         digest = hashlib.sha256(json.dumps([source, normalized], ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
         received = int(time.time() * 1000)
         with self.db:
@@ -79,8 +101,9 @@ class Store:
                 return {'batch_id': existing[0], 'inserted': 0, 'duplicate': True}
             cursor = self.db.execute('INSERT INTO batches(tenant,character,digest,source,received_ms) VALUES(?,?,?,?,?)', (tenant, character, digest, source, received))
             inserted = 0
-            for index, (role, content, stamp) in enumerate(normalized):
-                fingerprint = hashlib.sha256(json.dumps([source, role, content, stamp], ensure_ascii=False).encode()).hexdigest()
+            for index, entry in enumerate(normalized):
+                role, content, stamp = entry[:3]
+                fingerprint = hashlib.sha256(json.dumps([source, *entry], ensure_ascii=False).encode()).hexdigest()
                 result = self.db.execute('INSERT OR IGNORE INTO messages(batch_id,tenant,character,ordinal,role,content,timestamp_ms,source,fingerprint) VALUES(?,?,?,?,?,?,?,?,?)', (cursor.lastrowid, tenant, character, index, role, content, stamp, source, fingerprint))
                 inserted += result.rowcount
             return {'batch_id': cursor.lastrowid, 'inserted': inserted, 'duplicate': False}
