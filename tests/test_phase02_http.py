@@ -254,6 +254,24 @@ class Acceptance(unittest.TestCase):
                          messages=[dict(role="user", content=TEXT, timestamp=stamp)])
             self.assertEqual(len(snapshot(self.path)["messages"]), 2)
 
+    def test_03_explicit_retry_and_unidentified_replay(self):
+        msg = dict(role="user", content=TEXT, timestamp=STAMP)
+        with running(self.path) as (a, b, u, raw, *_):
+            def record(c):
+                return c.call("record_memory", text=TEXT, request_id="mock-operation")
+            saved = record(a)
+            self.assertEqual(len({saved, record(b), record(u)}), 3)
+            a.call("record_memory", denied=True, text="changed", request_id="mock-operation")
+            self.assertNotEqual(a.record(TEXT), saved)
+            first = json.loads(raw.call("ingest_raw", messages=[msg]))
+            self.assertEqual(first["inserted"], 1)
+        with running(self.path) as (a, b, u, raw, *_):
+            self.assertEqual(record(a), saved)
+            second = json.loads(raw.call("ingest_raw", messages=[msg]))
+            self.assertEqual((second["inserted"], second["ambiguous"]), (0, 1))
+            self.assertNotEqual(first["receipt_id"], second["receipt_id"])
+            self.assertEqual(first["batch_id"], second["batch_id"])
+
     def test_03_distinct_synthetic_ids(self):
         with running(self.path) as (_, b, u, raw, *rest):
             self.assertEqual(raw.ingest(id="mock-1"), 1)

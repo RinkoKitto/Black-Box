@@ -4,6 +4,10 @@ from pathlib import Path
 import runpy
 import secrets
 import tempfile
+import sqlite3
+from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from blackbox.core import SCHEMA
 import unittest
 
 from blackbox.core import Store
@@ -24,6 +28,52 @@ class Candidate(unittest.TestCase):
 
     def ingest(self, *rows, **args):
         return self.store.ingest("T", "A", dict(messages=rows and list(rows), **args))["inserted"]
+
+    def test_receipts_reconstruct_each_arrival(self):
+        other = dict(ROW, content="另一个片段")
+        batches = [[ROW], [ROW], [other, ROW], [ROW, ROW], [ROW, ROW]]
+        reports = [self.store.ingest("T", "A", {"messages": rows}) for rows in batches]
+        self.assertEqual([r["inserted"] for r in reports], [1, 0, 1, 1, 0])
+        self.assertEqual([r["ambiguous"] for r in reports], [0, 1, 1, 1, 2])
+        target = self.path.with_name("copy.db")
+        self.store.backup(target)
+        with closing(Store(target)) as restored:
+            for report, original in zip(reports, batches):
+                rows = restored.db.execute(
+                    "SELECT m.content FROM receipts r JOIN batch_items b ON b.batch_id=r.batch_id "
+                    "JOIN messages m ON m.id=b.message_id WHERE r.id=? ORDER BY b.ordinal",
+                    (report["receipt_id"],)).fetchall()
+                self.assertEqual(rows, [(x["content"],) for x in original])
+            self.assertEqual(restored.db.execute("SELECT count(*) FROM messages").fetchone(), (3,))
+
+    def test_racing_writers(self):
+        def write(_):
+            with closing(Store(self.path)) as s:
+                report = s.ingest("T", "A", {"messages": [ROW]})
+                return report, s.record("T", "A", "mock", request_id="same")
+        with ThreadPoolExecutor(4) as pool:
+            results = list(pool.map(write, range(8)))
+        self.assertEqual(len({mid for _, mid in results}), 1)
+        self.assertEqual(sum(r["inserted"] for r, _ in results), 1)
+        self.assertEqual(len({r["receipt_id"] for r, _ in results}), 8)
+
+    def test_v1_migration(self):
+        path = self.path.with_name("early.db")
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript(SCHEMA + "PRAGMA user_version=1;")
+            db.execute("INSERT INTO memories VALUES(1,'T','A','early',1,1)")
+            db.commit()
+        with closing(Store(path)) as s:
+            self.assertEqual(s.db.execute("PRAGMA user_version").fetchone(), (2,))
+            self.assertEqual(s.read("T", "A", "mem-1")[0], "early")
+            self.assertEqual(s.ingest("T", "A", {"messages": [ROW]})["ambiguous"], 0)
+
+    def test_transaction_rolls_back_incomplete_receipt(self):
+        self.store.db.execute("CREATE TRIGGER stop BEFORE INSERT ON receipts BEGIN SELECT RAISE(ABORT,'stop'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.ingest(ROW)
+        for table in ("batches", "messages", "batch_items", "receipts"):
+            self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM " + table).fetchone(), (0,))
 
     def test_anonymous_overlap(self):
         other = dict(ROW, role="assistant")
