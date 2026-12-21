@@ -38,12 +38,21 @@ def optional_id(item, field):
     return value
 
 
+# Keep word boundaries and literal identifier characters intact.
+SENTENCE_MARKS = str.maketrans({mark: '，' for mark in '，。？！；,?!;'})
+
+
+def sentence_form(text):
+    return text.translate(SENTENCE_MARKS)
+
+
 class Store:
     def __init__(self, path):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
         self.db = sqlite3.connect(path, timeout=10, check_same_thread=False)
+        self.db.create_function('sentence_form', 1, sentence_form, deterministic=True)
         self.db.execute('PRAGMA foreign_keys=ON')
         self.db.execute('PRAGMA busy_timeout=10000')
         self.db.execute('PRAGMA journal_mode=WAL')
@@ -130,6 +139,16 @@ class Store:
             raise ValueError('invalid search')
         term = '%' + query.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
         rows = self.db.execute('SELECT id,text,created_ms FROM memories WHERE tenant=? AND character=? AND (text LIKE ? ESCAPE "\\" OR date(created_ms/1000, "unixepoch") LIKE ? ESCAPE "\\") ORDER BY created_ms DESC,id DESC LIMIT ?', (tenant, character, term, term, limit)).fetchall()
+        # NJJ sends the whole message. Only relax sentence punctuation on a
+        # literal miss. Never change stored text, widen scope or match empty terms.
+        if not rows and any(ord(c) in SENTENCE_MARKS for c in query):
+            normalized = sentence_form(query).rstrip('，')
+            if sum(c.isalnum() for c in normalized) >= 4:
+                rows = self.db.execute(
+                    'SELECT id,text,created_ms FROM memories WHERE tenant=? AND character=? '
+                    'AND instr(lower(sentence_form(text)),lower(?))>0 '
+                    'ORDER BY created_ms DESC,id DESC LIMIT ?',
+                    (tenant, character, normalized, limit)).fetchall()
         return [f'mem-{id} {text}' for id, text, _ in rows]
 
     def backup(self, target):
