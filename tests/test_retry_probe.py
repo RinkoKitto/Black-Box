@@ -65,6 +65,41 @@ class RetryHTTP(unittest.TestCase):
         self.assertEqual([r["first_not_seen_again"] for r in reports], [1, 1, 0])
         self.assertEqual([r["first_seen_again"] for r in reports], [1, 1, 2])
 
+    def test_control_then_fault(self):
+        self.app.phase, self.app.second = "A", "demo-B"
+        self.send([self.first, self.second])
+        self.send([self.first, self.second])
+        self.assertEqual(self.app.repeats, 1)
+        self.app.until = 0
+        self.send([self.first])
+        self.assertIsNone(self.app.first)
+        self.assertIn("demo-B", self.app.display())
+        later = dict(self.second, content="demo-B")
+        self.send([self.first, later], 503)
+        self.send([self.first])
+        self.assertEqual(len(self.app.unseen), 1)
+        self.app.until = 0
+        self.app.display()
+        self.assertEqual(self.app.phase, "done")
+        events = [json.loads(line) for line in self.log.getvalue().splitlines()]
+        ended = [r for r in events if r["event"] == "window_end"]
+        self.assertEqual([(r["phase"], r["marker_repeated"], r["unseen"]) for r in ended],
+                         [("A", True, 0), ("B", False, 1)])
+        self.assertNotIn("demo-", self.log.getvalue())
+
+    def test_b_only_stops_after_one_window(self):
+        self.assertTrue(self.app.display().startswith("B "))
+        self.send([self.first], 503)
+        self.assertIn("请勿发消息", self.app.display())
+        self.app.until = 0
+        self.app.display()
+        self.assertEqual(self.app.phase, "done")
+        self.assertIsNone(self.app.first)
+        self.assertFalse(self.app.unseen)
+        self.send([self.first])
+        self.assertEqual(self.log.getvalue().count("first_503"), 1)
+        self.assertEqual(self.log.getvalue().count("window_end"), 1)
+
     def test_no_ids(self):
         self.first.pop("messageId")
         self.send([self.first], 503)

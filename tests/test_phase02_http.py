@@ -187,6 +187,24 @@ class Acceptance(unittest.TestCase):
                 raw.call("ingest_raw", source=source, messages=first)
                 self.assertCountEqual(stamps(), expected_all)
 
+    def test_03_same_repeats_with_and_without_prior_archive(self):
+        # The uncovered row is placed first for this fixture only. Its real
+        # position and whether it was already archived are unknown.
+        rows = [dict(role="user", content=TEXT, timestamp=STAMP+i) for i in range(33)]
+        with running(self.path) as (_, _, _, raw, *_):
+            for source, seed in (("accepted", rows[:31]), ("prior", rows[:1]), ("cold", [])):
+                if seed:
+                    raw.call("ingest_raw", source=source, messages=seed)
+                for start in (1, 2, 3):
+                    raw.call("ingest_raw", source=source, messages=rows[start:start+30])
+        with running(self.path) as (_, _, _, raw, *_):
+            for source in ("accepted", "prior", "cold"):
+                saved = [r[7] for r in snapshot(self.path)["messages"] if r[8] == source]
+                self.assertCountEqual(saved, range(STAMP + int(source == "cold"), STAMP+33))
+                raw.call("ingest_raw", source=source, messages=rows[:31])
+                fixed = [r[7] for r in snapshot(self.path)["messages"] if r[8] == source]
+                self.assertCountEqual(fixed, range(STAMP, STAMP+33))
+
     def test_03_invalid_tail_is_atomic(self):
         with running(self.path) as (_, _, _, raw, *_):
             first = dict(role="user", content=TEXT, timestamp=STAMP)
