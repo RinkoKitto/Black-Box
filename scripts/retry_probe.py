@@ -1,4 +1,5 @@
 """Temporary NJJ retry experiment. Run only with an isolated fictional actor."""
+import argparse
 import hmac
 import ipaddress
 import json
@@ -21,7 +22,14 @@ class RetryHandler(Handler):
 
 
 class RetryProbe(Probe):
-    def __init__(self, address, credential, actor, marker):
+    WINDOW = 60
+
+    def __init__(self, address, credential, actor, marker, second=None):
+        self.second = second
+        self.phase = "A" if second else "B"
+        self.until = None
+        self.repeats = 0
+        self.marked_rows = set()
         self.local = threading.local()
         self.lock = threading.Lock()
         self.actor, self.marker = actor, marker
@@ -65,10 +73,36 @@ class RetryProbe(Probe):
             dict(self.fields(row, MESSAGE + SESSION), role=self.tag(row["role"]),
                  content=self.tag(row["content"]), timestamp=int(self.tag(row["timestamp"]), 16))
             for row in rows]
-        return data, any(self.marker in r["content"] for r in rows)
+        marked = {signature for signature, row in zip(index(data), rows)
+                  if self.marker in row["content"]}
+        return data, marked
+
+    def advance(self, now):
+        # Called with the lock held by both the GUI and incoming requests.
+        if self.until is None or now < self.until:
+            return
+        self.emit("window_end", count=len(self.first["messages"]), repeats=self.repeats,
+                  unseen=len(self.unseen), marker_repeated=not self.marked_rows.isdisjoint(
+                      set(index(self.first)) - self.unseen))
+        self.phase = "B" if self.phase == "A" else "done"
+        self.marker = self.second
+        self.first = self.until = None
+        self.unseen.clear()
+        self.marked_rows.clear()
+        self.repeats = 0
+
+    def display(self):
+        with self.lock:
+            now = time.monotonic()
+            self.advance(now)
+            if self.phase == "done":
+                return "两轮结束，请停用手机临时连接"
+            if self.until is not None:
+                return f"{self.phase} 已收到，请勿发消息，剩余 {int(self.until-now)+1} 秒"
+            return f"{self.phase} 轮，请只发送下方一行\n{self.marker}"
 
     def emit(self, event, **details):
-        print(json.dumps(dict(event=event, seconds=int(time.monotonic()-self.started),
+        print(json.dumps(dict(event=event, phase=self.phase, seconds=int(time.monotonic()-self.started),
                               **details)), flush=True)
 
     def observe(self, method, params, slot, name, args):
@@ -80,6 +114,10 @@ class RetryProbe(Probe):
             return
         with self.lock:
             try:
+                now = time.monotonic()
+                self.advance(now)
+                if self.phase == "done":
+                    return
                 data, marked = self.sample(args)
                 if self.first is None:
                     if not marked:
@@ -87,17 +125,22 @@ class RetryProbe(Probe):
                         return
                     self.first = data
                     self.unseen = set(index(data))
-                    self.fault = "unavailable"
-                    self.emit("first_503", count=len(data["messages"]),
+                    self.marked_rows = marked
+                    self.until = now + self.WINDOW
+                    if self.phase == "B":
+                        self.fault = "unavailable"
+                    self.emit("first_503" if self.phase == "B" else "first_200", count=len(data["messages"]),
                               fields=sorted(compare(data, data)["fields"]))
                 else:
+                    self.repeats += 1
                     try:
                         report = compare(self.first, data)
                     except ValueError:
                         self.emit("no_overlap_or_source_changed")
                         return
                     self.unseen.difference_update(index(data))
-                    self.emit("overlap", **report, first_not_seen_again=len(self.unseen),
+                    self.emit("overlap", **report, marker_match=bool(self.marked_rows.intersection(index(data))),
+                              first_not_seen_again=len(self.unseen),
                               first_seen_again=len(self.first["messages"])-len(self.unseen))
             except PermissionError:
                 self.local.reject = True
@@ -109,23 +152,42 @@ class RetryProbe(Probe):
 
 def main():
     import tkinter as tk
-    ip = ipaddress.IPv4Address(sys.argv[1])
-    actor = sys.argv[2]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("ip", type=ipaddress.IPv4Address)
+    parser.add_argument("actor")
+    parser.add_argument("--b-only", action="store_true", help="Run only the 503 observation")
+    args = parser.parse_args()
+    ip, actor = args.ip, args.actor
     if not actor or not any(ip in ipaddress.ip_network(n) for n in
                             ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12")):
         raise SystemExit("Use one private LAN address and a test actor")
     credential = secrets.token_hex(16)
-    marker = "BBX" + secrets.token_hex(3)
+    marker, second = "BBXA" + secrets.token_hex(3), "BBXB" + secrets.token_hex(3)
+    if args.b_only:
+        marker, second = second, None
     window = tk.Tk()
     window.title("Black Box · NJJ 临时重试测试")
-    with RetryProbe((str(ip), 18766), credential, actor, marker) as app:
+    with RetryProbe((str(ip), 18766), credential, actor, marker, second) as app:
         for line in ["仅限虚构测试角色，20 分钟自动关闭，关窗提前停止",
                      f"http://{ip}:18766/mcp", "临时 Bearer（不要截图或发送）",
-                     credential, "第一条测试消息", marker]:
+                     credential]:
             tk.Label(window, text=line, font=("Consolas", 16), pady=5).pack()
+        label = tk.Label(window, font=("Consolas", 18), pady=12, fg="#065f46")
+        label.pack()
+
+        def refresh():
+            status = app.display()
+            label.configure(text=status)
+            window.title("Black Box · " + status.splitlines()[0])
+            if app.phase == "done":
+                window.after(5000, window.destroy)
+            else:
+                window.after(250, refresh)
+
+        refresh()
         threading.Thread(target=app.serve_forever, daemon=True).start()
         app.emit("ready")
-        window.after(1199000, window.destroy)
+        window.after(max(1, 1198000-int((time.monotonic()-app.started)*1000)), window.destroy)
         try:
             window.mainloop()
         finally:
