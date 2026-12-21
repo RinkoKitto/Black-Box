@@ -7,7 +7,7 @@ import secrets
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-from test_phase02_http import Client
+from test_phase02_http import Client, connected, loopback
 
 
 def verify_mobile_fixture(client):

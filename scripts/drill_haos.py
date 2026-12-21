@@ -6,11 +6,9 @@ import secrets
 import sqlite3
 import tarfile
 import tempfile
-import threading
 
 from blackbox.core import copy_database
-from blackbox.server import Server
-from check_memory_http import Client
+from check_memory_http import connected, loopback
 from drill_fixture import check_fixture, drill, require, snapshot, MOBILE
 
 APP = "local_blackbox_memory.tar.gz"
@@ -44,32 +42,24 @@ def extract_fixture(archive, folder):
 def verify_http(restored, scopes):
     identities = [{"tenant": t, "character": c, "permission": "actor",
                    "token": secrets.token_urlsafe(32)} for t, c in scopes]
-    with Server(("127.0.0.1", 0), restored, identities) as srv:
-        worker = threading.Thread(target=srv.serve_forever, args=(0.05,))
-        worker.start()
-        try:
-            clients = [Client(srv.server_port, i["token"]) for i in identities]
-            for client in clients:
-                client.initialize()
-            third = "isolated-tenant-" + secrets.token_hex(8)
-            mids = ["mem-1", "mem-2", clients[2].record(third)]
-            queries = ["蓝鲸灯塔", MOBILE, third]
-            for idx, client in enumerate(clients):
-                own = client.call("read_memory", id=mids[idx], _actor={"characterId": scopes[idx][1]})
-                require(queries[idx] in own, "own read")
-                for j, mid in enumerate(mids):
-                    if j == idx:
-                        continue
-                    client.call("read_memory", denied=True, id=mid,
-                                tenant=scopes[j][0], character=scopes[j][1])
-                    result = client.call("search_memory", query=queries[j],
-                                         tenant=scopes[j][0], character=scopes[j][1])
-                    require(result == "", "foreign search")
-            clients[0].call("read_memory", denied=True, id=mids[0],
-                            _actor={"characterId": scopes[1][1]})
-        finally:
-            srv.shutdown()
-            worker.join()
+    with loopback(restored, identities) as srv:
+        clients = connected(srv.server_port, identities)
+        third = "isolated-tenant-" + secrets.token_hex(8)
+        mids = ["mem-1", "mem-2", clients[2].record(third)]
+        queries = ["蓝鲸灯塔", MOBILE, third]
+        for idx, client in enumerate(clients):
+            own = client.call("read_memory", id=mids[idx], _actor={"characterId": scopes[idx][1]})
+            require(queries[idx] in own, "own read")
+            for j, mid in enumerate(mids):
+                if j == idx:
+                    continue
+                client.call("read_memory", denied=True, id=mid,
+                            tenant=scopes[j][0], character=scopes[j][1])
+                result = client.call("search_memory", query=queries[j],
+                                     tenant=scopes[j][0], character=scopes[j][1])
+                require(result == "", "foreign search")
+        clients[0].call("read_memory", denied=True, id=mids[0],
+                        _actor={"characterId": scopes[1][1]})
 
 
 def run(archive):
