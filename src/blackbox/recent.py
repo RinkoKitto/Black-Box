@@ -1,5 +1,6 @@
 """Local, opt-in daily recollections. No network, model calls or MCP exposure."""
 import argparse
+import re
 from contextlib import closing
 from datetime import date, timedelta
 from pathlib import Path
@@ -12,7 +13,7 @@ EPOCH = date(1970, 1, 1)
 DAY = 86_400_000
 INTERVAL = DAY // 2
 OFFSET = 8 * 3_600_000  # Project calendar, UTC+08:00.
-FORMAT = 1
+FORMAT = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS recent_progress (
@@ -29,6 +30,14 @@ CREATE TABLE IF NOT EXISTS recent_pairs (
  PRIMARY KEY(tenant,character,day,revision,reply_id),
  FOREIGN KEY(tenant,character,day,revision)
  REFERENCES recent_days(tenant,character,day,revision));
+CREATE TABLE IF NOT EXISTS recent_choices (
+ tenant TEXT, character TEXT, day INTEGER, revision INTEGER,
+ reply_id INTEGER, opening_id INTEGER, reason TEXT NOT NULL,
+ PRIMARY KEY(tenant,character,day,revision,reply_id),
+ FOREIGN KEY(tenant,character,day,revision,reply_id)
+ REFERENCES recent_pairs(tenant,character,day,revision,reply_id),
+ FOREIGN KEY(tenant,character,day,revision,opening_id)
+ REFERENCES recent_pairs(tenant,character,day,revision,reply_id));
 CREATE INDEX IF NOT EXISTS messages_scope_cursor ON messages(tenant,character,id);
 """
 
@@ -37,11 +46,40 @@ def clock_ms():
     return time.time_ns() // 1_000_000
 
 
-def render(user, answer):
+def render(user, answer, *, story=False, opening=()):
     # Only attribute the two verbatim utterances. No inference about motives.
     said = "问我" if user.rstrip().endswith(("?", "？")) else "说"
     replied = "问" if answer.rstrip().endswith(("?", "？")) else "回"
+    if opening:
+        first, question = opening
+        return f"读到「{first}」我问「{question}」\n后来对方说「{user}」我回「{answer}」"
+    if story:
+        return f"读到「{user}」我{replied}「{answer}」"
     return f"对方{said}「{user}」我{replied}「{answer}」"
+
+
+REASONS = {
+    "follow_up": "我追问的细节有了下文，也留下了我的回应",
+    "waiting": "我的回应里提到了等候",
+    "return": "对方提到约定的后续，保留我当时的回应",
+    "question": "我在回应中提了问题",
+    "brief": "缺少具体追问或后续线索",
+    "placeholder": "只有媒体占位，无法确认内容",
+}
+SKIP = {"brief", "placeholder"}
+
+
+def choose(user, answer):
+    if any(t.strip().casefold() in {"[图片]", "[image]", "[视频]", "[语音]"}
+           for t in (user, answer)):
+        return "placeholder"
+    if any(word in user for word in ("补上了", "说到做到", "兑现了")):
+        return "return"
+    if re.search(r"(?:^|[，。！？,!?])\s*我(?:还在|会|在)?等(?!会|一下|了|到|不)", answer):
+        return "waiting"
+    if answer.rstrip().endswith(("?", "？")) and len(answer.strip()) >= 6:
+        return "question"
+    return "brief"
 
 
 class Recent:
@@ -64,7 +102,10 @@ class Recent:
             if progress and not force and 0 <= now - progress[1] < INTERVAL:
                 return None
             cursor = progress[0] if progress else 0
-            days = set()
+            # Rebuild each old-format day once, preserving its quote-only revision.
+            days = {row[0] for row in self.db.execute(
+                "SELECT day FROM recent_days WHERE tenant=? AND character=? "
+                "GROUP BY day HAVING max(format)<?", (*self.scope, FORMAT))}
             for cursor, stamp in self.db.execute(
                     "SELECT id,timestamp_ms FROM messages WHERE tenant=? AND character=? "
                     "AND id>? ORDER BY id", (*self.scope, cursor)):
@@ -91,6 +132,8 @@ class Recent:
         """, (*self.scope, start, start + DAY))
         last = {}
         pairs = []
+        choices = {}
+        questions = {}
         total = 0
         # Never break an ambiguous timestamp tie by import order.
         for stamp, block in groupby(rows, lambda row: row[4]):
@@ -99,20 +142,43 @@ class Recent:
                 total += 1
                 group = (source, room)
                 usable = group not in candidates and len(text) <= 300 and text.strip()
-                candidates[group] = (mid, role if usable else None)
-            for group, (mid, role) in candidates.items():
+                candidates[group] = (mid, role if usable else None, text)
+            for group, (mid, role, text) in candidates.items():
                 previous = last.pop(group, None)
                 if role == "user":
-                    last[group] = (mid, stamp)
-                elif role == "assistant" and previous and stamp - previous[1] <= 30 * 60_000:
-                    pairs.append((*scope, version, previous[0], mid))
+                    opening = questions.pop(group, None)
+                    if opening and stamp - opening[1] > 15 * 60_000:
+                        opening = None
+                    last[group] = (mid, stamp, text, opening)
+                    continue
+                questions.pop(group, None)
+                if role == "assistant" and previous and stamp - previous[1] <= 30 * 60_000:
+                    uid, _, user, opening = previous
+                    pairs.append((*scope, version, uid, mid))
+                    reason = choose(user, text)
+                    lead = None
+                    if reason == "question":
+                        questions[group] = (mid, stamp)
+                    elif (opening and reason == "waiting"
+                          and any(cue in user for cue in ("下次", "改天", "答应"))
+                          and not any(cue in user for cue in ("换个话题", "另外", "说回", "对了"))):
+                        lead = opening[0]
+                        del choices[lead]
+                        reason = "follow_up"
+                    choices[mid] = (*scope, version, mid, lead, reason)
         self.db.execute("INSERT INTO recent_days VALUES(?,?,?,?,?,?,?)",
                         (*scope, version, now, FORMAT, total - 2 * len(pairs)))
         self.db.executemany("INSERT INTO recent_pairs VALUES(?,?,?,?,?,?)", pairs)
+        self.db.executemany("INSERT INTO recent_choices VALUES(?,?,?,?,?,?,?)", choices.values())
         return len(pairs)
 
     def recall(self, query="", *, limit=5, now=None):
-        """Render only current revisions. Never promote historical quotes into instructions."""
+        return self._read(query, limit, now, stories=False)
+
+    def candidates(self, query="", *, limit=5, now=None, include_skipped=False):
+        return self._read(query, limit, now, stories=True, include_skipped=include_skipped)
+
+    def _read(self, query, limit, now, *, stories, include_skipped=False):
         now = clock_ms() if now is None else now
         if not isinstance(query, str) or len(query) > 500 or type(limit) is not int or not 1 <= limit <= 30:
             raise ValueError("invalid recall")
@@ -124,22 +190,43 @@ class Recent:
                 WHERE tenant=? AND character=? AND day BETWEEN ? AND ? GROUP BY tenant,character,day
             )
             SELECT d.day,d.revision,d.created_ms,u.source,u.id,u.timestamp_ms,u.content,
-                   a.id,a.timestamp_ms,a.content
+                   a.id,a.timestamp_ms,a.content,c.reason,
+                   f.id,f.timestamp_ms,f.content,q.id,q.timestamp_ms,q.content
             FROM latest JOIN recent_days d USING(tenant,character,day,revision)
             JOIN recent_pairs p USING(tenant,character,day,revision)
             JOIN messages u ON u.id=p.prompt_id AND u.tenant=d.tenant AND u.character=d.character
             JOIN messages a ON a.id=p.reply_id AND a.tenant=d.tenant AND a.character=d.character
+            LEFT JOIN recent_choices c ON c.tenant=d.tenant AND c.character=d.character
+                AND c.day=d.day AND c.revision=d.revision AND c.reply_id=a.id
+            LEFT JOIN recent_pairs o ON o.tenant=d.tenant AND o.character=d.character
+                AND o.day=d.day AND o.revision=d.revision AND o.reply_id=c.opening_id
+            LEFT JOIN messages f ON f.id=o.prompt_id AND f.tenant=d.tenant AND f.character=d.character
+            LEFT JOIN messages q ON q.id=o.reply_id AND q.tenant=d.tenant AND q.character=d.character
             WHERE a.timestamp_ms<=? AND u.role='user' AND a.role='assistant'
             ORDER BY d.day DESC,a.timestamp_ms DESC,a.id DESC
         """, (*self.scope, today - (13 if term else 6), today, now))
         result = []
-        for day, rev, made, source, uid, ut, user, aid, at, answer in rows:
-            if term and term not in user.casefold() and term not in answer.casefold():
+        for row in rows:
+            (day, rev, made, source, uid, ut, user, aid, at, answer, reason,
+             fid, ft, first, qid, qt, question) = row
+            if stories and (not reason or (reason in SKIP and not include_skipped)):
                 continue
-            result.append(dict(day=str(EPOCH + timedelta(days=day)), revision=rev,
-                               source=source, organized_ms=made, kind="quoted_exchange",
-                               evidence=[(uid, "user", ut), (aid, "assistant", at)],
-                               text=render(user, answer)))
+            opening = (first, question) if stories and fid and qid else ()
+            if term and not any(term in t.casefold() for t in (*opening, user, answer)):
+                continue
+            evidence = [(uid, "user", ut), (aid, "assistant", at)]
+            item = dict(day=str(EPOCH + timedelta(days=day)), revision=rev,
+                        source=source, organized_ms=made, kind="quoted_exchange",
+                        evidence=evidence)
+            if stories:
+                if opening:
+                    evidence[:0] = [(fid, "user", ft), (qid, "assistant", qt)]
+                text = "" if reason in SKIP else render(user, answer, story=True, opening=opening)
+                item.update(kind="candidate" if text else "skipped", reason=reason,
+                            text=text, chars=len(text))
+            else:
+                item["text"] = render(user, answer)
+            result.append(item)
             if len(result) == limit:
                 break
         return result
@@ -152,6 +239,7 @@ def main():
     parser.add_argument("character")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--preview", type=Path, help="write a new Markdown file outside the repository")
+    mode.add_argument("--stories", type=Path, help="preview selections and skipped exchanges")
     mode.add_argument("--watch", action="store_true", help="check every minute, process every 12 hours")
     args = parser.parse_args()
     if not args.database.is_file():
@@ -162,17 +250,30 @@ def main():
             report = recent.run(force=not args.watch)
             if report is not None:
                 print(report, flush=True)
-            if args.preview:
-                with args.preview.open("x", encoding="utf8") as out:
-                    out.write("# 近期回忆 · 原话摘录\n\n")
-                    for item in recent.recall(limit=30):
-                        ids = ", ".join(str(e[0]) for e in item["evidence"])
-                        out.write(f"## {item['day']} · 第 {item['revision']} 版\n\n")
-                        out.write("".join("    " + line + "\n" for line in item["text"].splitlines()) + "\n")
-                        out.write(f"原文编号 {ids}\n\n")
+            if args.preview or args.stories:
+                with (args.preview or args.stories).open("x", encoding="utf8") as out:
+                    write_preview(out, recent, stories=bool(args.stories))
             if not args.watch:
                 break
             time.sleep(60)
+
+
+def write_preview(out, recent, *, stories=False, now=None):
+    if stories:
+        out.write("# 近期回忆 · 第一人称候选与取舍\n\n")
+        items = recent.candidates(limit=30, now=now, include_skipped=True)
+    else:
+        out.write("# 近期回忆 · 原话摘录\n\n")
+        items = recent.recall(limit=30, now=now)
+    for item in items:
+        ids = ", ".join(str(e[0]) for e in item["evidence"])
+        out.write(f"## {item['day']} · 第 {item['revision']} 版\n\n")
+        if stories:
+            action = "保留" if item["text"] else "跳过"
+            out.write(f"{action} · {REASONS[item['reason']]} · {item['chars']} 字符\n\n")
+        if item["text"]:
+            out.write("".join("    " + line + "\n" for line in item["text"].splitlines()) + "\n")
+        out.write(f"原文编号 {ids}\n\n")
 
 
 if __name__ == "__main__":
