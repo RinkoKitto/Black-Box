@@ -205,6 +205,32 @@ class Acceptance(unittest.TestCase):
                 fixed = [r[7] for r in snapshot(self.path)["messages"] if r[8] == source]
                 self.assertCountEqual(fixed, range(STAMP, STAMP+33))
 
+    def test_03_continuous_full_replay_after_503(self):
+        # Synthetic chronology consistent with the counts, not captured phone data.
+        rows = [dict(role="user", content=TEXT, timestamp=STAMP+i) for i in range(37)]
+
+        def check(size):
+            saved = snapshot(self.path)["messages"]
+            self.assertCountEqual([r[7] for r in saved], range(STAMP, STAMP+size))
+
+        with running(self.path) as (_, _, _, raw, *_):
+            raw.call("ingest_raw", messages=rows[:31])
+            for start in (1, 2, 3, 4):
+                raw.call("ingest_raw", messages=rows[start:start+30])
+            check(34)
+            # B's failed request never reaches storage. The next batch covers it.
+            failed = rows[5:35]
+            self.assertEqual(sum(r["timestamp"] < STAMP+34 for r in failed), 29)
+            raw.call("ingest_raw", messages=failed)
+            check(35)
+            for start in (6, 7):
+                raw.call("ingest_raw", messages=rows[start:start+30])
+            check(37)
+        with running(self.path) as (_, _, _, raw, *_):
+            check(37)
+            raw.call("ingest_raw", messages=failed[::-1])
+            check(37)
+
     def test_03_invalid_tail_is_atomic(self):
         with running(self.path) as (_, _, _, raw, *_):
             first = dict(role="user", content=TEXT, timestamp=STAMP)

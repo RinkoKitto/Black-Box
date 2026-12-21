@@ -87,6 +87,50 @@ class RetryHTTP(unittest.TestCase):
                          [("A", True, 0), ("B", False, 1)])
         self.assertNotIn("demo-", self.log.getvalue())
 
+    def test_continuous_prior_coverage(self):
+        self.app.phase, self.app.second = "A", "demo-B"
+        rows = [dict(self.first, timestamp=STAMP+i, content=f"sample-{i}") for i in range(34)]
+        rows[0] = self.first
+        rows[31]["content"] = "demo-B"
+        self.send(rows[:31])
+        self.app.until = 0
+        self.send(rows[1:32], 503)
+        for start in (2, 3, 4):
+            self.send(rows[start:start+30])
+        self.app.until = 0
+        self.app.display()
+        report = json.loads(self.log.getvalue().splitlines()[-1])
+        self.assertEqual((report["prior_matches"], report["new_to_probe"]), (30, 1))
+        self.assertEqual((report["unseen_but_prior"], report["new_not_repeated"]), (1, 0))
+        self.assertFalse(self.app.prior)
+
+    def test_all_new_rows_covered_after_503(self):
+        self.app.phase, self.app.second = "A", "demo-B"
+        self.send([self.first])
+        self.app.until = 0
+        batch = [self.first, dict(self.second, content="demo-B")]
+        self.send(batch, 503)
+        self.send(batch[::-1])
+        self.send([self.first])
+        self.app.until = 0
+        self.app.display()
+        report = json.loads(self.log.getvalue().splitlines()[-1])
+        self.assertEqual((report["prior_matches"], report["new_to_probe"]), (1, 1))
+        self.assertEqual((report["unseen"], report["new_not_repeated"], report["marker_uncovered"]),
+                         (0, 0, 0))
+
+    def test_previous_other_session_and_source_do_not_cover_missing(self):
+        for change in (dict(sessionId="different"), dict(source="different")):
+            args = dict(messages=[self.second], _actor=dict(characterId="test-A"), sessionId="test-session")
+            args.update(change)
+            self.client.rpc("tools/call", dict(name="ingest_raw", arguments=args))
+        self.send([self.first, self.second], 503)
+        self.send([self.first])
+        self.app.until = 0
+        self.app.display()
+        report = json.loads(self.log.getvalue().splitlines()[-1])
+        self.assertEqual((report["prior_matches"], report["new_not_repeated"]), (0, 1))
+
     def test_b_only_stops_after_one_window(self):
         self.assertTrue(self.app.display().startswith("B "))
         self.send([self.first], 503)
