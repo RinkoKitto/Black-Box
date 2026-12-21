@@ -42,3 +42,11 @@
 ## 参考边界
 
 核对 [Veil 固定版本的默认提示词](https://github.com/yecays-ai/veil-agent/tree/0e92ee3e1cb7260527310168c52c5aaaa1bdc887/veil/prompts/defaults)。memory.experience.prompt.md 用历史消息和相关旧条目挑选经历，memory.event.group.md 判断是否同一件事，memory.event.story.md 和 memory.event.story.merge.md 分开处理叙述与修订，memory.consolidation.prompt.md 将关联与认知更新分开。默认提示词不能证明特定用户的运行配置。这里沿用角色原有语言，双语展示可另做。仅参考机制，不复制实现。
+
+## 03A 整理输入和来源约束
+
+参考 Veil 固定版本的 [经历整理](https://github.com/yecays-ai/veil-agent/blob/0e92ee3e1cb7260527310168c52c5aaaa1bdc887/veil/brain/experience_memory.py)、[事件分组](https://github.com/yecays-ai/veil-agent/blob/0e92ee3e1cb7260527310168c52c5aaaa1bdc887/veil/brain/event_grouping.py) 和 [事件叙述](https://github.com/yecays-ai/veil-agent/blob/0e92ee3e1cb7260527310168c52c5aaaa1bdc887/veil/brain/event_story.py)。借鉴增量进度、分组判定与叙述版本分离。保留角色原语言，不复制第三方实现。
+
+以 messages.id 跟踪新到资料，再按原始发生时间归入当地日期，迟到消息仅重算受影响的日期。分开租户、角色、来源与已知会话，不把未知会话视为已确认的同一段经历。每条候选须列出当事人的话、我的回应和各自证据 ID。同日有新证据时追加版本，不覆盖旧版本。只引用能够对齐的原话，无法判断谁说的就跳过。未经同意不调用外部模型。
+
+虚构例子。她说「我把那张车票留着了。」我回「背面那行字还在吗？」这一天可以写「她说车票还在。我问的却是背面那行字。」不能写成「她一直舍不得我」。若第二天她只回「还在」，在缺少明确指代时暂不补上结局。
