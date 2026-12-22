@@ -67,3 +67,7 @@ schema 2 原子增加三张表。历史请求无法回填，旧批次完整重�
 本次比对的两个提交历史有分叉，按文件核验。以[新版源码](https://github.com/yecays-ai/veil-agent/tree/445518eabe465b2c62ccc8e215cdb677fe24fc30/veil/brain)为参考。[写入变更说明](https://github.com/yecays-ai/veil-agent/pull/681)与 [brain_writer](https://github.com/yecays-ai/veil-agent/blob/445518eabe465b2c62ccc8e215cdb677fe24fc30/veil/brain/storage/brain_writer.py)提示在多人编辑与异步整理并存前先解决重复写和旧版本冲突。参考[事件证据与叙述](https://github.com/yecays-ai/veil-agent/blob/445518eabe465b2c62ccc8e215cdb677fe24fc30/veil/brain/event_story.py)和[验收测试](https://github.com/yecays-ai/veil-agent/blob/445518eabe465b2c62ccc8e215cdb677fe24fc30/tests/test_veil03_memory_acceptance.py)分离时间线、叙述和实际注入。旧文档的 event_grouping.py 属于旧快照。
 
 保持轻量单库与 MCP 兼容，不引入桌面运行时。仓库接口未标明许可证，本轮独立实现，不复制他人源码或提示词。未运行上游测试，项目验收独立计算。
+
+## 0.3.0 · NJJ 优先
+
+采用 Veil 记忆分层，先打通原文、近期经历与召回。查询时增量配对，避免后台任务和额外模型。独立保留主动记忆与角色隔离。事件与认知后续补齐。
