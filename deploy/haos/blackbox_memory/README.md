@@ -15,3 +15,7 @@ Samba ZIP 解压得到 blackbox_memory 目录，复制到 HAOS 的 本机 /addon
 ### 接收与重试
 
 ingest_raw 响应中的 receipt_id 对应一次成功提交，batch_id 表示同一批内容，inserted 表示新增的不同原文条数，ambiguous 表示未带消息 ID 且与已有行重合的条数。匿名重复只能确认再次收到，不能据此断言再次发生。每次接收仅保存引用，不复制正文。外部程序可提供稳定的 messages[].id 和 conversation_id，保持类型一致。record_memory 可传 request_id，重试沿用同一个值，新的主动记录须另给新值。不要用时间或文字自动推断 request_id。
+
+## 0.3.0 · NJJ 优先
+
+recent_character 默认空，仅等于主角色字符串时启用。只返回首次启用后新入库、十四天内的同角色配对原话。停用期间上传的内容在重新启用后也可能返回。只用于虚构私聊。原文上传用 raw，记忆查询用 actor，禁止把 raw 开放给模型。查询至少三个字母、数字或汉字，按连续片段匹配，历史对话最多 1500 字符。

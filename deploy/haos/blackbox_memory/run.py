@@ -19,8 +19,11 @@ def bindings(config):
             scopes.append((tenant, target, actor, raw))
         else:
             scopes.append((target, character, actor, raw))
-    return [{'token': item[index], 'tenant': item[0], 'character': item[1], 'permission': permission}
+    identities = [{'token': item[index], 'tenant': item[0], 'character': item[1], 'permission': permission}
             for index, permission in ((2, 'actor'), (3, 'raw')) for item in scopes]
+    if config.get('recent_character') == character:
+        identities[0]['recent'] = True
+    return identities
 
 
 if __name__ == '__main__':
