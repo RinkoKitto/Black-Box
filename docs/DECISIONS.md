@@ -57,3 +57,13 @@ schema 2 原子增加三张表。历史请求无法回填，旧批次完整重�
 ## 03A · 先验证可追溯原话
 
 沿用消息插入序号作进度，迟到消息按发生日期重算。对话配对只保留原文编号，生成时间、版本、跳过条数与断点一起提交。默认不向角色工具暴露原文，避免扩大原权限。测试与恢复共用回环服务和连接初始化，保留独立子进程重启测试以及各自的隔离断言。
+
+## 03A · 分开保存原话配对和叙述选择
+
+候选只记取舍理由及一到两对原话的引用，与每日版本和游标在同一事务提交。原话和候选共用查询、时间窗口和导出逻辑。合并仅影响候选显示，引用模式仍可逐对读取。角色原话之外只加第一人称连接语。跨日关联和事项状态后续独立验证。
+
+## Veil 参考版本更新 · 445518e
+
+本次比对的两个提交历史有分叉，按文件核验。以[新版源码](https://github.com/yecays-ai/veil-agent/tree/445518eabe465b2c62ccc8e215cdb677fe24fc30/veil/brain)为参考。[写入变更说明](https://github.com/yecays-ai/veil-agent/pull/681)与 [brain_writer](https://github.com/yecays-ai/veil-agent/blob/445518eabe465b2c62ccc8e215cdb677fe24fc30/veil/brain/storage/brain_writer.py)提示在多人编辑与异步整理并存前先解决重复写和旧版本冲突。参考[事件证据与叙述](https://github.com/yecays-ai/veil-agent/blob/445518eabe465b2c62ccc8e215cdb677fe24fc30/veil/brain/event_story.py)和[验收测试](https://github.com/yecays-ai/veil-agent/blob/445518eabe465b2c62ccc8e215cdb677fe24fc30/tests/test_veil03_memory_acceptance.py)分离时间线、叙述和实际注入。旧文档的 event_grouping.py 属于旧快照。
+
+保持轻量单库与 MCP 兼容，不引入桌面运行时。仓库接口未标明许可证，本轮独立实现，不复制他人源码或提示词。未运行上游测试，项目验收独立计算。
