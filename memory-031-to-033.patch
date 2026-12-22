@@ -1,0 +1,185 @@
+diff --git a/deploy/haos/blackbox_memory/README.md b/deploy/haos/blackbox_memory/README.md
+index 8a20dbb..2877855 100644
+--- a/deploy/haos/blackbox_memory/README.md
++++ b/deploy/haos/blackbox_memory/README.md
+@@ -23,3 +23,7 @@ recent_character 默认空，仅等于主角色字符串时启用。只返回首
+ ## 0.3.1 · NJJ 两条连接
+
+ 原查询连接保持 /mcp 和 actor 凭据，发现三个角色工具。独立上传连接改为 /raw/mcp 和 raw 凭据，重新发现后只列 ingest_raw。不要授权模型主动调用上传工具。旧 /mcp 仍接受 raw 凭据且只列上传工具。路径分开便于定位客户端故障，不能保证客户端按完整 URL 区分熔断状态。
++
++## 0.3.2 诊断
++
++已认证的 JSON-RPC 方法 `blackbox/diagnostics` 只返回当前凭据自启动以来的计数，不列入角色工具。listed 为工具发现，added 和 no_new_rows 按上传批次计，hit 和 empty 按查询计，denied、invalid 和 internal 为调用拒绝、参数或查找失败、内部错误。缺项为零。计数不含认证前、网络层或客户端拦截的请求。重启清零。
+diff --git a/deploy/haos/blackbox_memory/config.yaml b/deploy/haos/blackbox_memory/config.yaml
+index a4a17af..e1da2c3 100644
+--- a/deploy/haos/blackbox_memory/config.yaml
++++ b/deploy/haos/blackbox_memory/config.yaml
+@@ -1,5 +1,5 @@
+ name: Black Box Memory
+-version: "0.3.1"
++version: "0.3.3"
+ slug: blackbox_memory
+ description: "Black Box 独立长期记忆服务，提供 MCP 记忆检索、读取、主动记录与原文存储。"
+ arch: [aarch64, amd64]
+diff --git a/scripts/check_memory_http.py b/scripts/check_memory_http.py
+index 1526f94..1cf4403 100644
+--- a/scripts/check_memory_http.py
++++ b/scripts/check_memory_http.py
+@@ -34,7 +34,7 @@ def check(host, port, authenticated=False, mobile_fixture=False):
+         print("PASS: fresh MCP client matched mem-2 exactly")
+         return
+     version = client.initialize()
+-    print("initialize OK; version:", version if version in ("0.2.0", "0.2.3", "0.2.4", "0.2.5", "0.3.0", "0.3.1") else "other")
++    print("initialize OK; version:", version if version in ("0.2.0", "0.2.3", "0.2.4", "0.2.5", "0.3.0", "0.3.1", "0.3.2", "0.3.3") else "other")
+     tools = client.rpc("tools/list", {})["result"]["tools"]
+     if not {"record_memory", "search_memory", "read_memory"} <= {t["name"] for t in tools}:
+         raise AssertionError("missing actor tools")
+diff --git a/src/blackbox/core.py b/src/blackbox/core.py
+index 3ac0716..e9f53d6 100644
+--- a/src/blackbox/core.py
++++ b/src/blackbox/core.py
+@@ -111,8 +111,12 @@ class Store:
+                 raise ValueError('invalid role')
+             content = msg.get('content')
+             stamp = msg.get('timestamp')
+-            if not isinstance(content, str) or len(content) > 100000 or isinstance(stamp, bool) or not isinstance(stamp, int) or not 10**12 <= stamp < 10**13:
+-                raise ValueError('invalid content or 13-digit timestamp')
++            if not isinstance(content, str) or len(content) > 100000:
++                raise ValueError('invalid content')
++            if type(stamp) is not int:
++                raise ValueError('timestamp string' if isinstance(stamp, str) else 'invalid timestamp type')
++            if not 10**12 <= stamp < 10**13:
++                raise ValueError('invalid timestamp range')
+             entry = (msg['role'], content, stamp)
+             identifier = optional_id(msg, 'id')
+             # Anonymous rows retain the largest multiplicity witnessed in one
+diff --git a/src/blackbox/server.py b/src/blackbox/server.py
+index 0bd511e..6980ca4 100644
+--- a/src/blackbox/server.py
++++ b/src/blackbox/server.py
+@@ -1,4 +1,5 @@
+ """Bearer-scoped JSON-RPC MCP endpoint. Standard-library-only production subset."""
++from collections import Counter
+ import hmac
+ import json
+ import re
+@@ -32,12 +33,32 @@ ACTOR_TOOLS = [
+ ]
+
+
++def failure_key(name, error):
++    tool_name = name if name in ('ingest_raw', 'search_memory', 'record_memory', 'read_memory') else 'other'
++    reason = {
++        'actor mismatch': 'actor',
++        'raw capability required': 'permission',
++        'actor capability required': 'permission',
++        'messages must contain 1-500 entries': 'messages',
++        'invalid source': 'source',
++        'invalid role': 'role',
++        'invalid content': 'content',
++        'timestamp string': 'timestamp_string',
++        'invalid timestamp type': 'timestamp_type',
++        'invalid timestamp range': 'timestamp_range',
++        'invalid message or conversation identifier': 'identifier',
++        'invalid search': 'query_or_limit',
++    }.get(str(error), 'other')
++    return f'{tool_name}.{reason}'
++
++
+ class Server(ThreadingHTTPServer):
+     daemon_threads = True
+
+     def __init__(self, address, db_path, identities, origin=''):
+         self.store_lock = threading.RLock()
+         self.identities = identities
++        self.outcomes = {id(item): Counter() for item in identities}
+         if not identities or len({v['token'] for v in identities}) != len(identities):
+             raise ValueError('credentials missing or duplicated')
+         for item in identities:
+@@ -65,6 +86,24 @@ class Server(ThreadingHTTPServer):
+         self.store.close()
+         super().server_close()
+
++    def observed_call(self, identity, name, args):
++        # Called under store_lock. Only fixed categories, never caller-supplied keys.
++        counts = self.outcomes[id(identity)]
++        try:
++            value = self.dispatch(identity, name, args)
++        except (PermissionError, ValueError, TypeError, KeyError, LookupError) as exc:
++            counts['denied' if isinstance(exc, PermissionError) else 'invalid'] += 1
++            counts[failure_key(name, exc)] += 1
++            raise
++        except Exception:
++            counts['internal'] += 1
++            raise
++        if name == 'ingest_raw':
++            counts['added' if value['inserted'] else 'no_new_rows'] += 1
++        elif name == 'search_memory':
++            counts['hit' if value else 'empty'] += 1
++        return value
++
+     def dispatch(self, identity, name, args):
+         tenant, character = identity['tenant'], identity['character']
+         actor = args.get('_actor')
+@@ -151,8 +190,13 @@ class Handler(BaseHTTPRequestHandler):
+             if 'id' not in request:
+                 return self.respond(202, origin=cors)
+             if method == 'initialize':
+-                result = {'protocolVersion': params.get('protocolVersion') if params.get('protocolVersion') in VERSIONS else VERSIONS[0], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'blackbox-raw' if raw else 'blackbox', 'version': '0.3.1'}}
++                result = {'protocolVersion': params.get('protocolVersion') if params.get('protocolVersion') in VERSIONS else VERSIONS[0], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'blackbox-raw' if raw else 'blackbox', 'version': '0.3.3'}}
++            elif method == 'blackbox/diagnostics':
++                with self.server.store_lock:
++                    result = dict(self.server.outcomes[id(identity)])
+             elif method == 'tools/list':
++                with self.server.store_lock:
++                    self.server.outcomes[id(identity)]['listed'] += 1
+                 result = {'tools': RAW_TOOLS if raw else ACTOR_TOOLS}
+             elif method == 'ping':
+                 result = {}
+@@ -161,7 +205,7 @@ class Handler(BaseHTTPRequestHandler):
+                 if not isinstance(args, dict):
+                     raise ValueError('invalid arguments')
+                 with self.server.store_lock:
+-                    value = self.server.dispatch(identity, name, args)
++                    value = self.server.observed_call(identity, name, args)
+                 result = {'content': [{'type': 'text', 'text': value if isinstance(value, str) else json.dumps(value)}], 'isError': False}
+             else:
+                 raise ValueError('unsupported method')
+diff --git a/tests/test_phase02_http.py b/tests/test_phase02_http.py
+index ae02d0d..26ef395 100644
+--- a/tests/test_phase02_http.py
++++ b/tests/test_phase02_http.py
+@@ -139,6 +139,33 @@ class Acceptance(unittest.TestCase):
+         self.addCleanup(tmp.cleanup)
+         self.path = Path(tmp.name) / "source.sqlite"
+
++    def test_scoped_diagnostics(self):
++        def counts(client):
++            return client.rpc("blackbox/diagnostics", {})["result"]
++
++        with running(self.path) as (actor, _, _, raw, other, _):
++            raw.endpoint = "/raw/mcp"
++            Client(actor.port, None).rpc("blackbox/diagnostics", {}, 401)
++            self.assertEqual(counts(raw), {})
++            raw.rpc("tools/list", {})
++            raw.call("search_memory", query=TEXT, denied=True)
++            raw.call("ingest_raw", messages=[], denied=True)
++            raw.call("ingest_raw", messages=[dict(role="user", content=TEXT, timestamp=str(STAMP))], denied=True)
++            raw.call(TEXT, denied=True)
++            raw.ingest(id="sample")
++            raw.ingest(id="sample")
++            actor.call("search_memory", query="absent")
++            actor.record()
++            actor.call("search_memory", query=TEXT)
++            self.assertEqual(counts(actor), {"hit": 1, "empty": 1})
++            self.assertEqual(counts(other), {})
++            self.assertEqual(counts(raw), {"listed": 1, "denied": 2, "invalid": 2,
++                                           "ingest_raw.messages": 1, "ingest_raw.timestamp_string": 1,
++                                           "search_memory.permission": 1, "other.permission": 1,
++                                           "added": 1, "no_new_rows": 1})
++        with running(self.path) as clients:
++            self.assertEqual(counts(clients[3]), {})
++
+     def test_01_protocol(self):
+         with running(self.path) as (a, *others):
+             for credential in (None, secrets.token_urlsafe(32)):

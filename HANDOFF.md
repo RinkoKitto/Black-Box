@@ -1,3 +1,5 @@
+**最新交接请先读 [NEXT_SESSION.md](NEXT_SESSION.md)。** 旧版本段落仅作历史。
+
 # Phase 02 交接 · 2026-12-19
 
 以文末 0.2.4 交接为准，之前条目保留作历史。工作目录 Black-Box-main。先读 AGENTS、STATUS、README、CODEX、ROADMAP、docs/ACCEPTANCE.md 末尾、架构、协议和安全规则。只处理虚构测试。当前 H618 0.2.4，地址 http://盒子局域网地址:18764/mcp ，保持现有绑定和权限。终端运行 git log -1 查看文档提交。
@@ -90,3 +92,15 @@ recent.py 的 --stories 输出候选与取舍，--preview 保留原话模式。�
 ## 0.3.1 · 分离工具发现和上传地址
 
 单应用备份 83aad77c，原源码 /share/bbm031-XXpdLBAm/old。原查询 /mcp 不动，上传使用 /raw/mcp，raw 凭据仅发现 ingest_raw。不得给模型主动调用权限。手机验证用全新虚构标记，核对工具原文。
+
+## 0.3.2 · 手机上传诊断
+
+单应用备份 7307015d，旧源码 /share/bbm032-XXcfcPLe/old。诊断前备份 44256444。以各自凭据在 /mcp 与 /raw/mcp 调用 blackbox/diagnostics，启动后初始均仅 listed=1。先看增量，再用角色查询标记。不要再次发送相同测试消息。只用虚构私聊。
+
+## 0.3.3 · 区分无效调用原因
+
+备份 c946fb7c，旧源码 /share/bbm033-XXLkbLpb/old。两路径初始均仅 listed=1。先用 blackbox/diagnostics 查询两边增量，再从角色路径验证最新虚构标记。升级期间出现的短暂连接重置已恢复。
+
+### 2026-12-23 03:19 · NJJ 最新结果
+
+普通连接关闭原文后未再出现拒绝。Raw 的 4 次无效调用均为 ingest_raw.timestamp_type，测试车站未读回。下一步细分消息时间戳类型，不重复旧题。设备为 0.3.3，GitHub 新检出请先核对源码版本并按交接说明处理补丁。
