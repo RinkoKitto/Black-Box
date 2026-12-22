@@ -14,7 +14,7 @@ def tool(name, fields):
     return {'name': name, 'description': name.replace('_', ' '), 'inputSchema': {'type': 'object', 'properties': fields, 'additionalProperties': True}}
 
 
-TOOLS = [
+RAW_TOOLS = [
     tool('ingest_raw', {
         'messages': {'type': 'array', 'items': {'type': 'object', 'properties': {
             'id': {'type': ['string', 'integer', 'null']},
@@ -22,6 +22,8 @@ TOOLS = [
         'source': {'type': 'string'},
         'conversation_id': {'type': ['string', 'integer', 'null']},
     }),
+]
+ACTOR_TOOLS = [
     tool('record_memory', {'text': {'type': 'string'},
                            'request_id': {'type': ['string', 'integer', 'null'],
                                           'description': 'Unique per new write. Reuse only for retries.'}}),
@@ -121,7 +123,7 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(204 if origin == self.server.origin and origin else 403, origin=bool(origin and origin == self.server.origin))
 
     def do_POST(self):
-        if self.path != '/mcp':
+        if self.path not in ('/mcp', '/raw/mcp'):
             return self.respond(404)
         origin = self.headers.get('Origin')
         if origin and origin != self.server.origin:
@@ -131,6 +133,9 @@ class Handler(BaseHTTPRequestHandler):
         identity = next((item for item in self.server.identities if len(authorization) == 1 and hmac.compare_digest(authorization[0], 'Bearer ' + item['token'])), None)
         if identity is None:
             return self.respond(401, origin=cors)
+        raw = identity['permission'] == 'raw'
+        if self.path == '/raw/mcp' and not raw:
+            return self.respond(403, origin=cors)
         length = self.headers.get_all('Content-Length', [])
         if len(length) != 1 or not length[0].isdigit() or int(length[0]) > 262144 or self.headers.get_content_type() != 'application/json':
             return self.respond(400, origin=cors)
@@ -146,9 +151,9 @@ class Handler(BaseHTTPRequestHandler):
             if 'id' not in request:
                 return self.respond(202, origin=cors)
             if method == 'initialize':
-                result = {'protocolVersion': params.get('protocolVersion') if params.get('protocolVersion') in VERSIONS else VERSIONS[0], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'blackbox', 'version': '0.3.0'}}
+                result = {'protocolVersion': params.get('protocolVersion') if params.get('protocolVersion') in VERSIONS else VERSIONS[0], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'blackbox-raw' if raw else 'blackbox', 'version': '0.3.1'}}
             elif method == 'tools/list':
-                result = {'tools': TOOLS}
+                result = {'tools': RAW_TOOLS if raw else ACTOR_TOOLS}
             elif method == 'ping':
                 result = {}
             elif method == 'tools/call':
