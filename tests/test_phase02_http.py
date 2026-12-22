@@ -406,5 +406,38 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(snapshot(backup), before)
 
 
+class MobileRecall(unittest.TestCase):
+    def test_new_only_and_restart(self):
+        addon = Path(__file__).resolve().parents[1] / "deploy/haos/blackbox_memory/run.py"
+        bindings = runpy.run_path(str(addon))["bindings"]
+        config = dict(tenant="T", character="A")
+        for field in ("actor_token", "raw_token"):
+            config[field] = secrets.token_urlsafe(32)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "phone.db"
+            now = int(time.time()*1000)-10000
+            query = "青柠码头0785的取件码是什么"
+            def send(raw, offset, value):
+                rows = [dict(role="user", content="青柠码头0785的取件码是"+value, timestamp=now+offset),
+                        dict(role="assistant", content="收到", timestamp=now+offset+1)]
+                raw.call("ingest_raw", messages=rows)
+            for step, mode in enumerate(("", "A", "A", "B")):
+                ids = bindings(dict(config, recent_character=mode))
+                with loopback(path, ids) as srv:
+                    actor, raw = connected(srv.server_port, ids)
+                    if not mode:
+                        send(raw, 0, "old")
+                    if step == 1:
+                        self.assertFalse(actor.call("search_memory", query=query))
+                        send(raw, 10, "blue")
+                        send(raw, 10, "blue")
+                    hit = actor.call("search_memory", query=query, question=query, top_k=5, n_results=5)
+                    self.assertEqual(hit.count("blue"), int(mode == "A"))
+                    self.assertNotIn("old", hit)
+                    raw.call("search_memory", query=query, denied=True)
+                    self.assertFalse(actor.call("search_memory", query="是什么"))
+                    actor.call("search_memory", query=query, denied=True, _actor={"characterId":"B"})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

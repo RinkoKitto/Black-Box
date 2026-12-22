@@ -17,7 +17,7 @@ class PackageTest(unittest.TestCase):
                 (folder / name).write_bytes((ROOT / "deploy/haos/blackbox_memory" / name).read_bytes())
             package = folder / "blackbox"
             package.mkdir()
-            for name in ("__init__.py", "core.py", "server.py"):
+            for name in ("__init__.py", "core.py", "server.py", "recent.py"):
                 (package / name).write_bytes((ROOT / "src/blackbox" / name).read_bytes())
             dockerfile = (folder / "Dockerfile").read_text()
             self.assertIn("WORKDIR /opt/blackbox", dockerfile)
