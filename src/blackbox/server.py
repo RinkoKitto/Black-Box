@@ -5,6 +5,7 @@ import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .core import Store
+from .recent import Recent
 
 VERSIONS = ('2025-03-26', '2025-06-18', '2025-11-25')
 
@@ -47,7 +48,12 @@ class Server(ThreadingHTTPServer):
         if origin and not re.fullmatch(r'https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?', origin):
             raise ValueError('invalid origin')
         self.store = Store(db_path)
+        self.recent = {}
         try:
+            for item in identities:
+                if item['permission'] == 'actor' and item.get('recent') is True:
+                    scope = item['tenant'], item['character']
+                    self.recent[scope] = Recent(self.store, *scope, new_only=True)
             super().__init__(address, Handler)
         except Exception:
             self.store.close()
@@ -78,7 +84,12 @@ class Server(ThreadingHTTPServer):
             return row[0]
         if name == 'search_memory':
             query = args.get('query', args.get('question'))
-            return '\n'.join(self.store.search(tenant, character, query, args.get('limit', args.get('top_k', args.get('n_results', 5)))))
+            limit = args.get('limit', args.get('top_k', args.get('n_results', 5)))
+            hits = self.store.search(tenant, character, query, limit)
+            recent = self.recent.get((tenant, character))
+            if identity.get('recent') is True and recent and len(hits) < limit:
+                hits.extend(recent.context(query, limit - len(hits)))
+            return '\n'.join(hits)
         raise ValueError('unknown tool')
 
 
@@ -135,7 +146,7 @@ class Handler(BaseHTTPRequestHandler):
             if 'id' not in request:
                 return self.respond(202, origin=cors)
             if method == 'initialize':
-                result = {'protocolVersion': params.get('protocolVersion') if params.get('protocolVersion') in VERSIONS else VERSIONS[0], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'blackbox', 'version': '0.2.5'}}
+                result = {'protocolVersion': params.get('protocolVersion') if params.get('protocolVersion') in VERSIONS else VERSIONS[0], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'blackbox', 'version': '0.3.0'}}
             elif method == 'tools/list':
                 result = {'tools': TOOLS}
             elif method == 'ping':
