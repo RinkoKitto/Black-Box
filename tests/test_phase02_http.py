@@ -21,6 +21,8 @@ STAMP = 1750000000000
 
 
 class Client:
+    endpoint = "/mcp"
+
     def __init__(self, port, credential, host="127.0.0.1"):
         self.host, self.port, self.credential = host, port, credential
         self.seq = 0
@@ -35,7 +37,7 @@ class Client:
         if self.credential:
             headers["Authorization"] = "Bearer " + self.credential
         with closing(http.client.HTTPConnection(self.host, self.port, timeout=5)) as conn:
-            conn.request("POST", "/mcp", json.dumps(packet), headers)
+            conn.request("POST", self.endpoint, json.dumps(packet), headers)
             res = conn.getresponse()
             data = res.read()
             if res.status != status:
@@ -142,7 +144,22 @@ class Acceptance(unittest.TestCase):
             for credential in (None, secrets.token_urlsafe(32)):
                 Client(a.port, credential).rpc("initialize", {}, 401)
             tools = a.rpc("tools/list", {})["result"]["tools"]
-            self.assertEqual({t["name"] for t in tools}, {"record_memory", "search_memory", "read_memory", "ingest_raw"})
+            self.assertEqual({t["name"] for t in tools}, {"record_memory", "search_memory", "read_memory"})
+            raw = others[2]
+            for endpoint in ("/mcp", "/raw/mcp"):
+                raw.endpoint = endpoint
+                self.assertEqual(raw.initialize(), a.version)
+                listing = raw.rpc("tools/list", {})["result"]["tools"]
+                self.assertEqual([t["name"] for t in listing], ["ingest_raw"])
+                raw.call("search_memory", query="test", denied=True)
+            self.assertEqual(raw.ingest(), 1)
+            wrong = Client(a.port, a.credential)
+            wrong.endpoint = "/raw/mcp"
+            wrong.rpc("tools/list", {}, 403)
+            wrong.credential = None
+            wrong.rpc("tools/list", {}, 401)
+            wrong.endpoint = "/raw/mcp-extra"
+            wrong.rpc("tools/list", {}, 404)
             self.assertEqual(a.call("search_memory", query="虚构"), "")
             manifest = Path(__file__).resolve().parents[1] / "deploy/haos/blackbox_memory" / "config.yaml"
             self.assertIn(f'version: "{a.version}"', manifest.read_text(encoding="utf8").splitlines())
