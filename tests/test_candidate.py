@@ -64,7 +64,7 @@ class Candidate(unittest.TestCase):
             db.execute("INSERT INTO memories VALUES(1,'T','A','early',1,1)")
             db.commit()
         with closing(Store(path)) as s:
-            self.assertEqual(s.db.execute("PRAGMA user_version").fetchone(), (2,))
+            self.assertEqual(s.db.execute("PRAGMA user_version").fetchone(), (3,))
             self.assertEqual(s.read("T", "A", "mem-1")[0], "early")
             self.assertEqual(s.ingest("T", "A", {"messages": [ROW]})["ambiguous"], 0)
 

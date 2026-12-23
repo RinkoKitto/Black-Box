@@ -139,6 +139,102 @@ class Acceptance(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name) / "source.sqlite"
 
+    def test_scoped_diagnostics(self):
+        def counts(client):
+            return client.rpc("blackbox/diagnostics", {})["result"]
+
+        with running(self.path) as (actor, _, _, raw, other, _):
+            raw.endpoint = "/raw/mcp"
+            Client(actor.port, None).rpc("blackbox/diagnostics", {}, 401)
+            self.assertEqual(counts(raw), {})
+            raw.rpc("tools/list", {})
+            raw.call("search_memory", query=TEXT, denied=True)
+            raw.call("ingest_raw", messages=[], denied=True)
+            raw.call("ingest_raw", messages=[dict(role="user", content=TEXT, timestamp=str(STAMP))], denied=True)
+            raw.call(TEXT, denied=True)
+            raw.ingest(id="sample")
+            raw.ingest(id="sample")
+            actor.call("search_memory", query="absent")
+            actor.record()
+            actor.call("search_memory", query=TEXT)
+            self.assertEqual(counts(actor), {"hit": 1, "empty": 1})
+            self.assertEqual(counts(other), {})
+            self.assertEqual(counts(raw), {"listed": 1, "denied": 2, "invalid": 2,
+                                           "ingest_raw.messages": 1, "ingest_raw.timestamp_string": 1,
+                                           "search_memory.permission": 1, "other.permission": 1,
+                                           "added": 1, "no_new_rows": 1})
+        with running(self.path) as clients:
+            self.assertEqual(counts(clients[3]), {})
+
+    def test_timestamp_type_diagnostics_whitelist(self):
+        def counts(client):
+            return client.rpc("blackbox/diagnostics", {})["result"]
+
+        with running(self.path) as (_, _, _, raw, *_):
+            raw.endpoint = "/raw/mcp"
+            valid = dict(role="user", content=TEXT, timestamp=STAMP)
+            cases = [
+                ([dict(role="user", content=TEXT)], "missing", False),
+                ([dict(role="user", content=TEXT, timestamp=True)], "bool", False),
+                ([dict(role="user", content=TEXT, timestamp=1750000000000.0)], "float_int", False),
+                ([dict(role="user", content=TEXT, timestamp=1750000000000.5)], "float_frac", False),
+                ([dict(role="user", content=TEXT, timestamp=[STAMP])], "container", False),
+                ([dict(role="user", content=TEXT, timestamp={"ms": STAMP})], "container", False),
+                ([valid, dict(role="user", content=TEXT)], "missing", True),
+                ([dict(role="user", content=TEXT), dict(role="user", content=TEXT, timestamp=True)], "mixed", False),
+                ([valid, dict(role="user", content=TEXT, timestamp=1750000000000.0),
+                  dict(role="user", content=TEXT, timestamp=True)], "mixed", True),
+            ]
+            before = snapshot(self.path)
+            for msgs, _, _ in cases:
+                raw.call("ingest_raw", messages=msgs, denied=True)
+            self.assertEqual(snapshot(self.path), before)
+            diag = counts(raw)
+            self.assertEqual(diag, {
+                "invalid": len(cases),
+                "ingest_raw.timestamp_type": len(cases),
+                "ingest_raw.timestamp_type.missing": 2,
+                "ingest_raw.timestamp_type.bool": 1,
+                "ingest_raw.timestamp_type.float_int": 1,
+                "ingest_raw.timestamp_type.float_frac": 1,
+                "ingest_raw.timestamp_type.container": 2,
+                "ingest_raw.timestamp_type.mixed": 2,
+                "ingest_raw.timestamp_type.partial": 2,
+            })
+
+    def test_undated_null_timestamp_mixed_batch(self):
+        def counts(client):
+            return client.rpc("blackbox/diagnostics", {})["result"]
+
+        with running(self.path) as (_, _, _, raw, *_):
+            raw.endpoint = "/raw/mcp"
+            batch = [
+                dict(role="system", content="开场白无时间", timestamp=None),
+                dict(role="user", content="蓝莓站台长椅有绿色雨伞", timestamp=STAMP),
+                dict(role="assistant", content="记住了", timestamp=STAMP + 1000),
+                dict(role="user", content="无时间补充", timestamp=None),
+            ]
+            first = json.loads(raw.call("ingest_raw", messages=batch))
+            self.assertEqual((first["inserted"], first["undated"], first["undated_inserted"], first["duplicate"]),
+                             (2, 2, 2, False))
+            second = json.loads(raw.call("ingest_raw", messages=batch))
+            self.assertEqual((second["inserted"], second["undated"], second["undated_inserted"], second["duplicate"]),
+                             (0, 2, 0, True))
+            with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+                dated = db.execute("SELECT role,content,timestamp_ms FROM messages ORDER BY id").fetchall()
+                undated = db.execute("SELECT role,content FROM undated_messages ORDER BY id").fetchall()
+            self.assertEqual(dated, [("user", "蓝莓站台长椅有绿色雨伞", STAMP), ("assistant", "记住了", STAMP + 1000)])
+            self.assertEqual(undated, [("system", "开场白无时间"), ("user", "无时间补充")])
+            self.assertEqual(counts(raw), {
+                "added": 1,
+                "no_new_rows": 1,
+                "ingest_raw.undated_batches": 2,
+                "ingest_raw.undated_rows": 4,
+                "ingest_raw.undated_inserted": 2,
+                "ingest_raw.undated_role.system": 2,
+                "ingest_raw.undated_role.user": 2,
+            })
+
     def test_01_protocol(self):
         with running(self.path) as (a, *others):
             for credential in (None, secrets.token_urlsafe(32)):
@@ -274,7 +370,7 @@ class Acceptance(unittest.TestCase):
         with running(self.path) as (_, _, _, raw, *_):
             first = dict(role="user", content=TEXT, timestamp=STAMP)
             before = snapshot(self.path)
-            raw.call("ingest_raw", denied=True, messages=[first, dict(first, timestamp=None)])
+            raw.call("ingest_raw", denied=True, messages=[first, dict(first, timestamp=True)])
             self.assertEqual(snapshot(self.path), before)
             raw.call("ingest_raw", messages=[first])
             self.assertEqual(len(snapshot(self.path)["messages"]), 1)
@@ -454,6 +550,28 @@ class MobileRecall(unittest.TestCase):
                     raw.call("search_memory", query=query, denied=True)
                     self.assertFalse(actor.call("search_memory", query="是什么"))
                     actor.call("search_memory", query=query, denied=True, _actor={"characterId":"B"})
+
+    def test_separate_batches_and_natural_question_fallback(self):
+        addon = Path(__file__).resolve().parents[1] / "deploy/haos/blackbox_memory/run.py"
+        bindings = runpy.run_path(str(addon))["bindings"]
+        config = dict(tenant="T", character="A", recent_character="A")
+        for field in ("actor_token", "raw_token"):
+            config[field] = secrets.token_urlsafe(32)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "split.db"
+            now = int(time.time() * 1000) - 10000
+            ids = bindings(config)
+            with loopback(path, ids) as srv:
+                actor, raw = connected(srv.server_port, ids)
+                # Separate anonymous batches + >300-char assistant reply
+                raw.call("ingest_raw", messages=[dict(role="user", content="琥珀灯塔的管理员养了一只戴红围巾的银狐。", timestamp=now)])
+                raw.call("ingest_raw", messages=[dict(role="assistant", content="我记住琥珀灯塔的银狐了。" + "细节" * 200, timestamp=now + 500)])
+                exact = actor.call("search_memory", query="琥珀灯塔")
+                self.assertIn("琥珀灯塔", exact)
+                self.assertIn("银狐", exact)
+                natural = actor.call("search_memory", query="琥珀灯塔的管理员养了什么？")
+                self.assertIn("戴红围巾的银狐", natural)
+                self.assertFalse(actor.call("search_memory", query="是什么"))
 
 
 if __name__ == "__main__":
