@@ -78,6 +78,13 @@ H618 已升级，旧测试数据读回通过。五组重放均未新增消息，
 
 0.3.0 手机优先测试包，本地 74 项通过。设备升级与 NJJ 验收另记。
 
+## Stage 1 真机闭环通过 · 0.3.6（2026-12-23）
+
+- **路线图精简**：参照 `veil-agent` 第四阶段减法原则修订 `ROADMAP.md` 为 4 阶段（Stage 1–4）。
+- **0.3.4**：`blackbox/diagnostics` 增加 `ingest_raw.timestamp_type` 固定白名单细分计数，真机定位 NJJ 批次含 `null` + `partial`（6/6 命中）。
+- **0.3.5**：Schema 3 新增 `undated_messages` 表无损承接 `timestamp: null`（不伪造时间、不静默丢弃），真机 `ingest_raw` 转为 `added: 3, no_new_rows: 1`，零 `invalid`/零 `denied`。
+- **0.3.6**：`Recent.context()` 增加近 14 天 `messages` 原文兜底与自然问句匹配（保留 `floor`、1500 字预算、去重与防注入包裹）。本地 76 项非 git 单测全过，H618 升级前冷备 `a9af8ce8`。**软糯糯同角色新会话自动召回一次答对**，最终诊断 `actor: {"hit":3}`、`raw: {"added":2,"no_new_rows":1}`。Stage 1 正式通过，准备进入 Stage 2。
+
 ## 0.3.0 · H618 服务端已验收
 
 H618 单应用已升级至 0.3.0，原主测试角色已开启近期召回。真实 MCP 服务端验证通过，NJJ 首轮盲测和手机原文自动上传分开验收。
