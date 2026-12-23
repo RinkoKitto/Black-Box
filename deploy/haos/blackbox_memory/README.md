@@ -23,3 +23,7 @@ recent_character 默认空，仅等于主角色字符串时启用。只返回首
 ## 0.3.1 · NJJ 两条连接
 
 原查询连接保持 /mcp 和 actor 凭据，发现三个角色工具。独立上传连接改为 /raw/mcp 和 raw 凭据，重新发现后只列 ingest_raw。不要授权模型主动调用上传工具。旧 /mcp 仍接受 raw 凭据且只列上传工具。路径分开便于定位客户端故障，不能保证客户端按完整 URL 区分熔断状态。
+
+## 0.3.2 诊断
+
+已认证的 JSON-RPC 方法 `blackbox/diagnostics` 只返回当前凭据自启动以来的计数，不列入角色工具。listed 为工具发现，added 和 no_new_rows 按上传批次计，hit 和 empty 按查询计，denied、invalid 和 internal 为调用拒绝、参数或查找失败、内部错误。缺项为零。计数不含认证前、网络层或客户端拦截的请求。重启清零。
