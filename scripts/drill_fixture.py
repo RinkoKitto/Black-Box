@@ -24,7 +24,7 @@ def snapshot(db):
     result = {name: db.execute(f"SELECT * FROM {name} ORDER BY rowid").fetchall()
             for name in TABLES}
     # A v1 source becomes a v2 database with empty receipt tables on open.
-    upgraded = db.execute("PRAGMA user_version").fetchone()[0] == 2
+    upgraded = db.execute("PRAGMA user_version").fetchone()[0] >= 2
     for name in ("batch_items", "receipts", "record_requests"):
         result[name] = db.execute(f"SELECT * FROM {name} ORDER BY rowid").fetchall() if upgraded else []
     return result
@@ -47,7 +47,7 @@ def check_fixture(db):
     raw = db.execute("""SELECT m.tenant,m.character,m.role,m.content,m.timestamp_ms,m.source
                         FROM messages m JOIN batches b ON m.batch_id=b.id
                         AND (m.tenant,m.character,m.source)=(b.tenant,b.character,b.source)
-                        WHERE m.source IN (?,?) ORDER BY m.id""", (marker, marker+"-b")).fetchall()
+                        WHERE m.source IN (?,?) ORDER BY m.id""", (marker), (marker+"-b"))).fetchall()
     require(len(raw) == 3, "raw count")
     stamp = raw[0][4]
     require(10**12 <= stamp < 10**13, "message time")
@@ -75,6 +75,7 @@ def drill(path):
             require(not store.search(*old, MOBILE), "search scope")
             added = store.record(*new, "local restore fixture")
         with closing(Store(restored)) as store:
+            require(snapshot(store.db) == original, "restored rows")
             require(store.read(*new, added) == ("local restore fixture",), "reopen")
             require(store.read(*old, added) is None, "new record scope")
         for item in (path, archive):
