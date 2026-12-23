@@ -437,7 +437,8 @@ class Acceptance(unittest.TestCase):
             self.assertEqual(a.call("search_memory", **args), mid + " " + text)
             for other in (b, u):
                 self.assertEqual(other.call("search_memory", **args), "")
-            for miss in ("虚构港口A42 编号", "虚构港口%_？", "？！", q.replace("编号", "密码")):
+            self.assertEqual(a.call("search_memory", query="虚构港口A42 编号"), mid + " " + text)
+            for miss in ("虚构港口%_？", "？！", q.replace("编号", "密码")):
                 self.assertEqual(a.call("search_memory", query=miss), "")
             literal = a.record(q)
             self.assertEqual(a.call("search_memory", **args), literal + " " + q)
