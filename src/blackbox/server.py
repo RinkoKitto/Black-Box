@@ -1,10 +1,11 @@
 """Bearer-scoped JSON-RPC MCP endpoint. Standard-library-only production subset."""
+from collections import Counter
 import hmac
 import json
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from .core import Store
+from .core import Store, classify_timestamp_batch
 from .recent import Recent
 
 VERSIONS = ('2025-03-26', '2025-06-18', '2025-11-25')
@@ -32,12 +33,32 @@ ACTOR_TOOLS = [
 ]
 
 
+def failure_key(name, error):
+    tool_name = name if name in ('ingest_raw', 'search_memory', 'record_memory', 'read_memory') else 'other'
+    reason = {
+        'actor mismatch': 'actor',
+        'raw capability required': 'permission',
+        'actor capability required': 'permission',
+        'messages must contain 1-500 entries': 'messages',
+        'invalid source': 'source',
+        'invalid role': 'role',
+        'invalid content': 'content',
+        'timestamp string': 'timestamp_string',
+        'invalid timestamp type': 'timestamp_type',
+        'invalid timestamp range': 'timestamp_range',
+        'invalid message or conversation identifier': 'identifier',
+        'invalid search': 'query_or_limit',
+    }.get(str(error), 'other')
+    return f'{tool_name}.{reason}'
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, address, db_path, identities, origin=''):
         self.store_lock = threading.RLock()
         self.identities = identities
+        self.outcomes = {id(item): Counter() for item in identities}
         if not identities or len({v['token'] for v in identities}) != len(identities):
             raise ValueError('credentials missing or duplicated')
         for item in identities:
@@ -64,6 +85,39 @@ class Server(ThreadingHTTPServer):
     def server_close(self):
         self.store.close()
         super().server_close()
+
+    def observed_call(self, identity, name, args):
+        # Called under store_lock. Only fixed categories, never caller-supplied keys.
+        counts = self.outcomes[id(identity)]
+        try:
+            value = self.dispatch(identity, name, args)
+        except (PermissionError, ValueError, TypeError, KeyError, LookupError) as exc:
+            counts['denied' if isinstance(exc, PermissionError) else 'invalid'] += 1
+            key = failure_key(name, exc)
+            counts[key] += 1
+            if key == 'ingest_raw.timestamp_type' and isinstance(args.get('messages'), list):
+                detail, partial = classify_timestamp_batch(args['messages'])
+                counts[f'ingest_raw.timestamp_type.{detail}'] += 1
+                if partial:
+                    counts['ingest_raw.timestamp_type.partial'] += 1
+            raise
+        except Exception:
+            counts['internal'] += 1
+            raise
+        if name == 'ingest_raw':
+            counts['added' if (value['inserted'] or value.get('undated_inserted')) else 'no_new_rows'] += 1
+            if value.get('undated'):
+                counts['ingest_raw.undated_batches'] += 1
+                counts['ingest_raw.undated_rows'] += value['undated']
+                counts['ingest_raw.undated_inserted'] += value.get('undated_inserted', 0)
+                for msg in args.get('messages', ()):
+                    if isinstance(msg, dict) and 'timestamp' in msg and msg['timestamp'] is None:
+                        role = msg.get('role')
+                        tag = role if role in ('user', 'assistant', 'system') else 'other'
+                        counts[f'ingest_raw.undated_role.{tag}'] += 1
+        elif name == 'search_memory':
+            counts['hit' if value else 'empty'] += 1
+        return value
 
     def dispatch(self, identity, name, args):
         tenant, character = identity['tenant'], identity['character']
@@ -151,8 +205,13 @@ class Handler(BaseHTTPRequestHandler):
             if 'id' not in request:
                 return self.respond(202, origin=cors)
             if method == 'initialize':
-                result = {'protocolVersion': params.get('protocolVersion') if params.get('protocolVersion') in VERSIONS else VERSIONS[0], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'blackbox-raw' if raw else 'blackbox', 'version': '0.3.1'}}
+                result = {'protocolVersion': params.get('protocolVersion') if params.get('protocolVersion') in VERSIONS else VERSIONS[0], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'blackbox-raw' if raw else 'blackbox', 'version': '0.3.6'}}
+            elif method == 'blackbox/diagnostics':
+                with self.server.store_lock:
+                    result = dict(self.server.outcomes[id(identity)])
             elif method == 'tools/list':
+                with self.server.store_lock:
+                    self.server.outcomes[id(identity)]['listed'] += 1
                 result = {'tools': RAW_TOOLS if raw else ACTOR_TOOLS}
             elif method == 'ping':
                 result = {}
@@ -161,7 +220,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(args, dict):
                     raise ValueError('invalid arguments')
                 with self.server.store_lock:
-                    value = self.server.dispatch(identity, name, args)
+                    value = self.server.observed_call(identity, name, args)
                 result = {'content': [{'type': 'text', 'text': value if isinstance(value, str) else json.dumps(value)}], 'isError': False}
             else:
                 raise ValueError('unsupported method')

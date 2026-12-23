@@ -2,6 +2,7 @@
 from contextlib import closing
 import hashlib
 import json
+import math
 import sqlite3
 import time
 from pathlib import Path
@@ -45,6 +46,17 @@ CREATE TABLE IF NOT EXISTS record_requests (
 '''
 
 
+UNDATED_SCHEMA = '''
+CREATE TABLE IF NOT EXISTS undated_messages (
+ id INTEGER PRIMARY KEY, batch_id INTEGER NOT NULL REFERENCES batches(id),
+ tenant TEXT NOT NULL, character TEXT NOT NULL, ordinal INTEGER NOT NULL,
+ role TEXT NOT NULL, content TEXT NOT NULL, received_ms INTEGER NOT NULL,
+ source TEXT NOT NULL, fingerprint TEXT NOT NULL,
+ UNIQUE(tenant, character, fingerprint));
+CREATE INDEX IF NOT EXISTS undated_scope ON undated_messages(tenant, character, id);
+'''
+
+
 def identity_digest(value):
     if value is None:
         return None
@@ -68,6 +80,42 @@ def sentence_form(text):
     return text.translate(SENTENCE_MARKS)
 
 
+def _timestamp_kind(msg):
+    if not isinstance(msg, dict) or 'timestamp' not in msg:
+        return 'missing'
+    stamp = msg['timestamp']
+    if isinstance(stamp, bool):
+        return 'bool'
+    if type(stamp) is int:
+        return 'valid' if 10**12 <= stamp < 10**13 else 'range'
+    if stamp is None:
+        return 'null'
+    if isinstance(stamp, str):
+        return 'string'
+    if isinstance(stamp, float):
+        if math.isfinite(stamp):
+            return 'float_int' if stamp.is_integer() else 'float_frac'
+        return 'other'
+    if isinstance(stamp, (list, dict)):
+        return 'container'
+    return 'other'
+
+
+def classify_timestamp_batch(messages):
+    """Return (whitelist_kind, has_valid_rows) for failed timestamp batches. Never records raw values."""
+    kinds = [_timestamp_kind(msg) for msg in messages]
+    bad = {k for k in kinds if k != 'valid'}
+    partial = 'valid' in kinds and bool(bad)
+    if not bad:
+        return 'other', False
+    if len(bad) > 1:
+        return 'mixed', partial
+    kind = next(iter(bad))
+    if kind in ('missing', 'null', 'bool', 'float_int', 'float_frac', 'container', 'other'):
+        return kind, partial
+    return 'other', partial
+
+
 class Store:
     def __init__(self, path):
         path = Path(path)
@@ -79,12 +127,17 @@ class Store:
         self.db.execute('PRAGMA busy_timeout=10000')
         self.db.execute('PRAGMA journal_mode=WAL')
         version = self.db.execute('PRAGMA user_version').fetchone()[0]
-        if version > 2:
+        if version > 3:
             raise ValueError('database version is newer than server')
-        if version < 2:
+        if version < 3:
             with self.db:
-                self.db.executescript('BEGIN IMMEDIATE;\n' + (SCHEMA if not version else '')
-                                      + DELIVERY_SCHEMA + 'PRAGMA user_version=2;')
+                sql = 'BEGIN IMMEDIATE;\n'
+                if version < 1:
+                    sql += SCHEMA
+                if version < 2:
+                    sql += DELIVERY_SCHEMA
+                sql += UNDATED_SCHEMA + 'PRAGMA user_version=3;'
+                self.db.executescript(sql)
 
     def close(self):
         self.db.close()
@@ -110,9 +163,16 @@ class Store:
             if not isinstance(msg, dict) or not isinstance(msg.get('role'), str) or not msg['role']:
                 raise ValueError('invalid role')
             content = msg.get('content')
-            stamp = msg.get('timestamp')
-            if not isinstance(content, str) or len(content) > 100000 or isinstance(stamp, bool) or not isinstance(stamp, int) or not 10**12 <= stamp < 10**13:
-                raise ValueError('invalid content or 13-digit timestamp')
+            if not isinstance(content, str) or len(content) > 100000:
+                raise ValueError('invalid content')
+            if 'timestamp' not in msg:
+                raise ValueError('invalid timestamp type')
+            stamp = msg['timestamp']
+            if stamp is not None:
+                if type(stamp) is not int:
+                    raise ValueError('timestamp string' if isinstance(stamp, str) else 'invalid timestamp type')
+                if not 10**12 <= stamp < 10**13:
+                    raise ValueError('invalid timestamp range')
             entry = (msg['role'], content, stamp)
             identifier = optional_id(msg, 'id')
             # Anonymous rows retain the largest multiplicity witnessed in one
@@ -128,23 +188,33 @@ class Store:
             anonymous.append(identifier is None)
         digest = hashlib.sha256(json.dumps([source, normalized], ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
         received = int(time.time() * 1000)
+        undated_total = sum(1 for entry in normalized if entry[2] is None)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             existing = self.db.execute('SELECT id FROM batches WHERE tenant=? AND character=? AND digest=?', (tenant, character, digest)).fetchone()
             if existing:
                 batch = existing[0]
                 # A schema-1 batch has no mapping until the next full replay.
-                if self.db.execute('SELECT 1 FROM batch_items WHERE batch_id=? LIMIT 1', (batch,)).fetchone():
-                    return self._receipt(batch, received, 0, sum(anonymous), True)
+                if (self.db.execute('SELECT 1 FROM batch_items WHERE batch_id=? LIMIT 1', (batch,)).fetchone()
+                        or self.db.execute('SELECT 1 FROM undated_messages WHERE batch_id=? LIMIT 1', (batch,)).fetchone()):
+                    return self._receipt(batch, received, 0, sum(anonymous), True, undated_total, 0)
             else:
                 batch = self.db.execute(
                     'INSERT INTO batches(tenant,character,digest,source,received_ms) VALUES(?,?,?,?,?)',
                     (tenant, character, digest, source, received)).lastrowid
-            inserted = ambiguous = 0
+            inserted = ambiguous = undated_inserted = 0
             room = identity_digest(conversation)
             for index, entry in enumerate(normalized):
                 role, content, stamp = entry[:3]
                 fingerprint = hashlib.sha256(json.dumps([source, *entry], ensure_ascii=False).encode()).hexdigest()
+                if stamp is None:
+                    result = self.db.execute(
+                        'INSERT OR IGNORE INTO undated_messages(batch_id,tenant,character,ordinal,role,content,received_ms,source,fingerprint) VALUES(?,?,?,?,?,?,?,?,?)',
+                        (batch, tenant, character, index, role, content, received, source, fingerprint))
+                    undated_inserted += result.rowcount
+                    if not result.rowcount:
+                        ambiguous += int(anonymous[index])
+                    continue
                 result = self.db.execute('INSERT OR IGNORE INTO messages(batch_id,tenant,character,ordinal,role,content,timestamp_ms,source,fingerprint) VALUES(?,?,?,?,?,?,?,?,?)', (batch, tenant, character, index, role, content, stamp, source, fingerprint))
                 inserted += result.rowcount
                 if result.rowcount:
@@ -156,14 +226,15 @@ class Store:
                         (tenant, character, fingerprint)).fetchone()
                 self.db.execute('INSERT INTO batch_items VALUES(?,?,?,?,?)',
                                 (batch, index, mid, anonymous[index], room))
-            return self._receipt(batch, received, inserted, ambiguous, bool(existing))
+            return self._receipt(batch, received, inserted, ambiguous, bool(existing), undated_total, undated_inserted)
 
-    def _receipt(self, batch, received, inserted, ambiguous, duplicate):
+    def _receipt(self, batch, received, inserted, ambiguous, duplicate, undated=0, undated_inserted=0):
         receipt = self.db.execute(
             'INSERT INTO receipts(batch_id,received_ms,inserted,ambiguous) VALUES(?,?,?,?)',
             (batch, received, inserted, ambiguous)).lastrowid
         return {'batch_id': batch, 'inserted': inserted, 'duplicate': duplicate,
-                'receipt_id': receipt, 'ambiguous': ambiguous}
+                'receipt_id': receipt, 'ambiguous': ambiguous,
+                'undated': undated, 'undated_inserted': undated_inserted}
 
     def record(self, tenant, character, text, source_message_id=None, *, request_id=None):
         self.scope(tenant, character)
@@ -222,11 +293,13 @@ def copy_database(source, target):
     """Take a complete SQLite snapshot, including committed WAL pages."""
     target = Path(target)
     version = source.execute("PRAGMA user_version").fetchone()[0]
-    if version not in (1, 2):
+    if version not in (1, 2, 3):
         raise ValueError("unsupported Black Box schema")
     required = {"messages", "batches", "memories", "memory_versions"}
-    if version == 2:
+    if version >= 2:
         required.update({'batch_items', 'receipts', 'record_requests'})
+    if version >= 3:
+        required.add('undated_messages')
     tables = {row[0] for row in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if not required <= tables:
         raise ValueError("missing Black Box tables")
