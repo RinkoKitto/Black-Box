@@ -1,5 +1,7 @@
 import json
 from pathlib import Path
+from blackbox.embed import Embedder
+from blackbox.organizer import ChatClient, Organizer
 from blackbox.server import Server
 
 
@@ -26,9 +28,45 @@ def bindings(config):
     return identities
 
 
+def build_embedder(config):
+    url = (config.get('embed_url') or '').strip()
+    key = (config.get('embed_api_key') or '').strip()
+    model = (config.get('embed_model') or '').strip()
+    if not (url and key and model):
+        return None
+    return Embedder(url, key, model, timeout_ms=config.get('embed_timeout_ms', 650))
+
+
+def build_organizer(server, config):
+    url = (config.get('llm_url') or '').strip()
+    key = (config.get('llm_api_key') or '').strip()
+    model = (config.get('llm_model') or '').strip()
+    if not (url and key and model):
+        return None
+    client = ChatClient(url, key, model)
+    return Organizer(
+        server.store,
+        server.store_lock,
+        client,
+        embedder=server.embedder,
+        daily_max_calls=config.get('organizer_daily_max_calls', 30),
+        daily_max_tokens=config.get('organizer_daily_max_tokens', 60000),
+    )
+
+
 if __name__ == '__main__':
     config = json.loads(Path('/data/options.json').read_text())
+    embedder = build_embedder(config)
     with Server(('0.0.0.0', 18764), '/data/blackbox/memory.sqlite',
-                bindings(config), config.get('origin', '')) as server:
+                bindings(config), config.get('origin', ''),
+                embedder=embedder) as server:
+        organizer = build_organizer(server, config)
+        if organizer is not None:
+            from blackbox.organizer import OrganizerLoop
+            scopes = [(i['tenant'], i['character']) for i in server.identities if i['permission'] == 'actor']
+            server.organizer = organizer
+            server.organizer_loop = OrganizerLoop(
+                organizer, scopes, interval_sec=config.get('organizer_interval_sec', 1800))
+            server.organizer_loop.start()
         print('Black Box Memory ready on /mcp', flush=True)
         server.serve_forever()
