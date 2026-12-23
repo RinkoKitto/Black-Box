@@ -86,3 +86,9 @@ schema 2 原子增加三张表。历史请求无法回填，旧批次完整重�
 - **0.3.4 白名单诊断**：`blackbox/diagnostics` 对 `ingest_raw.timestamp_type` 细分统计固定白名单类别（`missing`/`null`/`bool`/`float_int`/`float_frac`/`container`/`other`/`mixed`/`partial`），绝不记录原值或调用方键名。
 - **0.3.5 Schema 3（`undated_messages`）**：针对实测证实的 NJJ `"timestamp": null` 混批，新增独立表 `undated_messages` 无损承接显式 `timestamp: null` 的行，绝不以接收时间伪造原始时间、绝不静默丢弃；缺键及其他非法类型仍原子整批拒绝。
 - **0.3.6 `Recent.context()` 兜底召回**：保留 `Recent.run()`/`recall()` 既有测试契约不变，在 MCP 召回入口 `Recent.context()` 中对未配对（跨批次/长回复）的近 14 天 `messages` 原文做去重兜底和自然问句片段匹配，严格遵守 `floor`、1500 字预算与防注入包裹。
+
+## 2026-12-23 · 0.4.0 Stage 2 核心检索与异步轻量整理
+
+- **Schema 4（FTS5 trigram + 状态位 + 向量与整理表）**：为 `memories` 与 `messages` 建立外部内容表 FTS5（`tokenize='trigram'`）及增删改同步触发器（不重复存储原文，兼容 Stage 3 的 8.8 万条历史）；为 `memories` 新增 `status`（`active` / `finished_cold` / `locked`），默认自动召回自动排除 `finished_cold`，按 `include_cold=true` 或 ID 仍可回查，`locked` 禁止后台自动覆盖。
+- **热路径混合检索与熔断保护（`embed.py`）**：纯 Python 标准库实现 OpenAI 兼容 `/v1/embeddings` 客户端与 RRF 融合；`search_memory` 同步热路径并发单次 Query Embedding，默认 650ms 超时即刻降级返回本地 FTS5 结果，绝不阻塞 NJJ；`record_memory` 异步后台计算向量；`blackbox/diagnostics` 仅记录白名单状态计数（`search_memory.embed_ok/timeout/error`）。
+- **异步轻量整理器（`organizer.py`）**：按 `organizer_progress` 增量拉取新消息，跳过空行与媒体占位符，将 3 分钟内同说话人连发消息聚合为 Turn（支持跨零点）；调用 OpenAI 兼容轻量模型产出带证据 ID 的记忆与状态更新，强制校验 `source_message_id` 归属、遵守每日调用与 Token 上限、失败指数退避，且绝不覆盖 `locked` 记忆。所有外部 API 均可通过 HAOS Add-on 选项按需启用，未配置时零外网请求。
