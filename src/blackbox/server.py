@@ -6,6 +6,8 @@ import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .core import Store, classify_timestamp_batch
+from .embed import hybrid_search, schedule_memory_embedding
+from .organizer import OrganizerLoop
 from .recent import Recent
 
 VERSIONS = ('2025-03-26', '2025-06-18', '2025-11-25')
@@ -26,10 +28,11 @@ RAW_TOOLS = [
 ]
 ACTOR_TOOLS = [
     tool('record_memory', {'text': {'type': 'string'},
+                           'status': {'type': 'string', 'enum': ['active', 'finished_cold', 'locked']},
                            'request_id': {'type': ['string', 'integer', 'null'],
                                           'description': 'Unique per new write. Reuse only for retries.'}}),
     tool('read_memory', {'id': {'type': 'string'}}),
-    tool('search_memory', {'query': {'type': 'string'}, 'question': {'type': 'string'}, 'limit': {'type': 'integer'}, 'top_k': {'type': 'integer'}, 'n_results': {'type': 'integer'}}),
+    tool('search_memory', {'query': {'type': 'string'}, 'question': {'type': 'string'}, 'limit': {'type': 'integer'}, 'top_k': {'type': 'integer'}, 'n_results': {'type': 'integer'}, 'include_cold': {'type': 'boolean'}}),
 ]
 
 
@@ -55,9 +58,13 @@ def failure_key(name, error):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, db_path, identities, origin=''):
+    def __init__(self, address, db_path, identities, origin='', *,
+                 embedder=None, organizer=None, organizer_interval_sec=1800):
         self.store_lock = threading.RLock()
         self.identities = identities
+        self.embedder = embedder
+        self.organizer = organizer
+        self.organizer_loop = None
         self.outcomes = {id(item): Counter() for item in identities}
         if not identities or len({v['token'] for v in identities}) != len(identities):
             raise ValueError('credentials missing or duplicated')
@@ -73,16 +80,25 @@ class Server(ThreadingHTTPServer):
         self.store = Store(db_path)
         self.recent = {}
         try:
+            actor_scopes = []
             for item in identities:
-                if item['permission'] == 'actor' and item.get('recent') is True:
+                if item['permission'] == 'actor':
                     scope = item['tenant'], item['character']
-                    self.recent[scope] = Recent(self.store, *scope, new_only=True)
+                    actor_scopes.append(scope)
+                    if item.get('recent') is True:
+                        self.recent[scope] = Recent(self.store, *scope, new_only=True)
             super().__init__(address, Handler)
+            if self.organizer is not None and actor_scopes:
+                self.organizer_loop = OrganizerLoop(
+                    self.organizer, actor_scopes, interval_sec=organizer_interval_sec)
+                self.organizer_loop.start()
         except Exception:
             self.store.close()
             raise
 
     def server_close(self):
+        if self.organizer_loop is not None:
+            self.organizer_loop.stop()
         self.store.close()
         super().server_close()
 
@@ -132,7 +148,16 @@ class Server(ThreadingHTTPServer):
         if identity['permission'] != 'actor':
             raise PermissionError('actor capability required')
         if name == 'record_memory':
-            return {'id': self.store.record(tenant, character, args.get('text'), request_id=args.get('request_id'))}
+            status = args.get('status', 'active')
+            text = args.get('text')
+            mid = self.store.record(
+                tenant, character, text,
+                request_id=args.get('request_id'), status=status)
+            if self.embedder is not None:
+                schedule_memory_embedding(
+                    self.store, self.store_lock, self.embedder,
+                    tenant, character, mid, text)
+            return {'id': mid}
         if name == 'read_memory':
             row = self.store.read(tenant, character, args.get('id'))
             if row is None:
@@ -141,7 +166,12 @@ class Server(ThreadingHTTPServer):
         if name == 'search_memory':
             query = args.get('query', args.get('question'))
             limit = args.get('limit', args.get('top_k', args.get('n_results', 5)))
-            hits = self.store.search(tenant, character, query, limit)
+            include_cold = bool(args.get('include_cold', False))
+            hits, embed_state = hybrid_search(
+                self.store, tenant, character, query, limit,
+                embedder=self.embedder, include_cold=include_cold)
+            if embed_state in ('ok', 'timeout', 'error'):
+                self.outcomes[id(identity)][f'search_memory.embed_{embed_state}'] += 1
             recent = self.recent.get((tenant, character))
             if identity.get('recent') is True and recent and len(hits) < limit:
                 hits.extend(recent.context(query, limit - len(hits)))
@@ -205,7 +235,7 @@ class Handler(BaseHTTPRequestHandler):
             if 'id' not in request:
                 return self.respond(202, origin=cors)
             if method == 'initialize':
-                result = {'protocolVersion': params.get('protocolVersion') if params.get('protocolVersion') in VERSIONS else VERSIONS[0], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'blackbox-raw' if raw else 'blackbox', 'version': '0.3.6'}}
+                result = {'protocolVersion': params.get('protocolVersion') if params.get('protocolVersion') in VERSIONS else VERSIONS[0], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'blackbox-raw' if raw else 'blackbox', 'version': '0.4.0'}}
             elif method == 'blackbox/diagnostics':
                 with self.server.store_lock:
                     result = dict(self.server.outcomes[id(identity)])

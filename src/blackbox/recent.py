@@ -86,6 +86,7 @@ def choose(user, answer):
 class Recent:
     def __init__(self, store, tenant, character, *, new_only=False):
         store.scope(tenant, character)
+        self.store = store
         self.scope = (tenant, character)
         self.db = store.db
         if self.db.in_transaction:
@@ -142,23 +143,40 @@ class Recent:
         return hits
 
     def _raw_fallback(self, term, limit, now, exclude_ids=()):
-        """Fallback to recent 14-day raw messages when NJJ splits batches or sends >300-char replies."""
+        """Fallback to recent 14-day raw messages via FTS5 trigram first, then recent scan."""
         today = (now + OFFSET) // DAY
         start_ms = (today - 13) * DAY - OFFSET
+        fts_rows = self.store.fts_search_messages(
+            *self.scope, term, limit=max(limit * 3, 15),
+            min_id=self.floor, min_timestamp_ms=start_ms)
+        matched = []
+        seen_ids = set(exclude_ids)
+        for mid, role, content, stamp in fts_rows:
+            if mid in seen_ids or role not in ("user", "assistant") or stamp > now:
+                continue
+            text = content.strip()
+            if not text:
+                continue
+            seen_ids.add(mid)
+            day_str = str(EPOCH + timedelta(days=(stamp + OFFSET) // DAY))
+            clipped = text if len(text) <= 400 else text[:397] + "..."
+            prefix = "对方说" if role == "user" else "我回"
+            matched.append((3, stamp, day_str, f"{prefix}「{clipped}」"))
+        if len(matched) >= limit:
+            return [(day_str, snippet) for _, _, day_str, snippet in matched[:limit]]
         rows = self.db.execute(
             "SELECT id,role,timestamp_ms,content FROM messages "
             "WHERE tenant=? AND character=? AND id>? AND timestamp_ms>=? AND timestamp_ms<=? "
             "AND role IN ('user','assistant') ORDER BY timestamp_ms DESC,id DESC LIMIT 200",
             (*self.scope, self.floor, start_ms, now)).fetchall()
         if not rows:
-            return []
+            return [(day_str, snippet) for _, _, day_str, snippet in matched[:limit]]
         needle = term.casefold()
         tokens = [t for t in re.split(r"(?:的是|的是什么|是什么|是多少|还记得|记得|什么|怎么|哪里|在哪|谁|吗|呢|的|了|把|被|有|在|[，。？！；,?!;\s]+)", needle)
                   if sum(c.isalnum() for c in t) >= 2]
         tokens.sort(key=len, reverse=True)
-        matched = []
         for mid, role, stamp, content in rows:
-            if mid in exclude_ids:
+            if mid in seen_ids:
                 continue
             text = content.strip()
             if not text:
@@ -167,6 +185,7 @@ class Recent:
             score = 2 if needle in folded else (1 if any(t in folded for t in tokens) else 0)
             if not score:
                 continue
+            seen_ids.add(mid)
             day_str = str(EPOCH + timedelta(days=(stamp + OFFSET) // DAY))
             clipped = text if len(text) <= 400 else text[:397] + "..."
             prefix = "对方说" if role == "user" else "我回"

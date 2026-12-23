@@ -1,8 +1,10 @@
 """Minimal SQLite memory store with credential-bound scopes."""
+from array import array
 from contextlib import closing
 import hashlib
 import json
 import math
+import re
 import sqlite3
 import time
 from pathlib import Path
@@ -55,6 +57,118 @@ CREATE TABLE IF NOT EXISTS undated_messages (
  UNIQUE(tenant, character, fingerprint));
 CREATE INDEX IF NOT EXISTS undated_scope ON undated_messages(tenant, character, id);
 '''
+
+
+STAGE2_SCHEMA = '''
+CREATE INDEX IF NOT EXISTS memories_scope_status ON memories(tenant, character, status);
+CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
+ text, content='memories', content_rowid='id', tokenize='trigram');
+CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
+ INSERT INTO memories_fts(rowid, text) VALUES (new.id, new.text);
+END;
+CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
+ INSERT INTO memories_fts(memories_fts, rowid, text) VALUES('delete', old.id, old.text);
+END;
+CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE OF text ON memories BEGIN
+ INSERT INTO memories_fts(memories_fts, rowid, text) VALUES('delete', old.id, old.text);
+ INSERT INTO memories_fts(rowid, text) VALUES (new.id, new.text);
+END;
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+ content, content='messages', content_rowid='id', tokenize='trigram');
+CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+ INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content);
+END;
+CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
+ INSERT INTO messages_fts(messages_fts, rowid, content) VALUES('delete', old.id, old.content);
+END;
+CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF content ON messages BEGIN
+ INSERT INTO messages_fts(messages_fts, rowid, content) VALUES('delete', old.id, old.content);
+ INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content);
+END;
+CREATE TABLE IF NOT EXISTS embeddings (
+ owner_type TEXT NOT NULL CHECK(owner_type IN ('memory', 'message')),
+ owner_id INTEGER NOT NULL,
+ tenant TEXT NOT NULL,
+ character TEXT NOT NULL,
+ model TEXT NOT NULL,
+ dim INTEGER NOT NULL,
+ vector BLOB NOT NULL,
+ norm REAL NOT NULL,
+ updated_ms INTEGER NOT NULL,
+ PRIMARY KEY(owner_type, owner_id, model));
+CREATE INDEX IF NOT EXISTS embeddings_scope ON embeddings(tenant, character, owner_type, model);
+CREATE TABLE IF NOT EXISTS organizer_progress (
+ tenant TEXT NOT NULL,
+ character TEXT NOT NULL,
+ last_message_id INTEGER NOT NULL DEFAULT 0,
+ updated_ms INTEGER NOT NULL,
+ PRIMARY KEY(tenant, character));
+CREATE TABLE IF NOT EXISTS organizer_runs (
+ id INTEGER PRIMARY KEY,
+ tenant TEXT NOT NULL,
+ character TEXT NOT NULL,
+ day TEXT NOT NULL,
+ started_ms INTEGER NOT NULL,
+ finished_ms INTEGER,
+ status TEXT NOT NULL,
+ input_messages INTEGER NOT NULL DEFAULT 0,
+ memories_created INTEGER NOT NULL DEFAULT 0,
+ memories_updated INTEGER NOT NULL DEFAULT 0,
+ prompt_tokens INTEGER NOT NULL DEFAULT 0,
+ completion_tokens INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS organizer_runs_scope_day ON organizer_runs(tenant, character, day);
+'''
+
+VALID_STATUSES = ('active', 'finished_cold', 'locked')
+_FTS_QUESTION_STOP = re.compile(
+    r'(?:请问|你记得|你还记得|还记得吗|记得吗|告诉我|是什么|是多少|怎么样|怎么了|在哪里|在哪儿|是谁|什么|哪些|哪个|多少|有没有|吗|呢|啊|呀|吧)'
+)
+
+
+def _fts_quote(term):
+    return '"' + term.replace('"', '""') + '"'
+
+
+def _fts_tokens(query):
+    """Extract clean >=3-char segments for SQLite FTS5 trigram queries."""
+    if '%' in query:
+        return []
+    cleaned = _FTS_QUESTION_STOP.sub(' ', query.strip())
+    parts = re.findall(r'[\u4e00-\u9fff]{3,}|[A-Za-z0-9_-]{3,}', cleaned)
+    seen = set()
+    tokens = []
+    for part in parts:
+        # Split long Chinese runs on common possessive/verb connectors ("的", "了", "在", "养了", "去过")
+        subs = re.split(r'(?:的|了|在|是|有|和|与|给|把|被)', part) if re.match(r'^[\u4e00-\u9fff]+$', part) else [part]
+        for sub in subs:
+            if len(sub) >= 3 and sub not in seen:
+                seen.add(sub)
+                tokens.append(sub)
+        if len(part) >= 3 and part not in seen:
+            seen.add(part)
+            tokens.append(part)
+    return tokens[:8]
+
+
+def _pack_vector(vector):
+    if not isinstance(vector, (list, tuple)) or not vector:
+        raise ValueError('invalid embedding vector')
+    arr = array('f', (float(x) for x in vector))
+    norm = math.sqrt(math.fsum(x * x for x in arr))
+    if not math.isfinite(norm) or norm <= 0.0:
+        raise ValueError('invalid embedding norm')
+    return arr.tobytes(), len(arr), norm
+
+
+def _cosine_blob(query_arr, query_norm, blob, norm):
+    if norm <= 0.0 or query_norm <= 0.0:
+        return 0.0
+    vec = array('f')
+    vec.frombytes(blob)
+    if len(vec) != len(query_arr):
+        return 0.0
+    dot = math.fsum(a * b for a, b in zip(query_arr, vec))
+    return dot / (query_norm * norm)
 
 
 def identity_digest(value):
@@ -127,17 +241,30 @@ class Store:
         self.db.execute('PRAGMA busy_timeout=10000')
         self.db.execute('PRAGMA journal_mode=WAL')
         version = self.db.execute('PRAGMA user_version').fetchone()[0]
-        if version > 3:
+        if version > 4:
             raise ValueError('database version is newer than server')
-        if version < 3:
+        if version < 4:
             with self.db:
                 sql = 'BEGIN IMMEDIATE;\n'
                 if version < 1:
                     sql += SCHEMA
                 if version < 2:
                     sql += DELIVERY_SCHEMA
-                sql += UNDATED_SCHEMA + 'PRAGMA user_version=3;'
+                if version < 3:
+                    sql += UNDATED_SCHEMA
                 self.db.executescript(sql)
+                cols = {row[1] for row in self.db.execute('PRAGMA table_info(memories)')}
+                if 'status' not in cols:
+                    self.db.execute(
+                        "ALTER TABLE memories ADD COLUMN status TEXT NOT NULL DEFAULT 'active' "
+                        "CHECK (status IN ('active', 'finished_cold', 'locked'))"
+                    )
+                self.db.executescript(
+                    STAGE2_SCHEMA
+                    + "INSERT INTO memories_fts(memories_fts) VALUES('rebuild');\n"
+                    + "INSERT INTO messages_fts(messages_fts) VALUES('rebuild');\n"
+                    + "PRAGMA user_version=4;"
+                )
 
     def close(self):
         self.db.close()
@@ -236,10 +363,12 @@ class Store:
                 'receipt_id': receipt, 'ambiguous': ambiguous,
                 'undated': undated, 'undated_inserted': undated_inserted}
 
-    def record(self, tenant, character, text, source_message_id=None, *, request_id=None):
+    def record(self, tenant, character, text, source_message_id=None, *, request_id=None, status='active'):
         self.scope(tenant, character)
         if not isinstance(text, str) or not text.strip() or len(text) > 100000:
             raise ValueError('invalid memory text')
+        if status not in VALID_STATUSES:
+            raise ValueError('invalid memory status')
         now = int(time.time() * 1000)
         request = identity_digest(optional_id({'request_id': request_id}, 'request_id'))
         with self.db:
@@ -254,35 +383,219 @@ class Store:
                     if previous[1:] != (text, source_message_id):
                         raise ValueError('request_id reused with different content')
                     return f'mem-{previous[0]}'
-            cursor = self.db.execute('INSERT INTO memories(tenant,character,text,created_ms) VALUES(?,?,?,?)', (tenant, character, text, now))
-            self.db.execute('INSERT INTO memory_versions(memory_id,version,text,created_ms,source_message_id) VALUES(?,1,?,?,?)', (cursor.lastrowid, text, now, source_message_id))
+            cursor = self.db.execute(
+                'INSERT INTO memories(tenant,character,text,created_ms,status) VALUES(?,?,?,?,?)',
+                (tenant, character, text, now, status))
+            self.db.execute(
+                'INSERT INTO memory_versions(memory_id,version,text,created_ms,source_message_id) VALUES(?,1,?,?,?)',
+                (cursor.lastrowid, text, now, source_message_id))
             if request is not None:
                 self.db.execute('INSERT INTO record_requests VALUES(?,?,?,?)',
                                 (tenant, character, request, cursor.lastrowid))
             return f'mem-{cursor.lastrowid}'
 
-    def read(self, tenant, character, memory_id):
-        self.scope(tenant, character)
+    def _parse_memory_id(self, memory_id):
         if not isinstance(memory_id, str) or not memory_id.startswith('mem-') or not memory_id[4:].isdigit():
             raise ValueError('invalid memory id')
-        return self.db.execute('SELECT text FROM memories WHERE id=? AND tenant=? AND character=?', (int(memory_id[4:]), tenant, character)).fetchone()
+        return int(memory_id[4:])
 
-    def search(self, tenant, character, query, limit=5):
+    def read(self, tenant, character, memory_id):
+        self.scope(tenant, character)
+        mid = self._parse_memory_id(memory_id)
+        return self.db.execute(
+            'SELECT text FROM memories WHERE id=? AND tenant=? AND character=?',
+            (mid, tenant, character)).fetchone()
+
+    def set_status(self, tenant, character, memory_id, status):
+        self.scope(tenant, character)
+        if status not in VALID_STATUSES:
+            raise ValueError('invalid memory status')
+        mid = self._parse_memory_id(memory_id)
+        with self.db:
+            cur = self.db.execute(
+                'UPDATE memories SET status=? WHERE id=? AND tenant=? AND character=?',
+                (status, mid, tenant, character))
+            if cur.rowcount == 0:
+                raise LookupError('memory not found')
+        return status
+
+    def get_status(self, tenant, character, memory_id):
+        self.scope(tenant, character)
+        mid = self._parse_memory_id(memory_id)
+        row = self.db.execute(
+            'SELECT status FROM memories WHERE id=? AND tenant=? AND character=?',
+            (mid, tenant, character)).fetchone()
+        if row is None:
+            raise LookupError('memory not found')
+        return row[0]
+
+    def update_memory(self, tenant, character, memory_id, text, source_message_id=None, *, allow_locked=False):
+        self.scope(tenant, character)
+        if not isinstance(text, str) or not text.strip() or len(text) > 100000:
+            raise ValueError('invalid memory text')
+        mid = self._parse_memory_id(memory_id)
+        now = int(time.time() * 1000)
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            row = self.db.execute(
+                'SELECT version, status FROM memories WHERE id=? AND tenant=? AND character=?',
+                (mid, tenant, character)).fetchone()
+            if row is None:
+                raise LookupError('memory not found')
+            version, status = row
+            if status == 'locked' and not allow_locked:
+                raise PermissionError('memory is locked')
+            new_version = version + 1
+            self.db.execute(
+                'UPDATE memories SET text=?, version=? WHERE id=? AND tenant=? AND character=?',
+                (text, new_version, mid, tenant, character))
+            self.db.execute(
+                'INSERT INTO memory_versions(memory_id,version,text,created_ms,source_message_id) VALUES(?,?,?,?,?)',
+                (mid, new_version, text, now, source_message_id))
+            return new_version
+
+    def fts_search_memories(self, tenant, character, query, limit=10, *, include_cold=False):
+        self.scope(tenant, character)
+        statuses = VALID_STATUSES if include_cold else ('active', 'locked')
+        placeholders = ','.join('?' for _ in statuses)
+        cleaned = query.strip()
+        exprs = []
+        if len(cleaned) >= 3:
+            exprs.append(_fts_quote(cleaned))
+        tokens = _fts_tokens(cleaned)
+        if len(tokens) >= 2:
+            and_expr = ' AND '.join(_fts_quote(tok) for tok in tokens)
+            if and_expr not in exprs:
+                exprs.append(and_expr)
+        elif len(tokens) == 1:
+            single_expr = _fts_quote(tokens[0])
+            if single_expr not in exprs:
+                exprs.append(single_expr)
+        seen = set()
+        results = []
+        for expr in exprs:
+            if len(results) >= limit:
+                break
+            try:
+                rows = self.db.execute(
+                    f'SELECT m.id, m.text, m.created_ms FROM memories_fts f '
+                    f'JOIN memories m ON m.id = f.rowid '
+                    f'WHERE memories_fts MATCH ? AND m.tenant=? AND m.character=? '
+                    f'AND m.status IN ({placeholders}) '
+                    f'ORDER BY bm25(memories_fts), m.created_ms DESC, m.id DESC LIMIT ?',
+                    (expr, tenant, character, *statuses, limit)).fetchall()
+            except sqlite3.OperationalError:
+                continue
+            for mid, text, created_ms in rows:
+                if mid not in seen:
+                    seen.add(mid)
+                    results.append((mid, text, created_ms))
+                    if len(results) >= limit:
+                        break
+        return results
+
+    def fts_search_messages(self, tenant, character, query, limit=10, *, min_id=0, min_timestamp_ms=0):
+        self.scope(tenant, character)
+        cleaned = query.strip()
+        exprs = []
+        if len(cleaned) >= 3:
+            exprs.append(_fts_quote(cleaned))
+        tokens = _fts_tokens(cleaned)
+        if tokens:
+            expr = ' OR '.join(_fts_quote(tok) for tok in tokens)
+            if expr not in exprs:
+                exprs.append(expr)
+        seen = set()
+        results = []
+        for expr in exprs:
+            if len(results) >= limit:
+                break
+            try:
+                rows = self.db.execute(
+                    'SELECT m.id, m.role, m.content, m.timestamp_ms FROM messages_fts f '
+                    'JOIN messages m ON m.id = f.rowid '
+                    'WHERE messages_fts MATCH ? AND m.tenant=? AND m.character=? '
+                    'AND m.id > ? AND m.timestamp_ms >= ? '
+                    'ORDER BY bm25(messages_fts), m.timestamp_ms DESC, m.id DESC LIMIT ?',
+                    (expr, tenant, character, min_id, min_timestamp_ms, limit)).fetchall()
+            except sqlite3.OperationalError:
+                continue
+            for row in rows:
+                if row[0] not in seen:
+                    seen.add(row[0])
+                    results.append(row)
+                    if len(results) >= limit:
+                        break
+        return results
+
+    def upsert_embedding(self, tenant, character, owner_type, owner_id, model, vector):
+        self.scope(tenant, character)
+        if owner_type not in ('memory', 'message'):
+            raise ValueError('invalid embedding owner_type')
+        if not isinstance(model, str) or not 0 < len(model) <= 128:
+            raise ValueError('invalid embedding model')
+        blob, dim, norm = _pack_vector(vector)
+        now = int(time.time() * 1000)
+        with self.db:
+            self.db.execute(
+                'INSERT INTO embeddings(owner_type,owner_id,tenant,character,model,dim,vector,norm,updated_ms) '
+                'VALUES(?,?,?,?,?,?,?,?,?) '
+                'ON CONFLICT(owner_type,owner_id,model) DO UPDATE SET '
+                'dim=excluded.dim, vector=excluded.vector, norm=excluded.norm, updated_ms=excluded.updated_ms',
+                (owner_type, int(owner_id), tenant, character, model, dim, blob, norm, now))
+
+    def vector_search_memories(self, tenant, character, model, query_vector, limit=10, *, include_cold=False, min_score=0.35):
+        self.scope(tenant, character)
+        qblob, qdim, qnorm = _pack_vector(query_vector)
+        qarr = array('f')
+        qarr.frombytes(qblob)
+        statuses = VALID_STATUSES if include_cold else ('active', 'locked')
+        placeholders = ','.join('?' for _ in statuses)
+        rows = self.db.execute(
+            f'SELECT m.id, m.text, e.vector, e.norm FROM embeddings e '
+            f'JOIN memories m ON m.id = e.owner_id '
+            f'WHERE e.owner_type="memory" AND e.tenant=? AND e.character=? AND e.model=? AND e.dim=? '
+            f'AND m.tenant=? AND m.character=? AND m.status IN ({placeholders})',
+            (tenant, character, model, qdim, tenant, character, *statuses)).fetchall()
+        scored = []
+        for mid, text, blob, norm in rows:
+            score = _cosine_blob(qarr, qnorm, blob, norm)
+            if score >= min_score:
+                scored.append((score, mid, text))
+        scored.sort(key=lambda item: (-item[0], -item[1]))
+        return [(mid, text, score) for score, mid, text in scored[:limit]]
+
+    def search_rows(self, tenant, character, query, limit=5, *, include_cold=False):
         self.scope(tenant, character)
         if not isinstance(query, str) or not 0 < len(query) <= 500 or isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 30:
             raise ValueError('invalid search')
+        statuses = VALID_STATUSES if include_cold else ('active', 'locked')
+        placeholders = ','.join('?' for _ in statuses)
         term = '%' + query.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
-        rows = self.db.execute('SELECT id,text,created_ms FROM memories WHERE tenant=? AND character=? AND (text LIKE ? ESCAPE "\\" OR date(created_ms/1000, "unixepoch") LIKE ? ESCAPE "\\") ORDER BY created_ms DESC,id DESC LIMIT ?', (tenant, character, term, term, limit)).fetchall()
+        rows = self.db.execute(
+            f'SELECT id,text,created_ms FROM memories WHERE tenant=? AND character=? '
+            f'AND status IN ({placeholders}) '
+            f'AND (text LIKE ? ESCAPE "\\" OR date(created_ms/1000, "unixepoch") LIKE ? ESCAPE "\\") '
+            f'ORDER BY created_ms DESC,id DESC LIMIT ?',
+            (tenant, character, *statuses, term, term, limit)).fetchall()
         # NJJ sends the whole message. Only relax sentence punctuation on a
         # literal miss. Never change stored text, widen scope or match empty terms.
         if not rows and any(ord(c) in SENTENCE_MARKS for c in query):
             normalized = sentence_form(query).rstrip('，')
             if sum(c.isalnum() for c in normalized) >= 4:
                 rows = self.db.execute(
-                    'SELECT id,text,created_ms FROM memories WHERE tenant=? AND character=? '
-                    'AND instr(lower(sentence_form(text)),lower(?))>0 '
-                    'ORDER BY created_ms DESC,id DESC LIMIT ?',
-                    (tenant, character, normalized, limit)).fetchall()
+                    f'SELECT id,text,created_ms FROM memories WHERE tenant=? AND character=? '
+                    f'AND status IN ({placeholders}) '
+                    f'AND instr(lower(sentence_form(text)),lower(?))>0 '
+                    f'ORDER BY created_ms DESC,id DESC LIMIT ?',
+                    (tenant, character, *statuses, normalized, limit)).fetchall()
+        if not rows:
+            rows = self.fts_search_memories(
+                tenant, character, query, limit=limit, include_cold=include_cold)
+        return rows
+
+    def search(self, tenant, character, query, limit=5, *, include_cold=False):
+        rows = self.search_rows(tenant, character, query, limit, include_cold=include_cold)
         return [f'mem-{id} {text}' for id, text, _ in rows]
 
     def backup(self, target):
@@ -293,13 +606,15 @@ def copy_database(source, target):
     """Take a complete SQLite snapshot, including committed WAL pages."""
     target = Path(target)
     version = source.execute("PRAGMA user_version").fetchone()[0]
-    if version not in (1, 2, 3):
+    if version not in (1, 2, 3, 4):
         raise ValueError("unsupported Black Box schema")
     required = {"messages", "batches", "memories", "memory_versions"}
     if version >= 2:
         required.update({'batch_items', 'receipts', 'record_requests'})
     if version >= 3:
         required.add('undated_messages')
+    if version >= 4:
+        required.update({'embeddings', 'organizer_progress', 'organizer_runs', 'memories_fts', 'messages_fts'})
     tables = {row[0] for row in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if not required <= tables:
         raise ValueError("missing Black Box tables")
