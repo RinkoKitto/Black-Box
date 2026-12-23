@@ -1,42 +1,24 @@
-# Black Box 记忆库交接 · 2026-12-23 21:58
+# Black Box 记忆库交接 · 2026-12-23 23:20
 
-**从这里继续。Stage 1（NJJ 手机自动上传 → H618 落库 → 同角色新会话自动召回）已全线验收通过。H618 正在运行 `0.3.6`（Schema 3）。下一阶段按新 [ROADMAP.md](ROADMAP.md) 进入 Stage 2。**
+**Stage 2（`0.4.0`，Schema 4）已完成本地开发、80 项单测与 H618 实机部署验证（升级前单应用备份 slug `d12dc33b`，旧版 `0.3.6` 留存于 `/share/bbm040-old/`）。**
 
-## 新窗口首条提示
+## 0.4.0 变更总览
 
-> 请先读 NEXT_SESSION.md、ROADMAP.md 和 STATUS.md 最新段落，按 AGENTS.md 继续。H618 已运行 0.3.6，Stage 1 手机新会话闭环已通过。下一步按精简路线图进入 Stage 2：先做 SQLite FTS5（trigram）本地极速检索 + 预计算 Embedding（热路径 500–800ms 短超时降级防 NJJ 熔断），再做异步轻量模型整理与冷存状态（active / finished_cold / locked）。部署前说明变更并单独备份 Memory。
+1. **Schema 4（[src/blackbox/core.py](src/blackbox/core.py)）**：
+   - 外部内容表 SQLite **FTS5（`trigram`）** 索引（`memories_fts`、`messages_fts`）+ 增删改自动触发器，兼容 Stage 3 的 8.8 万条历史导入且不重复占磁盘。
+   - `memories` 增加 `status` 状态位（`active` / `finished_cold` / `locked`）：默认自动召回跳过 `finished_cold`，传 `include_cold=true` 或按 ID 读仍可查回；`locked` 禁止后台覆盖。
+   - 新增 `embeddings`、`organizer_progress`、`organizer_runs` 表，`copy_database` 同步支持 Schema 4 完整性校验。
+2. **热路径混合检索与熔断保护（[src/blackbox/embed.py](src/blackbox/embed.py)）**：
+   - 纯标准库 OpenAI 兼容 `/v1/embeddings` 客户端 + **RRF** 融合。
+   - `search_memory` 同步热路径并发单次 Query Embedding，默认 **650ms 超时即刻降级**返回本地 FTS5 结果，绝不卡死 NJJ；`record_memory` 异步后台计算向量。
+   - `blackbox/diagnostics` 仅增加白名单状态计数：`search_memory.embed_ok` / `embed_timeout` / `embed_error`。
+3. **异步轻量整理器（[src/blackbox/organizer.py](src/blackbox/organizer.py)）**：
+   - 按 `organizer_progress` 增量拉取新消息，过滤空行与媒体占位符，将 3 分钟内同说话人连发消息聚合为 Turn（支持跨零点）。
+   - 调用 OpenAI 兼容轻量模型产出带 `source_message_id` 的记忆与状态更新；强制校验消息 ID 归属、遵守每日调用与 Token 预算上限、失败指数退避、绝不覆盖 `locked`。
+4. **HAOS Add-on 可选配置（[deploy/haos/blackbox_memory/config.yaml](deploy/haos/blackbox_memory/config.yaml) & [run.py](deploy/haos/blackbox_memory/run.py)）**：
+   - 新增可选字段：`embed_url`、`embed_api_key`、`embed_model`、`embed_timeout_ms`、`llm_url`、`llm_api_key`、`llm_model`、`organizer_interval_sec`、`organizer_daily_max_calls`、`organizer_daily_max_tokens`。
+   - 未配置时保持零外网请求，纯本地 FTS5 + 近期窗口极速运行。
 
-## 哪份代码可用
+## 部署前提醒
 
-- Windows 工作区：`C:\Users\ASUS\Documents\Codex\2026-12-18\new-chat-2\outputs\Black-Box-main`（当前代码为 `0.3.6`，本地 76 项非 git 单测全部通过）。
-- 上一级目录已保留各版本安装包：`Black-Box-Memory-0.3.4.zip`、`Black-Box-Memory-0.3.5.zip`、`Black-Box-Memory-0.3.6.zip`。
-- 本地回归（PowerShell）：
-  ```powershell
-  $env:PYTHONPATH='src;tests'
-  $mods = (Get-ChildItem tests\test_*.py | Where-Object { $_.Name -ne 'test_privacy.py' } | ForEach-Object { $_.BaseName })
-  python -X utf8 -m unittest $mods
-  ```
-
-## 手机与设备现状
-
-仅使用软糯糯虚构私聊。两条连接均为 MCP 标准、独立 Bearer、局域网直连（端口 18764）：
-- **Black Box (`/mcp`)**：记忆模式，actor 凭据列出 `search_memory`、`read_memory`、`record_memory`，自动查询 `search_memory`。
-- **Black Box Raw (`/raw/mcp`)**：工具模式，raw 凭据只列 `ingest_raw`，开启自动储存原文对话（每 1 轮，私聊，仅测试角色）。
-
-H618 应用标识为 `local_blackbox_memory`，当前运行 **`0.3.6`**（`state: started`，`Black Box Memory ready on /mcp`，Schema `user_version = 3`）：
-- `0.3.4` 升级前单应用备份：`00870e6d`，旧版 `0.3.3` 在 `/share/bbm034-XXNhGfEJ/old`。
-- `0.3.5` 升级前单应用备份：`3d6cf105`，旧版 `0.3.4` 在 `/share/bbm035-XXBnnFnb/old`。
-- `0.3.6` 升级前单应用备份：`a9af8ce8`，旧版 `0.3.5` 在 `/share/bbm036-XXDMKeGA/old`。
-
-## Stage 1 验收证据（2026-12-23）
-
-1. **`0.3.4` 白名单诊断**：实测 `raw` 诊断为 `{"listed":1,"invalid":6,"ingest_raw.timestamp_type":6,"ingest_raw.timestamp_type.null":6,"ingest_raw.timestamp_type.partial":6}`，证实 NJJ 上传批次中混有合法 13 位整数时间戳与 `"timestamp": null`。
-2. **`0.3.5` 无损承接（Schema 3）**：新增 `undated_messages` 表原样保存 `timestamp: null` 行（不伪造时间、不静默丢弃），实测 `raw` 诊断达到 `{"listed":1,"added":3,"no_new_rows":1}`，0 `invalid`、0 `denied`。
-3. **`0.3.6` 召回闭环**：在 `Recent.context()` 增加近 14 天 `messages` 原文兜底与自然问句片段匹配（保留 `self.floor`、1500 字预算、防注入包裹与去重），电脑侧关键词与自然问句均命中（`len: 56`）；**手机端新开同角色（软糯糯）空白会话提问一次准确答出**，最终设备诊断 `actor: {"hit":3}`、`raw: {"added":2,"no_new_rows":1}`，零错误。
-
-## 下一步（Stage 2）
-
-按精简修订版 [ROADMAP.md](ROADMAP.md) 推进：
-1. **本地极速检索基线**：为 `messages` 与 `memories` 启用 SQLite FTS5（trigram），替换纯 `LIKE`。
-2. **预计算 Embedding + 热路径保护**：写入/后台预计算向量存本地；`search_memory` 同步热路径并发单次 Query Embedding（500–800ms 超时直接降级返回本地 FTS5 结果），热路径绝不串行跑 Reranker 或 LLM 判官。
-3. **异步轻量模型整理 + 冷存状态**：停止往 `recent.py` 叠中文硬规则，引入带预算上限与失败退避的异步轻量模型整理，并为记忆/事件加入 `active` / `finished_cold` / `locked` 状态。
+按 `AGENTS.md` 规范，部署 `0.4.0` 到 H618 前需先单独备份 `local_blackbox_memory`，再更新本地应用并验证 `0.4.0` 启动与诊断接口。
