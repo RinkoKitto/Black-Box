@@ -91,6 +91,7 @@ import { ensureGlobalBindingDefaults, resolveUserIdentity } from "@/lib/settings
 import { loadCharacters } from "@/lib/character-storage";
 import { pullCloudMessagesOnce, startCloudRealtimeListener } from "@/lib/cloud-sync";
 import { CHAT_MESSAGE_NOTICE_EVENT, CHAT_OPEN_SESSION_EVENT, type ChatMessageNoticeDetail } from "@/lib/chat-notification-events";
+import { ACHIEVEMENT_UNLOCKED_EVENT } from "@/lib/couple-space/storage";
 import { startIncomingCallVibration } from "@/lib/call-vibration";
 import { installChatSoundListener, playChatSoundOnce, setMiniChatSoundSessionId, startChatSoundLoop } from "@/lib/chat-sound";
 import { setMascotContext } from "@/lib/mascot-context";
@@ -123,6 +124,7 @@ const PhoneRulesApp = lazy(() => import("@/components/phone-rules-app").then(m =
 const PhoneMcpApp = lazy(() => import("@/components/phone-mcp-app").then(m => ({ default: m.PhoneMcpApp })));
 const PhoneCinemaApp = lazy(() => import("@/components/phone-cinema-app").then(m => ({ default: m.PhoneCinemaApp })));
 const PhoneHealthApp = lazy(() => import("@/components/life-hub/phone-health-app").then(m => ({ default: m.PhoneHealthApp })));
+const PhoneCoupleSpaceApp = lazy(() => import("@/components/couple-space/phone-couple-space-app").then(m => ({ default: m.PhoneCoupleSpaceApp })));
 const CheckPhoneApp = lazy(() => import("@/components/checkphone/checkphone-app").then(m => ({ default: m.CheckPhoneApp })));
 const ShoppingApp = lazy(() => import("@/components/shopping/shopping-app").then(m => ({ default: m.ShoppingApp })));
 const GameHubApp = lazy(() => import("@/components/game/game-hub-app").then(m => ({ default: m.GameHubApp })));
@@ -1221,6 +1223,27 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   } | null>(null);
   const [editingCodeWidget, setEditingCodeWidget] = useState<WidgetInstance | null>(null);
   const [diyRenderVersion, setDiyRenderVersion] = useState(0);
+  const [achievementToast, setAchievementToast] = useState<{ title: string; desc: string; characterName: string } | null>(null);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onAch = (e: Event) => {
+      const detail = (e as CustomEvent<{ title?: string; desc?: string; characterName?: string }>).detail;
+      if (!detail?.title) return;
+      setAchievementToast({
+        title: detail.title,
+        desc: detail.desc || "",
+        characterName: detail.characterName || "TA",
+      });
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setAchievementToast(null), 4600);
+    };
+    window.addEventListener(ACHIEVEMENT_UNLOCKED_EVENT, onAch);
+    return () => {
+      window.removeEventListener(ACHIEVEMENT_UNLOCKED_EVENT, onAch);
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
   const [diyTemplates, setDiyTemplates] = useState<DIYWidgetTemplate[]>([]);
 
   useEffect(() => {
@@ -2848,17 +2871,55 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
         if (!best || area > best.area) best = { id: ic.id, row: ic.row, col: ic.col, ox, oy, area };
       }
 
+      const mergeCenterEdge = Math.min(dragBoxW, targetBoxW) * 0.5;
+      const isDeepCenterOverlap = Boolean(
+        best
+        && !isFolderIconId(drag.itemId)
+        && best.ox >= mergeCenterEdge
+        && best.oy >= mergeCenterEdge,
+      );
+
       if (best && best.id === drag.contactId) {
-        // 同一次接触持续中：维持裁决。合并=冻结中无事可做；换位=目标已锁定。
+        // 即使最开始是斜着擦边进入（被判成了 swap），只要继续往对方中心叠上去（宽/高均重叠 ≥50%），
+        // 立刻升级为成组（merge）并亮圈武装；若从成组态滑开远离中心，则解除成组。
+        if (drag.contactIntent === "swap" && isDeepCenterOverlap) {
+          const targetId = best.id;
+          drag.contactIntent = "merge";
+          drag.mergeTargetIconId = targetId;
+          drag.mergeTargetPage = pageKey;
+          resetDragPreview(drag);
+          drag.targetPage = null;
+          drag.lastTargetKey = `merge:${pageKey}:${targetId}`;
+          setDropTarget(null);
+          drag.mergeTimer = setTimeout(() => {
+            const live = editDragRef.current;
+            if (live !== drag || !drag.active || drag.mergeTargetIconId !== targetId) return;
+            drag.mergeTimer = null;
+            drag.mergeArmed = true;
+            setMergeTargetId(targetId);
+            try { navigator.vibrate?.(10); } catch { /* 不支持就算了 */ }
+          }, 150);
+        } else if (drag.contactIntent === "merge" && !isDeepCenterOverlap) {
+          const leaveEdge = Math.min(dragBoxW, targetBoxW) * 0.3;
+          if (best.ox < leaveEdge || best.oy < leaveEdge) {
+            clearMergeIntent(drag);
+            drag.contactIntent = "swap";
+            const key = `${pageKey}:${best.row - 1}:${best.col - 1}`;
+            drag.lastTargetKey = key;
+            drag.targetPage = pageKey;
+            drag.targetRow = best.row;
+            drag.targetCol = best.col;
+            setDropTarget({ page: pageKey, row: best.row, col: best.col });
+            simulateDragReflow(drag, pageKey, best.row, best.col);
+          }
+        }
         return;
       }
       if (best) {
-        // 新接触：只在此刻裁决一次
+        // 新接触：若一开始就深度叠在中心，直接走成组；否则先按换位处理，继续往中心推会自动升级成组
         clearMergeIntent(drag);
         drag.contactId = best.id;
-        // 合并阈值：接触瞬间任一边重叠超过边长的 60%（50% 手感偏灵，容易误判成组）
-        const mergeEdge = Math.min(dragBoxW, targetBoxW) * 0.6;
-        const merge = !isFolderIconId(drag.itemId) && (best.ox > mergeEdge || best.oy > mergeEdge);
+        const merge = isDeepCenterOverlap;
         drag.contactIntent = merge ? "merge" : "swap";
         if (merge) {
           const targetId = best.id;
@@ -2876,7 +2937,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
             drag.mergeArmed = true;
             setMergeTargetId(targetId);
             try { navigator.vibrate?.(10); } catch { /* 不支持就算了 */ }
-          }, 180);
+          }, 150);
           return;
         }
         // 换位：目标锁定为对方的格子
@@ -4014,6 +4075,10 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       return <PhoneHealthApp onClose={() => setActiveApp(null)} />;
     }
 
+    if (activeApp === "couple_space") {
+      return <PhoneCoupleSpaceApp onClose={() => setActiveApp(null)} />;
+    }
+
     if (activeApp === "music") {
       return <MusicApp onClose={() => setActiveApp(null)} />;
     }
@@ -4159,6 +4224,41 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                 <aside className="phone-shell-notice" role="status" aria-live="polite">
                   {notice}
                 </aside>
+              ) : null}
+
+              {achievementToast ? (
+                <div
+                  onClick={() => {
+                    setAchievementToast(null);
+                    setActiveApp("couple_space");
+                  }}
+                  style={{
+                    position: "absolute",
+                    top: "calc(var(--page-header-safe-top, 48px) + 8px)",
+                    left: 14,
+                    right: 14,
+                    zIndex: 960,
+                    borderRadius: 18,
+                    padding: "11px 14px",
+                    background: "linear-gradient(135deg, rgba(255,250,245,0.96), rgba(252,238,240,0.96))",
+                    border: "1px solid rgba(196,139,146,0.45)",
+                    boxShadow: "0 12px 30px rgba(110,59,67,0.18)",
+                    backdropFilter: "blur(14px)",
+                    cursor: "pointer",
+                  }}
+                >
+                  <div style={{ fontSize: 11, fontWeight: 700, color: "#b97a82", letterSpacing: "0.06em" }}>
+                    🏆 解锁剧情成就 · {achievementToast.characterName}
+                  </div>
+                  <div style={{ fontSize: 14.5, fontWeight: 700, color: "#3f3430", marginTop: 2 }}>
+                    {achievementToast.title}
+                  </div>
+                  {achievementToast.desc ? (
+                    <div style={{ fontSize: 11.5, color: "#7d6f68", marginTop: 2, lineHeight: 1.4 }}>
+                      {achievementToast.desc}
+                    </div>
+                  ) : null}
+                </div>
               ) : null}
 
 

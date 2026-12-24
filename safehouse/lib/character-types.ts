@@ -1,7 +1,42 @@
+export type CharacterPastEvent = {
+  id: string;
+  title: string;
+  content: string;
+  createdAt: string;
+};
+
 export type Character = {
   id: string;
   name: string;
   avatar: string | null; // data URL 或外部 URL
+  /** 头像缩放与偏移（用于圆形/圆角头像微调） */
+  avatarScale?: number;
+  avatarOffsetX?: number;
+  avatarOffsetY?: number;
+  /** 身份 / 职位（如 TF 141 Lieutenant，显示在档案列表与详情卡） */
+  roleTitle?: string;
+  /** 别名 / 替称（逗号分隔） */
+  aliases?: string;
+  /** 网名（公开场合显示；聊天与记忆认本名） */
+  nickname?: string;
+  gender?: string;
+  birthday?: string;
+  birthdayCalendar?: "solar" | "lunar";
+  region?: string;
+  defaultLanguage?: string;
+  secondaryLanguage?: string;
+  /** 朋友圈发文几率 0-100 */
+  momentsChance?: number;
+  /** 朋友圈专属写法 */
+  momentsStyle?: string;
+  /** 仅自己可见的备注小抄（AI 永远不会读到） */
+  privateNote?: string;
+  /** 线上开场白（多套，每套内每行一条消息） */
+  onlineOpenings?: string[];
+  /** 线下开场白（多套） */
+  offlineOpenings?: string[];
+  /** 过往经历（时间线目录，聊到相关话题才展开全文） */
+  pastEvents?: CharacterPastEvent[];
   persona: string;       // 人设
   briefPersona?: string; // 简量版人设：注入到同世界有关系角色的「角色关系」marker，供对方了解 TA（防 OOC）
   briefPersonaUpdatedAt?: string; // 简介生成时间；早于 updatedAt 时编辑器提示「设定已更新，建议重新生成」
@@ -11,12 +46,17 @@ export type Character = {
   automations?: CharacterAutomation[]; // 自动化规则：当条件满足时注入一句提示词（用户级 hooks）
   timeZone?: string;       // IANA 时区，例如 America/New_York；空值表示跟随系统时间
   currency?: string;       // ISO 4217 货币代码，例如 JPY；空值 = 按时区自动推导，推导不出按人民币处理
+  /** 语音供应商（ElevenLabs / MiniMax / Fish Audio / OpenAI TTS / SoVITS） */
+  voiceProvider?: string;
   /** 角色专属语音音色 ID（如 ElevenLabs Voice ID / Minimax voice_id）；留空时回退到语音 API 默认音色 */
   voiceId?: string;
+  /** 角色绑定的世界书 ID 列表 */
+  worldBookIds?: string[];
   tags?: string[];
-  /** 戏份层级：main=主角（全量生成日程/日记/互动）；npc=配角（世界背景板，批量简版日程）。
-   *  缺省按 tags 里的「配角」推断，推断不出按主角。见 lib/character-tier.ts */
+  /** 戏份层级：main=主角（全量生成日程/日记/互动）；npc=配角（仅在绑定主角故事中出现）。 */
   tier?: "main" | "npc";
+  /** NPC / 配角绑定的主角 ID（仅在该主角的故事与聊天中出现） */
+  boundCharacterId?: string;
   /** 用户在角色卡里手动钉住层级；true 时戏份评估不再自动升降 */
   tierPinned?: boolean;
   createdAt: string;

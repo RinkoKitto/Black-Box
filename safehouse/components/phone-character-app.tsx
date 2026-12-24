@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { RosterApp } from "@/components/character/roster-app";
 import type { Character, CharacterSkill, CharacterAutomation } from "@/lib/character-types";
 import {
   createCharacter,
@@ -151,6 +152,10 @@ function getCharacterTimeZoneOptions(currentTimeZone = ""): string[] {
 }
 
 export function PhoneCharacterApp({ onClose, onNotice }: PhoneCharacterAppProps) {
+  return <RosterApp onClose={onClose} onNotice={onNotice} />;
+}
+
+export function LegacyPhoneCharacterCanvas({ onClose, onNotice }: PhoneCharacterAppProps) {
   const [view, setView] = useState<{ type: ViewType; id: string | null; isEditing?: boolean }>({ type: "list", id: null, isEditing: false });
   const [characters, setCharacters] = useState<Character[]>(() => loadCharacters());
   const [bgItems, setBgItems] = useState<CanvasBgItem[]>(() => loadBackgroundItems());

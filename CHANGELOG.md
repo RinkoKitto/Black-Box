@@ -32,6 +32,11 @@
 - **工单 MUSIC-1（网易云黑胶水波涟漪 + 一起听歌感知 + H618 私有音乐源）**：
   - 新增 H618 HAOS 加载项 `cloud/deploy/haos/netease_music_api/`（端口 `18766`，基于 `@neteasecloudmusicapienhanced/api`，支持二维码扫码登录与自定义歌单）。
   - 新增独立模块 `safehouse/lib/listen-together.ts` 与 `safehouse/components/music/listen-together-sheet.tsx`，并升级 `music-player.tsx` / `music.css` 为仿网易云黑胶水波涟漪质感（粉金 SVIP 徽章、柔红双头像光晕、半透明红晕时长胶囊、3 层水波涟漪+贝塞尔光环、星环进度条）；聊天引擎（`chat-engine.ts`）实时感知当前播放歌曲、进度、累计一起听时长与当前/附近歌词。
+  - 将退出音乐后的悬浮球重构为顶部居中「灵动岛（带实时歌词与动态声波柱）」（`music-float.tsx`），并在音乐设置中新增「一起听组件展示」四档切换。
+- **工单 ROSTER-1（蓝灰简约「档案」+ 桌面成组修复 + Studio 美化规范）**：
+  - 修复桌面长按编辑时两个图标叠在中心无法自动合并成文件夹的问题（`desktop-shell.tsx`）。
+  - 新增独立蓝灰简约档案模块 `safehouse/components/character/roster-app.tsx`（底部 Dock 改名「档案」），支持主角/NPC 视图分离、NPC 绑定专属主角硬隔离、身份/职位、仅自己可见备注、线上/线下开场白、头像缩放偏移、过往时间线、角色专属 11labs 音色与世界书绑定。
+  - 新增 `STUDIO_GUIDE.md` 明确 Studio 美化协作边界与红线规则。
 - **工单 HC-1（仿 iOS Liquid Glass 健康 App + 日历时间轴/双向待办/全局边缘滑返回）**：
   - 新增独立模块 `safehouse/lib/life-hub/` 与 `safehouse/components/life-hub/`，采用原生仿 Apple Health 液态玻璃默认皮肤（今天 / 月历统计 / 快捷记录 / 目标 / 设置）：支持 Health Connect 同步（安卓原生/盒子接口/手动）、经期圆环与健康搭子、饮食热量、用药打卡、护眼统计、步数/体重/睡眠图表、症状统计、本月心情罐子，以及 9 项「让角色知道」精细开关。
   - 日历新增「今日时间轴」视图（提前生成全天、到点自动解锁防剧透）、双向待办清单（我的/TA 的）及聊天工具 `添加待办`/`完成待办`/`打卡吃药`。

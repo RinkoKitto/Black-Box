@@ -2030,6 +2030,30 @@ export async function buildChatPromptMessages(
     const avatarChangeIntent = !session.isGroup
         ? findUserAvatarChangeIntent(historyForPrompt, session.id, character.id)
         : null;
+    // 角色专属绑定 NPC / 配角（仅在该主角的故事中出现，不泄露给其他角色）与过往时间线
+    const boundNpcs = loadCharacters().filter(
+        c => c.tier === "npc" && c.boundCharacterId === character.id,
+    );
+    if (boundNpcs.length > 0) {
+        const npcLines = boundNpcs.map(
+            npc => `- ${npc.name}${npc.roleTitle ? `（${npc.roleTitle}）` : ""}：${(npc.briefPersona || npc.persona || "").slice(0, 180)}`,
+        );
+        llmMessages.push({
+            role: "system",
+            content: `【你身边的专属配角 / NPC（仅存在于你的故事中）】\n${npcLines.join("\n")}`,
+        });
+    }
+    if (character.pastEvents && character.pastEvents.length > 0) {
+        const recentText = historyForPrompt.slice(-6).map(m => m.content || "").join("\n").toLowerCase();
+        const pastLines = character.pastEvents.map(ev => {
+            const matched = ev.title && recentText.includes(ev.title.toLowerCase());
+            return matched ? `- ${ev.title}：${ev.content}` : `- ${ev.title}`;
+        });
+        llmMessages.push({
+            role: "system",
+            content: `【你的过往经历目录（聊起过去时请按这些事实讲述，不要乱编）】\n${pastLines.join("\n")}`,
+        });
+    }
     // 正在一起听歌状态：让角色实时知道当前播放的歌名、歌手、进度与歌词
     const listenTogetherHint = buildListenTogetherPromptHint(character.id);
     if (listenTogetherHint) {
