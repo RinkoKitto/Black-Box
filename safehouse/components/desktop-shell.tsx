@@ -109,7 +109,7 @@ const MusicApp = lazy(() => import("@/components/music/music-app"));
 const MusicPlayer = lazy(() => import("@/components/music/music-player"));
 const MusicFloat = lazy(() => import("@/components/music/music-float"));
 const MiniAppWindow = lazy(() => import("@/components/music/mini-app-window"));
-const PhoneCalendarApp = lazy(() => import("@/components/calendar-app").then(m => ({ default: m.PhoneCalendarApp })));
+const PhoneCalendarApp = lazy(() => import("@/components/life-hub/calendar/phone-calendar-ios").then(m => ({ default: m.PhoneCalendarIos })));
 const DiaryApp = lazy(() => import("@/components/diary/diary-app").then(m => ({ default: m.DiaryApp })));
 const XiaohongshuApp = lazy(() => import("@/components/xiaohongshu/xiaohongshu-app").then(m => ({ default: m.XiaohongshuApp })));
 const StoryApp = lazy(() => import("@/components/story/story-app").then(m => ({ default: m.StoryApp })));

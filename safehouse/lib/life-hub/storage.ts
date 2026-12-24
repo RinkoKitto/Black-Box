@@ -674,6 +674,36 @@ export function buildLifeHubPromptSummary(characterId?: string): string {
     lines.push(`今日心情(${latestMood.time})：${latestMood.emoji}${latestMood.label}${latestMood.note ? `「${latestMood.note}」` : ""}`);
   }
 
+  // Also include today's Calendar mood stickers, user note, character's own comment, and replies
+  try {
+    const rawCalMoods = kvGet("safehouse_cal_day_stickers_v1");
+    if (rawCalMoods) {
+      const map = JSON.parse(rawCalMoods) as Record<string, {
+        emojis?: string[];
+        userNote?: string;
+        charReplyToUser?: string;
+        charNote?: string;
+        charName?: string;
+        replies?: Array<{ text: string }>;
+      }>;
+      const dayRec = map[today];
+      if (dayRec) {
+        const parts: string[] = [];
+        if (dayRec.emojis?.length) parts.push(`贴纸${dayRec.emojis.join("")}`);
+        if (dayRec.userNote) parts.push(`用户笔记「${dayRec.userNote.slice(0, 80)}」`);
+        if (dayRec.charReplyToUser) parts.push(`你给用户笔记留过言「${dayRec.charReplyToUser.slice(0, 80)}」`);
+        if (dayRec.charNote) parts.push(`你的心情日记「${dayRec.charNote.slice(0, 80)}」`);
+        if (dayRec.replies?.length) {
+          const lastReply = dayRec.replies[dayRec.replies.length - 1];
+          parts.push(`用户给你的心情留言「${lastReply.text.slice(0, 60)}」`);
+        }
+        if (parts.length > 0) {
+          lines.push(`日历心情：${parts.join("；")}`);
+        }
+      }
+    }
+  } catch { /* ignore */ }
+
   const todos = loadTodos();
   const userPending = todos.filter(t => t.ownerType === "user" && !t.done).slice(0, 5);
   if (userPending.length > 0) {
