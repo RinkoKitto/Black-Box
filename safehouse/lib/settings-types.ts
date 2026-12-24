@@ -305,6 +305,8 @@ export type BindingConfig = {
     mascotApiConfigId?: string;
     /** Auxiliary API: used by the QA workshop agent (global, not per-character) */
     qaApiConfigId?: string;
+    /** Auxiliary API: used for MCP tool decision & execution (global, not per-character) */
+    mcpApiConfigId?: string;
     /** Auxiliary API: used to translate reasoning/chain-of-thought text (global, not per-character) */
     reasoningTranslateApiConfigId?: string;
 };
@@ -384,12 +386,58 @@ export type McpDiscoveredTool = {
     inputSchema: object;
 };
 
+export type McpRestEndpointTool = {
+    id: string;
+    name: string;
+    method: "GET" | "POST" | "PUT" | "DELETE";
+    url: string;
+    description?: string;
+    parameterSchema?: string;
+};
+
 export type McpServerConfig = {
     id: string;
     name: string;
     description?: string;
     url: string;
     enabled: boolean;
+    /** 连线类型：标准 MCP 或普通 REST API */
+    connectionType?: "mcp" | "rest";
+    /** REST API 模式下的多个子工具（每个对应一个 HTTP endpoint） */
+    restEndpoints?: McpRestEndpointTool[];
+    /** 身份验证方式 */
+    authType?: "none" | "bearer" | "header";
+    bearerToken?: string;
+    customHeaderName?: string;
+    customHeaderValue?: string;
+    /** 模式设置：工具 / 记忆 / 全部 */
+    mode?: "tool" | "memory" | "all";
+    /** 注入角色身份 (_actor) */
+    injectActor?: boolean;
+    /** 每次调用前需确认（写操作用） */
+    requireConfirm?: boolean;
+    /** 缓存工具结果（5 分钟） */
+    cacheResult?: boolean;
+    /** 自动储存总结 */
+    autoSaveSummary?: boolean;
+    /** 自动储存原文对话 */
+    autoSaveRaw?: boolean;
+    /** 单次回复最多调用几个工具（留空或 0 表示不限） */
+    maxCallsPerReply?: number;
+    /** 单个工具结果最多几个字（留空或 0 表示不限） */
+    maxResultChars?: number;
+    /** 开放给角色的工具名白名单（未设置表示全部开放） */
+    enabledToolNames?: string[];
+    /** 执行范围：全部角色或指定角色 */
+    scope?: "all" | "characters";
+    allowedCharacterIds?: string[];
+    /** 使用场景：线上 / 线下 / 电话 */
+    scenes?: ("online" | "offline" | "call")[];
+    /** 触发关键字（逗号或换行分隔，留空永久触发） */
+    triggerKeywords?: string;
+    /** REST API 模式的请求方式与请求体模板 */
+    restMethod?: "GET" | "POST" | "PUT" | "DELETE";
+    restBodyTemplate?: string;
     /** 直连模式：浏览器直接请求（本机/内网 MCP 用），不走服务端代理 */
     directFetch?: boolean;
     headers?: Record<string, string>;

@@ -426,14 +426,45 @@ export function getEnabledTools(appId?: string): EnabledTool[] {
 
     for (const s of loadMcpServers()) {
         if (!s.enabled) continue;
-        const discoveredCount = s.discoveredTools?.length || 0;
+        if (s.connectionType === "rest") {
+            const endpoints = (s.restEndpoints || []).filter(ep => ep.name.trim() && ep.url.trim());
+            if (endpoints.length === 0) continue;
+            const mapped = endpoints.map(ep => {
+                let parsedSchema: object = { type: "object", properties: {} };
+                if (ep.parameterSchema) {
+                    try { parsedSchema = JSON.parse(ep.parameterSchema); } catch { /* fallback */ }
+                }
+                return {
+                    name: ep.name.trim(),
+                    description: ep.description || `${ep.method} ${ep.url}`,
+                    inputSchema: parsedSchema,
+                };
+            });
+            tools.push({
+                name: s.name,
+                description: s.description || `${mapped.length} 个 REST 工具`,
+                parameterSchema: "{}",
+                source: "mcp_server",
+                sourceId: s.id,
+                mcpTools: mapped,
+            });
+            continue;
+        }
+        const allTools = s.discoveredTools || [];
+        const allowedTools = s.enabledToolNames !== undefined
+            ? allTools.filter(t => s.enabledToolNames!.includes(t.name))
+            : allTools;
+        if (s.enabledToolNames !== undefined && allowedTools.length === 0) {
+            continue;
+        }
+        const discoveredCount = allowedTools.length;
         tools.push({
             name: s.name,
             description: s.description || (discoveredCount > 0 ? `${discoveredCount} 个 MCP 工具` : "MCP 工具服务器"),
             parameterSchema: "{}",
             source: "mcp_server",
             sourceId: s.id,
-            mcpTools: s.discoveredTools || [],
+            mcpTools: allowedTools,
         });
     }
 
@@ -533,7 +564,20 @@ export function findEnabledToolForSchema(name: string, appId?: string, macroCont
     }
 
     for (const s of loadMcpServers()) {
-        if (!s.enabled || !s.discoveredTools) continue;
+        if (!s.enabled) continue;
+        if (s.connectionType === "rest") {
+            const ep = (s.restEndpoints || []).find(item => item.name.trim() === name);
+            if (!ep) continue;
+            return {
+                name: ep.name.trim(),
+                description: ep.description || `${ep.method} ${ep.url}`,
+                parameterSchema: ep.parameterSchema || '{"type":"object","properties":{}}',
+                source: "mcp",
+                sourceId: s.id,
+            };
+        }
+        if (!s.discoveredTools) continue;
+        if (s.enabledToolNames !== undefined && !s.enabledToolNames.includes(name)) continue;
         const tool = s.discoveredTools.find(t => t.name === name);
         if (!tool) continue;
         return {

@@ -1,10 +1,69 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
 const projectRoot = path.dirname(fileURLToPath(import.meta.url));
+
+/** Local dev-only CORS proxy for Web testing of external MCP / REST APIs (Tavily, Jina, etc.).
+ *  On Android APK, CapacitorHttp runs natively in OkHttp and has no CORS restrictions. */
+function localMcpDevProxy(): Plugin {
+    return {
+        name: "safehouse-local-mcp-proxy",
+        configureServer(server) {
+            server.middlewares.use("/__mcp_proxy", async (req, res) => {
+                if (req.method !== "POST") {
+                    res.statusCode = 405;
+                    res.end("Method Not Allowed");
+                    return;
+                }
+                try {
+                    const chunks: Buffer[] = [];
+                    for await (const chunk of req) {
+                        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+                    }
+                    const payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+                        url?: string;
+                        method?: string;
+                        headers?: Record<string, string>;
+                        body?: string;
+                    };
+                    if (!payload.url || !/^https?:\/\//i.test(payload.url)) {
+                        res.statusCode = 400;
+                        res.setHeader("Content-Type", "application/json");
+                        res.end(JSON.stringify({ error: "Invalid target url" }));
+                        return;
+                    }
+                    const upstream = await fetch(payload.url, {
+                        method: payload.method || "POST",
+                        headers: payload.headers || {},
+                        body: payload.body,
+                    });
+                    const text = await upstream.text();
+                    const forwardedHeaders: Record<string, string> = {};
+                    const sessionId = upstream.headers.get("mcp-session-id");
+                    if (sessionId) forwardedHeaders["mcp-session-id"] = sessionId;
+                    const wwwAuth = upstream.headers.get("www-authenticate");
+                    if (wwwAuth) forwardedHeaders["www-authenticate"] = wwwAuth;
+                    res.statusCode = 200;
+                    res.setHeader("Content-Type", "application/json");
+                    res.end(JSON.stringify({
+                        status: upstream.status,
+                        text,
+                        headers: forwardedHeaders,
+                    }));
+                } catch (err) {
+                    res.statusCode = 502;
+                    res.setHeader("Content-Type", "application/json");
+                    res.end(JSON.stringify({
+                        error: err instanceof Error ? err.message : String(err),
+                    }));
+                }
+            });
+        },
+    };
+}
 
 // NEXT_PUBLIC_* 在浏览器代码里以 process.env 引用，构建时静态替换（与 Next 行为一致）。
 const PUBLIC_ENV_KEYS = [
@@ -22,7 +81,7 @@ export default defineConfig(({ mode }) => {
         define[`process.env.${key}`] = JSON.stringify(env[key] ?? "");
     }
     return {
-        plugins: [react()],
+        plugins: [react(), localMcpDevProxy()],
         resolve: {
             alias: {
                 "@": projectRoot,

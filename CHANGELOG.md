@@ -20,7 +20,10 @@
   3. 同外部消息 ID 编辑去重（`core.py` Schema v5 + `organizer.py`）：`batch_items` 记录 `external_id_digest`，原文表保留历史版本，整理器同批自动取最新编辑版，跨批编辑附带 `[更正]` 标记。
   4. 召回数量上限统一（`embed.py`）：`hybrid_search` 候选池限制在 `min(max(limit * 3, 15), 30)`，修复 `limit=11..30` 触发 `invalid search` 报错。
   5. 整理器会话边界隔离（`organizer.py`）：复用 `batch_items` 会话标识分组拼接对话，不同聊天窗口不再混成同一段经历。
-  6. 更新 `blackbox/docs/SECURITY.md`：同步仓库已公开说明，并明确外网访问原生 HTTP 服务必须经过 HTTPS 反向代理。全套 88 项单元测试通过。
+  6. 更新 `blackbox/docs/SECURITY.md`：同步仓库已公开说明，并明确外网访问原生 HTTP 服务必须经过 HTTPS 反向代理。全套 88 项单元测试通过，已升级部署至 `0.4.4`。
+- **工单 MCP-1（独立 MCP / REST 工具管理 + API 绑定精简）**：
+  - 新增独立模块 `safehouse/components/settings/mcp-manager.tsx` 接管「MCP 工具」入口，隐藏冗余内置工具；支持标准 MCP 与 REST API 多子工具（含一键填入 Jina Reader `read_url`）、Bearer/Header 鉴权、单次回复调用上限、结果字数截断、工具勾选白名单、指定角色隔离、场景与触发词、5 分钟结果缓存及网页端本地 CORS 开发代理（`/__mcp_proxy`）。
+  - 「API 绑定」移除重复的预设/世界书/正则项，新增「MCP 工具专属 API」（`mcpApiConfigId`）。
 
 ## 未发布 · 0.2.3 基线之上
 

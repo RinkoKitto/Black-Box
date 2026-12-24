@@ -3,7 +3,7 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { PageShell } from "./ui/page-shell";
 import { SettingsContext } from "./phone-settings-app";
-import { ToolboxSettings } from "./settings/toolbox-settings";
+import { McpManager } from "./settings/mcp-manager";
 
 export function PhoneMcpApp({ onClose }: { onClose: () => void }) {
     const [subpageTitle, setSubpageTitle] = useState<string | null>(null);
@@ -40,7 +40,7 @@ export function PhoneMcpApp({ onClose }: { onClose: () => void }) {
                     className="block min-h-full shrink-0 p-4 box-border"
                     style={{ paddingBottom: "calc(32px + env(safe-area-inset-bottom, 0px))" }}
                 >
-                    <ToolboxSettings />
+                    <McpManager />
                 </div>
             </PageShell>
         </SettingsContext.Provider>

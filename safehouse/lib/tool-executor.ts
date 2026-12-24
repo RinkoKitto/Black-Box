@@ -187,6 +187,34 @@ function combineAbortSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal | un
     return controller.signal;
 }
 
+async function tryLocalDevMcpProxy(
+    url: string,
+    options: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
+): Promise<{ status: number; text: string; headers: Record<string, string> } | null> {
+    if (typeof window === "undefined" || isNativeHttpAvailable()) return null;
+    try {
+        const res = await fetch("/__mcp_proxy", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                url,
+                method: options.method || "POST",
+                headers: options.headers || {},
+                body: options.body,
+            }),
+            signal: options.signal,
+        });
+        if (!res.ok) return null;
+        const data = await res.json() as { status?: number; text?: string; headers?: Record<string, string> };
+        if (typeof data.status === "number") {
+            return { status: data.status, text: data.text ?? "", headers: data.headers ?? {} };
+        }
+        return null;
+    } catch {
+        return null;
+    }
+}
+
 async function proxyFetch(
     url: string,
     options: { method?: string; headers?: Record<string, string>; body?: unknown; signal?: AbortSignal; timeoutMs?: number },
@@ -205,11 +233,22 @@ async function proxyFetch(
     }
 
     try {
+        const bodyStr = options.body === undefined
+            ? undefined
+            : (typeof options.body === "string" ? options.body : JSON.stringify(options.body));
+        const viaDevProxy = await tryLocalDevMcpProxy(url, {
+            method: options.method || "POST",
+            headers: options.headers || {},
+            body: bodyStr,
+            signal,
+        });
+        if (viaDevProxy) return viaDevProxy;
+
         const res = await httpFetch(url, {
             method: options.method || "POST",
             headers: options.headers || {},
             signal,
-            body: options.body as BodyInit | undefined,
+            body: bodyStr,
         });
 
         const text = await res.text();
@@ -229,23 +268,32 @@ async function proxyFetch(
 }
 
 // 直连模式：直接请求 MCP（本机/局域网地址服务端代理天然不可达且被 SSRF 防线拦截）。
-// Android 走原生 OkHttp 无 CORS 限制；浏览器端需要 MCP 服务器允许 CORS。
+// Android 走原生 OkHttp 无 CORS 限制；浏览器端遇到 CORS 拦截时自动回退到本地开发代理。
 // 仅支持 Streamable HTTP（POST）。
 async function directMcpFetch(
     url: string,
     options: { headers?: Record<string, string>; body?: unknown; signal?: AbortSignal },
 ): Promise<{ status: number; text: string; headers: Record<string, string> }> {
     throwIfAborted(options.signal);
+    const bodyStr = options.body !== undefined ? JSON.stringify(options.body) : undefined;
     let res: Response;
     try {
         res = await httpFetch(url, {
             method: "POST",
             headers: options.headers,
-            body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+            body: bodyStr,
             signal: options.signal,
         });
     } catch (err) {
         if (isAbortError(err)) throw err;
+        // 浏览器端遇到 CORS 拦截时自动通过本地 Vite 开发代理转发（打包 APK 后原生无 CORS 限制）
+        const viaDevProxy = await tryLocalDevMcpProxy(url, {
+            method: "POST",
+            headers: options.headers,
+            body: bodyStr,
+            signal: options.signal,
+        });
+        if (viaDevProxy) return viaDevProxy;
         throw new Error(
             isNativeHttpAvailable()
                 ? `直连请求失败：无法连接 MCP 服务器（${err instanceof Error ? err.message : String(err)}）。请确认服务器已启动、地址端口正确。`
@@ -261,10 +309,14 @@ async function directMcpFetch(
     return { status: res.status, text, headers };
 }
 
-function truncate(text: string): string {
-    if (text.length > MAX_RESULT_LENGTH) return text.slice(0, MAX_RESULT_LENGTH);
+function truncate(text: string, maxChars?: number): string {
+    const limit = maxChars && maxChars > 0 ? maxChars : MAX_RESULT_LENGTH;
+    if (text.length > limit) return text.slice(0, limit);
     return text;
 }
+
+const MCP_CACHE_TTL_MS = 5 * 60 * 1000;
+const _mcpResultCache = new Map<string, { expiresAt: number; result: ToolResult }>();
 
 // ── Parse tool calls from LLM output ──────────
 
@@ -436,7 +488,8 @@ export function parseToolCalls(text: string): { cleanText: string; toolCalls: To
 
 export async function executeToolCalls(toolCalls: ToolCall[], context?: ToolExecutionContext): Promise<ToolResult[]> {
     throwIfAborted(context?.signal);
-    return Promise.all(toolCalls.map(call => executeSingleToolCall(call, context, { depth: 0 })));
+    const mcpServerCallCounts = new Map<string, number>();
+    return Promise.all(toolCalls.map(call => executeSingleToolCall(call, context, { depth: 0, mcpServerCallCounts })));
 }
 
 type ToolExecutionHint = {
@@ -444,6 +497,7 @@ type ToolExecutionHint = {
     toolType?: CompositeToolStep["toolType"];
     toolId?: string;
     serverId?: string;
+    mcpServerCallCounts?: Map<string, number>;
 };
 
 const MAX_COMPOSITE_DEPTH = 2;
@@ -495,10 +549,50 @@ async function executeSingleToolCall(
 
     const tryMcp = () => {
         for (const server of mcpServers) {
-            if (!server.enabled || !server.discoveredTools) continue;
+            if (!server.enabled) continue;
             if (hint.serverId && server.id !== hint.serverId) continue;
+            if (server.scope === "characters" && context?.characterId) {
+                if (!server.allowedCharacterIds?.includes(context.characterId)) continue;
+            }
+            if (server.connectionType === "rest") {
+                const ep = (server.restEndpoints || []).find(item => item.name.trim() === call.name);
+                if (!ep) continue;
+                if (server.maxCallsPerReply && server.maxCallsPerReply > 0 && hint.mcpServerCallCounts) {
+                    const prev = hint.mcpServerCallCounts.get(server.id) || 0;
+                    if (prev >= server.maxCallsPerReply) {
+                        return Promise.resolve<ToolResult>({
+                            name: call.name,
+                            success: false,
+                            error: `已达到「${server.name}」单次回复最多调用 ${server.maxCallsPerReply} 个工具的限制，请直接根据已获得的信息回复。`,
+                        });
+                    }
+                    hint.mcpServerCallCounts.set(server.id, prev + 1);
+                }
+                const effectiveArgs = server.injectActor && nameMacroContext.characterName
+                    ? { ...call.args, _actor: nameMacroContext.characterName }
+                    : call.args;
+                return executeMcpRestEndpoint(server, ep, effectiveArgs, context?.signal);
+            }
+            if (!server.discoveredTools) continue;
+            if (server.enabledToolNames !== undefined && !server.enabledToolNames.includes(call.name)) {
+                continue;
+            }
             if (server.discoveredTools.find(t => t.name === call.name)) {
-                return executeMcpTool(server, call.name, call.args, context?.signal);
+                if (server.maxCallsPerReply && server.maxCallsPerReply > 0 && hint.mcpServerCallCounts) {
+                    const prev = hint.mcpServerCallCounts.get(server.id) || 0;
+                    if (prev >= server.maxCallsPerReply) {
+                        return Promise.resolve<ToolResult>({
+                            name: call.name,
+                            success: false,
+                            error: `已达到「${server.name}」单次回复最多调用 ${server.maxCallsPerReply} 个工具的限制，请直接根据已获得的信息回复。`,
+                        });
+                    }
+                    hint.mcpServerCallCounts.set(server.id, prev + 1);
+                }
+                const effectiveArgs = server.injectActor && nameMacroContext.characterName
+                    ? { ...call.args, _actor: nameMacroContext.characterName }
+                    : call.args;
+                return executeMcpTool(server, call.name, effectiveArgs, context?.signal);
             }
         }
         return null;
@@ -3651,11 +3745,107 @@ export async function completePendingMcpOAuthCallback(): Promise<{ completed: bo
     }
 }
 
+// ── MCP REST Endpoint Execution ───────────────
+
+async function executeMcpRestEndpoint(
+    server: McpServerConfig,
+    ep: NonNullable<McpServerConfig["restEndpoints"]>[number],
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+): Promise<ToolResult> {
+    try {
+        throwIfAborted(signal);
+        const cacheKey = server.cacheResult !== false
+            ? `${server.id}:rest:${ep.name}:${JSON.stringify(args)}`
+            : null;
+        if (cacheKey) {
+            const cached = _mcpResultCache.get(cacheKey);
+            if (cached && cached.expiresAt > Date.now()) {
+                return { ...cached.result };
+            }
+        }
+
+        let url = ep.url.trim();
+        const usedInUrl = new Set<string>();
+        url = url.replace(/\{\{\{?([^}]+)\}?\}\}/g, (_, key: string) => {
+            const trimmed = key.trim();
+            usedInUrl.add(trimmed);
+            const val = args[trimmed];
+            return val !== undefined && val !== null ? String(val) : "";
+        });
+
+        const headers: Record<string, string> = { ...(server.headers || {}) };
+        let body: string | undefined;
+        const remainingEntries = Object.entries(args).filter(([k]) => !usedInUrl.has(k));
+
+        if (ep.method === "GET" || ep.method === "DELETE") {
+            if (remainingEntries.length > 0) {
+                const u = new URL(url);
+                for (const [k, v] of remainingEntries) {
+                    if (v !== undefined && v !== null) u.searchParams.set(k, String(v));
+                }
+                url = u.toString();
+            }
+        } else {
+            headers["Content-Type"] = headers["Content-Type"] || "application/json";
+            body = JSON.stringify(Object.fromEntries(remainingEntries));
+        }
+
+        let status = 0;
+        let text = "";
+        try {
+            const res = await httpFetch(url, {
+                method: ep.method,
+                headers,
+                body,
+                signal,
+            });
+            status = res.status;
+            text = await res.text();
+        } catch (err) {
+            if (isAbortError(err)) throw err;
+            const viaDevProxy = await tryLocalDevMcpProxy(url, {
+                method: ep.method,
+                headers,
+                body,
+                signal,
+            });
+            if (!viaDevProxy) throw err;
+            status = viaDevProxy.status;
+            text = viaDevProxy.text;
+        }
+        if (status < 200 || status >= 300) {
+            return { name: ep.name, success: false, error: `HTTP ${status}: ${truncate(text, 300)}` };
+        }
+        const toolResult: ToolResult = {
+            name: ep.name,
+            success: true,
+            data: truncate(text, server.maxResultChars),
+        };
+        if (cacheKey) {
+            _mcpResultCache.set(cacheKey, { expiresAt: Date.now() + MCP_CACHE_TTL_MS, result: toolResult });
+        }
+        return toolResult;
+    } catch (err) {
+        if (isAbortError(err)) throw err;
+        return { name: ep.name, success: false, error: err instanceof Error ? err.message : String(err) };
+    }
+}
+
 // ── MCP Tool Execution (with handshake) ───────
 
 async function executeMcpTool(server: McpServerConfig, toolName: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     try {
         throwIfAborted(signal);
+        const cacheKey = server.cacheResult !== false
+            ? `${server.id}:${toolName}:${JSON.stringify(args)}`
+            : null;
+        if (cacheKey) {
+            const cached = _mcpResultCache.get(cacheKey);
+            if (cached && cached.expiresAt > Date.now()) {
+                return { ...cached.result };
+            }
+        }
         // Ensure initialized
         const init = await mcpInitialize(server, signal);
         if (!init.success) {
@@ -3686,21 +3876,29 @@ async function executeMcpTool(server: McpServerConfig, toolName: string, args: R
             if (retry.error) {
                 return { name: toolName, success: false, error: retry.error.message };
             }
-            return await extractMcpToolResult(toolName, retry.result, signal);
+            const retryResult = await extractMcpToolResult(toolName, retry.result, signal, server.maxResultChars);
+            if (cacheKey && retryResult.success) {
+                _mcpResultCache.set(cacheKey, { expiresAt: Date.now() + MCP_CACHE_TTL_MS, result: retryResult });
+            }
+            return retryResult;
         }
 
         if (res.error) {
             return { name: toolName, success: false, error: res.error.message };
         }
 
-        return await extractMcpToolResult(toolName, res.result, signal);
+        const extracted = await extractMcpToolResult(toolName, res.result, signal, server.maxResultChars);
+        if (cacheKey && extracted.success) {
+            _mcpResultCache.set(cacheKey, { expiresAt: Date.now() + MCP_CACHE_TTL_MS, result: extracted });
+        }
+        return extracted;
     } catch (err) {
         if (isAbortError(err)) throw err;
         return { name: toolName, success: false, error: String(err) };
     }
 }
 
-async function extractMcpToolResult(toolName: string, result: unknown, signal?: AbortSignal): Promise<ToolResult> {
+async function extractMcpToolResult(toolName: string, result: unknown, signal?: AbortSignal, maxResultChars?: number): Promise<ToolResult> {
     throwIfAborted(signal);
     const r = result as { content?: { type?: string; text?: string; data?: string; mimeType?: string }[] } | undefined;
     const textParts: string[] = [];
@@ -3725,7 +3923,7 @@ async function extractMcpToolResult(toolName: string, result: unknown, signal?: 
     const { text: processed, attachments: b64Attachments } = await replaceBase64WithRefs(data, signal);
     const allAttachments = [...mcpAttachments, ...b64Attachments];
 
-    const toolResult: ToolResult = { name: toolName, success: true, data: truncate(processed) };
+    const toolResult: ToolResult = { name: toolName, success: true, data: truncate(processed, maxResultChars) };
     if (allAttachments.length > 0) {
         toolResult.mediaAttachments = allAttachments;
         const labels = allAttachments.map(a => ({ audio: "音频", image: "图片", video: "视频", file: "文件" })[a.type] || "文件");

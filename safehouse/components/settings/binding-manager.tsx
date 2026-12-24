@@ -16,6 +16,7 @@ import {
     RotateCcw,
     User,
     UserPlus,
+    Wrench,
     X,
     type LucideIcon,
 } from "lucide-react";
@@ -70,7 +71,7 @@ type AppBindingScope = "global" | "character";
 type SingleBindingField = "apiConfigId" | "imageConfigId" | "voiceConfigId" | "presetId" | "userIdentityId";
 type MultiBindingField = "worldBookIds" | "regexIds";
 type BindingField = SingleBindingField | MultiBindingField;
-type AuxBindingField = "memorySummaryApiConfigId" | "embeddingApiConfigId" | "mascotApiConfigId" | "reasoningTranslateApiConfigId";
+type AuxBindingField = "memorySummaryApiConfigId" | "embeddingApiConfigId" | "mcpApiConfigId" | "mascotApiConfigId" | "reasoningTranslateApiConfigId";
 
 const BINDING_FIELD_VISUALS: Record<BindingField, { icon: LucideIcon; color: string }> = {
     apiConfigId: { icon: Code2, color: BINDING_ACCENTS.api },
@@ -85,6 +86,7 @@ const BINDING_FIELD_VISUALS: Record<BindingField, { icon: LucideIcon; color: str
 const AUX_FIELD_VISUALS: Record<AuxBindingField, { icon: LucideIcon; color: string }> = {
     memorySummaryApiConfigId: { icon: Brain, color: BINDING_ACCENTS.memory },
     embeddingApiConfigId: { icon: Box, color: BINDING_ACCENTS.embedding },
+    mcpApiConfigId: { icon: Wrench, color: BINDING_ACCENTS.preset },
     mascotApiConfigId: { icon: Code2, color: BINDING_ACCENTS.api },
     reasoningTranslateApiConfigId: { icon: Languages, color: BINDING_ACCENTS.voice },
 };
@@ -246,6 +248,10 @@ export function BindingManager() {
             }
             if (prev.embeddingApiConfigId && !validSets.api.has(prev.embeddingApiConfigId)) {
                 next.embeddingApiConfigId = undefined;
+                dirty = true;
+            }
+            if (prev.mcpApiConfigId && !validSets.api.has(prev.mcpApiConfigId)) {
+                next.mcpApiConfigId = undefined;
                 dirty = true;
             }
             if (prev.mascotApiConfigId && !validSets.api.has(prev.mascotApiConfigId)) {
@@ -483,6 +489,7 @@ export function BindingManager() {
         switch (field) {
             case "memorySummaryApiConfigId": return "用于聊天记忆压缩";
             case "embeddingApiConfigId": return "用于语义向量召回";
+            case "mcpApiConfigId": return "用于 MCP 工具判断与工具调用（留空默认用主 API）";
             case "mascotApiConfigId": return "用于小卷对话与工具调用";
             case "reasoningTranslateApiConfigId": return "用于翻译思考过程（思维链）内容";
         }
@@ -492,6 +499,7 @@ export function BindingManager() {
         switch (field) {
             case "memorySummaryApiConfigId": return "记忆总结 API";
             case "embeddingApiConfigId": return "向量召回 API";
+            case "mcpApiConfigId": return "MCP 工具专属 API";
             case "mascotApiConfigId": return "小卷助手 API";
             case "reasoningTranslateApiConfigId": return "思维链翻译 API";
         }
@@ -654,9 +662,6 @@ export function BindingManager() {
             <div className="binding-global-grid">
                 <div className="binding-global-primary-row" data-count={primaryFields.length}>
                     {primaryFields.map(field => renderBindingCard(field, "large"))}
-                </div>
-                <div className="binding-global-compact-row" data-count={compactFields.length}>
-                    {compactFields.map(field => renderBindingCard(field, "small"))}
                 </div>
                 {renderBindingCard("userIdentityId", "wide")}
             </div>
@@ -1057,6 +1062,7 @@ export function BindingManager() {
                         <div className="flex flex-col gap-3">
                             {renderAuxSelect("memorySummaryApiConfigId", "记忆总结 API")}
                             {renderAuxSelect("embeddingApiConfigId", "向量召回 API")}
+                            {renderAuxSelect("mcpApiConfigId", "MCP 工具专属 API")}
                             {renderAuxSelect("mascotApiConfigId", "小卷助手 API")}
                             {renderAuxSelect("reasoningTranslateApiConfigId", "思维链翻译 API")}
                         </div>
