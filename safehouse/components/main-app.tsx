@@ -9,6 +9,13 @@ import { MemoryConsolidationScheduler } from "@/components/memory-consolidation-
 import { DesktopShell } from "./desktop-shell";
 
 import { SplashAnimation } from "./splash-animation";
+import {
+  BOOT_SPLASH_PREVIEW_EVENT,
+  getBootSplashStyle,
+  isBootSplashEnabled,
+  SafehouseBootSplash,
+  type BootSplashStyle,
+} from "./boot-splash";
 import { MusicProvider } from "@/lib/music-context";
 import { hydrateKvDb } from "@/lib/kv-db";
 import { startAutoBackupLoop } from "@/lib/auto-backup";
@@ -23,7 +30,15 @@ const TEXT = {
   loading: "\u52A0\u8F7D\u4E2D...",
 };
 
-function SplashScreen({ ready = false, onEnter }: { ready?: boolean; onEnter?: () => void }) {
+function SplashScreen({
+  ready = false,
+  style = "tactical",
+  onEnter,
+}: {
+  ready?: boolean;
+  style?: BootSplashStyle;
+  onEnter: () => void;
+}) {
   return (
     <main className="app-root splash-root">
       <section
@@ -33,16 +48,22 @@ function SplashScreen({ ready = false, onEnter }: { ready?: boolean; onEnter?: (
         <div className="phone-case">
           <div className="phone-frame">
             <div className="phone-shell splash-phone-screen">
-              <SplashAnimation />
-              <button
-                type="button"
-                className={ready ? "splash-enter-button splash-enter-button-show" : "splash-enter-button"}
-                onClick={onEnter}
-                disabled={!ready}
-                aria-label="Enter"
-              >
-                <ArrowRight size={18} strokeWidth={1.8} />
-              </button>
+              {style === "classic" ? (
+                <>
+                  <SplashAnimation />
+                  <button
+                    type="button"
+                    className={ready ? "splash-enter-button splash-enter-button-show" : "splash-enter-button"}
+                    onClick={onEnter}
+                    disabled={!ready}
+                    aria-label="Enter"
+                  >
+                    <ArrowRight size={18} strokeWidth={1.8} />
+                  </button>
+                </>
+              ) : (
+                <SafehouseBootSplash ready={ready} onDone={onEnter} />
+              )}
             </div>
           </div>
         </div>
@@ -104,6 +125,17 @@ export function MainApp() {
   const [preparedDesktopTheme, setPreparedDesktopTheme] = useState<PreparedDesktopTheme | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [splashDismissed, setSplashDismissed] = useState(false);
+  const [splashStyle, setSplashStyle] = useState<BootSplashStyle>(() => getBootSplashStyle());
+
+  useEffect(() => {
+    const onPreview = () => {
+      const current = getBootSplashStyle();
+      setSplashStyle(current === "off" ? "tactical" : current);
+      setSplashDismissed(false);
+    };
+    window.addEventListener(BOOT_SPLASH_PREVIEW_EVENT, onPreview);
+    return () => window.removeEventListener(BOOT_SPLASH_PREVIEW_EVENT, onPreview);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -133,10 +165,10 @@ export function MainApp() {
       void import("@/lib/memory-migrations")
         .then(m => m.ensureMemorySchemaMigrated())
         .catch(error => console.warn("[MainApp] memory schema migration failed:", error));
-      // 子页返回主界面时跳过一次引导动画（sessionStorage 旗标，重启自动清除）
+      // 子页返回主界面或用户关闭开机动画时跳过引导
       const skipSplash = sessionStorage.getItem("pneuma_skip_splash_once") === "1";
       if (skipSplash) sessionStorage.removeItem("pneuma_skip_splash_once");
-      if (skipSplash || hasPendingMcpOAuthCallback()) {
+      if (skipSplash || !isBootSplashEnabled() || hasPendingMcpOAuthCallback()) {
         setSplashDismissed(true);
       }
     })();
@@ -160,7 +192,7 @@ export function MainApp() {
   }, []);
 
   return !splashDismissed ? (
-    <SplashScreen ready={hydrated} onEnter={() => setSplashDismissed(true)} />
+    <SplashScreen ready={hydrated} style={splashStyle} onEnter={() => setSplashDismissed(true)} />
   ) : (
     <main className="app-root">
       <MusicProvider>

@@ -30,6 +30,12 @@ import { toCustomAppIconId, type InstalledCustomApp } from "@/lib/custom-app-typ
 import { PageShell } from "@/components/ui/page-shell";
 import { readPwaDisplayPreference, writePwaDisplayPreference } from "@/lib/pwa-display-mode";
 import {
+  getBootSplashStyle,
+  setBootSplashStyle,
+  triggerBootSplashPreview,
+  type BootSplashStyle,
+} from "@/components/boot-splash";
+import {
   GRID_COLS,
   GRID_ROWS,
   WIDGET_CATALOG,
@@ -413,6 +419,26 @@ export function PhoneThemeApp({
                       }}
                     />
                   </label>
+                </div>
+                {/* 开机动画风格切换（保留原版 + 新增战术安全屋）与预览 */}
+                <div className="menu-item">
+                  <span className="menu-label appearance-menu-item-label">开机动画</span>
+                  <select
+                    defaultValue={getBootSplashStyle()}
+                    onChange={(e) => setBootSplashStyle(e.target.value as BootSplashStyle)}
+                    className="ml-auto mr-2 rounded-lg border border-black/10 bg-white/80 px-2 py-1 text-[12px] text-neutral-700"
+                  >
+                    <option value="tactical">战术安全屋</option>
+                    <option value="classic">经典原版</option>
+                    <option value="off">关闭</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => triggerBootSplashPreview()}
+                    className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-black/5 text-neutral-700 shrink-0"
+                  >
+                    重播预览
+                  </button>
                 </div>
                 {/* 状态栏开关 + 位置调节 */}
                 {(() => {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useContext } from "react";
-import { Plus, RefreshCw, Rss, AlertCircle, FileEdit, Trash2, X, Check } from "lucide-react";
+import { Plus, RefreshCw, Rss, AlertCircle, FileEdit, Trash2, X, Check, Eye, EyeOff } from "lucide-react";
 import { SettingsContext } from "../phone-settings-app";
 import type { ApiConfig } from "@/lib/settings-types";
 import { loadApiConfigs, removeApiConfigReferences, saveApiConfigs } from "@/lib/settings-storage";
@@ -48,6 +48,7 @@ export function ApiSettings() {
     const [fetchedModels, setFetchedModels] = useState<Record<string, string[]>>({});
     const [isTesting, setIsTesting] = useState<Record<string, boolean>>({});
     const [testResult, setTestResult] = useState<Record<string, { success: boolean; message: string }>>({});
+    const [revealedKeyIds, setRevealedKeyIds] = useState<Record<string, boolean>>({});
 
     // Load from localStorage on mount
     useEffect(() => {
@@ -392,12 +393,23 @@ export function ApiSettings() {
 
                                         <div className="flex flex-col gap-1">
                                             <label className="menu-desc ml-1">API Key</label>
-                                            <Input
-                                                type="password"
-                                                value={config.apiKey}
-                                                onChange={(e) => updateConfig(config.id, { apiKey: e.target.value })}
-                                                placeholder="sk-..."
-                                            />
+                                            <div className="relative">
+                                                <Input
+                                                    type={revealedKeyIds[config.id] ? "text" : "password"}
+                                                    className="pr-10"
+                                                    value={config.apiKey}
+                                                    onChange={(e) => updateConfig(config.id, { apiKey: e.target.value })}
+                                                    placeholder="sk-..."
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setRevealedKeyIds(prev => ({ ...prev, [config.id]: !prev[config.id] }))}
+                                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-neutral-400 hover:text-neutral-700"
+                                                    aria-label={revealedKeyIds[config.id] ? "隐藏密钥" : "显示密钥"}
+                                                >
+                                                    {revealedKeyIds[config.id] ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                                </button>
+                                            </div>
                                         </div>
 
                                         <div className="flex flex-col gap-1">

@@ -24,6 +24,9 @@
 - **工单 MCP-1（独立 MCP / REST 工具管理 + API 绑定精简）**：
   - 新增独立模块 `safehouse/components/settings/mcp-manager.tsx` 接管「MCP 工具」入口，隐藏冗余内置工具；支持标准 MCP 与 REST API 多子工具（含一键填入 Jina Reader `read_url`）、Bearer/Header 鉴权、单次回复调用上限、结果字数截断、工具勾选白名单、指定角色隔离、场景与触发词、5 分钟结果缓存及网页端本地 CORS 开发代理（`/__mcp_proxy`）。
   - 「API 绑定」移除重复的预设/世界书/正则项，新增「MCP 工具专属 API」（`mcpApiConfigId`）。
+- **体验打磨与开机动画**：
+  - MCP 服务列表支持手机长按/电脑拖动排序，MCP Token 与「API 预设」密钥框新增小眼睛显示/隐藏切换，修复普通 Bearer 401 误报 OAuth 提示。
+  - 新增独立开机动画模块 `safehouse/components/boot-splash.tsx`（战术安全屋暗号解密风，约 2 秒自动进桌面、轻触秒跳过），保留经典原版并在「外观」中支持自由切换与重播预览。
 
 ## 未发布 · 0.2.3 基线之上
 

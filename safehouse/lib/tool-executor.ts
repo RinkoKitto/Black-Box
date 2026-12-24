@@ -3353,12 +3353,12 @@ function describeMcpUnauthorized(wwwAuthenticate: string | undefined, bodyText: 
     if (bodyText.includes("请先登录")) {
         return "鉴权失败（401）：应用登录已过期，请刷新页面重新登录后再试（与 MCP 服务器配置无关）。";
     }
-    // 标准 MCP OAuth 服务器会带 WWW-Authenticate 头，此时点授权按钮才是正解
-    if (wwwAuthenticate) {
-        return "需要 OAuth 授权。请在设置中点击「授权」按钮。";
+    // 真正的 MCP OAuth 服务器会在 WWW-Authenticate 里带 resource_metadata；
+    // 普通的 Bearer Token MCP（如黑匣子、Tavily、健康 MCP）在 Token 缺失/错误时也会返回 WWW-Authenticate: Bearer
+    if (wwwAuthenticate && /resource_metadata/i.test(wwwAuthenticate)) {
+        return "需要 OAuth 授权（该服务要求 OAuth 登录认证）。";
     }
-    return "鉴权失败（401）：Token 可能无效或已过期。本地工具类 MCP 通常不支持 OAuth，"
-        + "请在设置中检查「访问 Token」是否为最新值（这类工具重启后 token 会变化），不必点击授权按钮。";
+    return "鉴权失败（HTTP 401）：对方服务器拒绝了当前凭证。请检查「身份验证」是否选了 Bearer、Token 是否填对（或是否过期/多复制了空格）。";
 }
 
 async function mcpInitialize(server: McpServerConfig, signal?: AbortSignal): Promise<{ success: boolean; error?: string }> {

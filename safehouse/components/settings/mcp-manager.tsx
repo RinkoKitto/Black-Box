@@ -1,10 +1,13 @@
 "use client";
 
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
     Check,
     ChevronDown,
     ChevronRight,
+    Eye,
+    EyeOff,
+    GripVertical,
     Plug,
     Plus,
     RefreshCw,
@@ -39,7 +42,8 @@ function buildHeadersFromDraft(draft: McpServerConfig): Record<string, string> |
     const authType = draft.authType || "none";
     const next: Record<string, string> = {};
     if (authType === "bearer" && draft.bearerToken?.trim()) {
-        next["Authorization"] = `Bearer ${draft.bearerToken.trim()}`;
+        const cleanToken = draft.bearerToken.trim().replace(/^Bearer\s+/i, "");
+        next["Authorization"] = `Bearer ${cleanToken}`;
     } else if (authType === "header" && draft.customHeaderName?.trim() && draft.customHeaderValue?.trim()) {
         next[draft.customHeaderName.trim()] = draft.customHeaderValue.trim();
     }
@@ -128,6 +132,12 @@ export function McpManager() {
     const [charSearch, setCharSearch] = useState("");
     const [charWorldFilter, setCharWorldFilter] = useState<string>("all");
     const [expandedRestId, setExpandedRestId] = useState<string | null>(null);
+    const [showBearerToken, setShowBearerToken] = useState(false);
+    const [showHeaderValue, setShowHeaderValue] = useState(false);
+    const [draggingId, setDraggingId] = useState<string | null>(null);
+    const [dragOverId, setDragOverId] = useState<string | null>(null);
+    const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const listItemRefs = useRef<Record<string, HTMLDivElement | null>>({});
     const [testing, setTesting] = useState(false);
     const [testMessage, setTestMessage] = useState<{ ok: boolean; text: string } | null>(null);
     const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -163,6 +173,8 @@ export function McpManager() {
         setToolSearch("");
         setCharSearch("");
         setCharWorldFilter("all");
+        setShowBearerToken(false);
+        setShowHeaderValue(false);
         setTestMessage(null);
     };
 
@@ -173,7 +185,27 @@ export function McpManager() {
         setToolSearch("");
         setCharSearch("");
         setCharWorldFilter("all");
+        setShowBearerToken(false);
+        setShowHeaderValue(false);
         setTestMessage(null);
+    };
+
+    const reorderServers = (fromId: string, toId: string) => {
+        if (!fromId || !toId || fromId === toId) return;
+        const fromIdx = servers.findIndex(s => s.id === fromId);
+        const toIdx = servers.findIndex(s => s.id === toId);
+        if (fromIdx < 0 || toIdx < 0) return;
+        const next = [...servers];
+        const [moved] = next.splice(fromIdx, 1);
+        next.splice(toIdx, 0, moved);
+        persist(next);
+    };
+
+    const clearLongPress = () => {
+        if (longPressTimerRef.current) {
+            clearTimeout(longPressTimerRef.current);
+            longPressTimerRef.current = null;
+        }
     };
 
     const closeEditor = () => {
@@ -627,12 +659,23 @@ export function McpManager() {
                     {draft.authType === "bearer" && (
                         <div>
                             <div className="text-[12px] font-medium text-neutral-600 mb-1">Bearer Token</div>
-                            <Input
-                                type="password"
-                                placeholder="填入访问密钥（仅存本机）"
-                                value={draft.bearerToken || ""}
-                                onChange={e => setDraft({ ...draft, bearerToken: e.target.value })}
-                            />
+                            <div className="relative">
+                                <Input
+                                    type={showBearerToken ? "text" : "password"}
+                                    className="pr-10"
+                                    placeholder="填入访问密钥（仅存本机）"
+                                    value={draft.bearerToken || ""}
+                                    onChange={e => setDraft({ ...draft, bearerToken: e.target.value })}
+                                />
+                                <button
+                                    type="button"
+                                    onClick={() => setShowBearerToken(v => !v)}
+                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-neutral-400 hover:text-neutral-700"
+                                    aria-label={showBearerToken ? "隐藏密钥" : "显示密钥"}
+                                >
+                                    {showBearerToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                </button>
+                            </div>
                         </div>
                     )}
                     {draft.authType === "header" && (
@@ -647,12 +690,23 @@ export function McpManager() {
                             </div>
                             <div>
                                 <div className="text-[12px] font-medium text-neutral-600 mb-1">Header 值</div>
-                                <Input
-                                    type="password"
-                                    placeholder="密钥值"
-                                    value={draft.customHeaderValue || ""}
-                                    onChange={e => setDraft({ ...draft, customHeaderValue: e.target.value })}
-                                />
+                                <div className="relative">
+                                    <Input
+                                        type={showHeaderValue ? "text" : "password"}
+                                        className="pr-10"
+                                        placeholder="密钥值"
+                                        value={draft.customHeaderValue || ""}
+                                        onChange={e => setDraft({ ...draft, customHeaderValue: e.target.value })}
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowHeaderValue(v => !v)}
+                                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-neutral-400 hover:text-neutral-700"
+                                        aria-label={showHeaderValue ? "隐藏密钥" : "显示密钥"}
+                                    >
+                                        {showHeaderValue ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                    </button>
+                                </div>
                             </div>
                         </div>
                     )}
@@ -1073,15 +1127,100 @@ export function McpManager() {
                 </div>
             ) : (
                 <div className="space-y-2.5">
+                    {servers.length > 1 && (
+                        <div className="text-[11px] text-neutral-400 px-1">
+                            长按卡片或拖动左侧把手可调整服务顺序
+                        </div>
+                    )}
                     {servers.map(s => {
                         const total = s.discoveredTools?.length || 0;
                         const openCount = s.enabledToolNames === undefined ? total : s.enabledToolNames.length;
                         const modeLabel = s.mode === "memory" ? "记忆" : s.mode === "all" ? "全部" : "工具";
+                        const isDragging = draggingId === s.id;
+                        const isDragOver = dragOverId === s.id && draggingId && draggingId !== s.id;
                         return (
                             <div
                                 key={s.id}
-                                className="rounded-2xl bg-white/85 backdrop-blur-md border border-black/5 p-3.5 shadow-sm flex items-center gap-3"
+                                ref={el => { listItemRefs.current[s.id] = el; }}
+                                draggable
+                                onDragStart={e => {
+                                    setDraggingId(s.id);
+                                    e.dataTransfer.effectAllowed = "move";
+                                    e.dataTransfer.setData("text/plain", s.id);
+                                }}
+                                onDragOver={e => {
+                                    e.preventDefault();
+                                    if (draggingId && draggingId !== s.id) {
+                                        setDragOverId(s.id);
+                                    }
+                                }}
+                                onDrop={e => {
+                                    e.preventDefault();
+                                    const fromId = draggingId || e.dataTransfer.getData("text/plain");
+                                    reorderServers(fromId, s.id);
+                                    setDraggingId(null);
+                                    setDragOverId(null);
+                                }}
+                                onDragEnd={() => {
+                                    setDraggingId(null);
+                                    setDragOverId(null);
+                                }}
+                                onTouchStart={() => {
+                                    clearLongPress();
+                                    longPressTimerRef.current = setTimeout(() => {
+                                        setDraggingId(s.id);
+                                        if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+                                            try { navigator.vibrate(20); } catch { /* ignore */ }
+                                        }
+                                    }, 320);
+                                }}
+                                onTouchMove={e => {
+                                    if (draggingId !== s.id) {
+                                        clearLongPress();
+                                        return;
+                                    }
+                                    e.preventDefault();
+                                    const touchY = e.touches[0]?.clientY;
+                                    if (touchY === undefined) return;
+                                    for (const candidate of servers) {
+                                        const el = listItemRefs.current[candidate.id];
+                                        if (!el) continue;
+                                        const rect = el.getBoundingClientRect();
+                                        if (touchY >= rect.top && touchY <= rect.bottom) {
+                                            if (candidate.id !== s.id) {
+                                                setDragOverId(candidate.id);
+                                            }
+                                            break;
+                                        }
+                                    }
+                                }}
+                                onTouchEnd={() => {
+                                    clearLongPress();
+                                    if (draggingId === s.id && dragOverId && dragOverId !== s.id) {
+                                        reorderServers(s.id, dragOverId);
+                                    }
+                                    setDraggingId(null);
+                                    setDragOverId(null);
+                                }}
+                                onTouchCancel={() => {
+                                    clearLongPress();
+                                    setDraggingId(null);
+                                    setDragOverId(null);
+                                }}
+                                className={`rounded-2xl bg-white/85 backdrop-blur-md border p-3.5 shadow-sm flex items-center gap-2.5 transition ${
+                                    isDragging
+                                        ? "opacity-70 scale-[1.02] border-[#007AFF] shadow-md"
+                                        : isDragOver
+                                            ? "border-[#007AFF] ring-2 ring-[#007AFF]/20"
+                                            : "border-black/5"
+                                }`}
                             >
+                                <div
+                                    className="text-neutral-300 cursor-grab active:cursor-grabbing shrink-0 touch-none"
+                                    title="长按或拖动排序"
+                                >
+                                    <GripVertical className="w-4 h-4" />
+                                </div>
                                 <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#007AFF] flex items-center justify-center shrink-0">
                                     <Wrench className="w-5 h-5" />
                                 </div>
