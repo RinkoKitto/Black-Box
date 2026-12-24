@@ -1,48 +1,48 @@
-# Black Box · 黑匣子
+# Safehouse · 安全屋 & Black Box · 黑匣子
 
-An independent long-term memory system for Simon Riley.
+为 Simon Riley 打造的独立长期记忆系统与安卓 AI 虚拟互动手机仓库。
 
-Simon 为这个项目取名 Black Box。目标是让记忆独立于糯叽机（NJJ）和单一服务器，既能追溯当时说过什么，也能看见 Simon 的表达和看法如何随时间变化。
+本仓库按职责拆分为两个完全解耦的子目录：
 
-**Phase 02** 已实现最小 SQLite 内核。Phase 01 探针已由用户在 H618 与 NJJ 测通，H618 已运行 0.2.3，局域网认证、握手、发现和随机词检索已验证。NJJ 已按关键词检索并按 ID 读回同一条测试记忆。见 [路线图](ROADMAP.md)。进度见 [STATUS](STATUS.md)，接手先读 [HANDOFF](HANDOFF.md) 和 [AGENTS](AGENTS.md)。
+| 目录 | 名称 | 说明 |
+| --- | --- | --- |
+| [`blackbox/`](blackbox/) | **Black Box · 黑匣子** | 独立长期记忆服务端（Python 3.11+ / SQLite FTS5 / MCP HTTP / HAOS 盒子部署）。让记忆独立于任何单一客户端。 |
+| [`safehouse/`](safehouse/) | **Safehouse · 安全屋** | 安卓优先的 AI 虚拟互动手机 App（Vite + React + Capacitor 7，原生打包 APK），支持自定义 CSS 外观、SDK 应用市场、原生局域网直连黑匣子与安卓真机能力扩展。 |
 
-| 想了解什么 | 从这里开始 |
-| --- | --- |
-| 目标、边界、历史资料 | [产品说明](docs/PRODUCT.md) |
-| 原话、人格、联想与 Dream | [记忆设计](docs/MEMORY_SYSTEM.md) |
-| 服务、存储和迁移 | [架构](docs/ARCHITECTURE.md) · [HAOS](deploy/haos/README.md) |
-| 如何与糯叽机配合 | [NJJ 协议验证](docs/NJJ_INTEGRATION.md) |
-| 持久化测试应用 | [源码](src/blackbox/core.py) · [Samba 安装](deploy/haos/blackbox_memory/README.md) |
-| 测试探针 | [源码](deploy/haos/blackbox_probe/probe.py) · [安装与回滚](deploy/haos/README.md) · [手机实测单](docs/PROBE_TEST.md) |
-| 提交前检查 | [安全](docs/SECURITY.md) · [验收](docs/ACCEPTANCE.md) |
-| 为什么这样设计 | [决策记录](docs/DECISIONS.md) |
+---
 
-在 Git 仓库根目录用 Python 3.11+ 运行下列检查。Windows 可将 python 换成 py -3。无需安装第三方依赖或填写密钥。
+## 快速入口
 
-```sh
-PYTHONPATH=src python -m unittest discover -s tests -v
-git diff --cached --check
-python scripts/check_stage.py
-git diff --cached
+- **开发与协作规则**：[AGENTS.md](AGENTS.md)
+- **当前进度**：[STATUS.md](STATUS.md)
+- **最新交接**：[HANDOFF.md](HANDOFF.md)（黑匣子近期交接见 [blackbox/NEXT_SESSION.md](blackbox/NEXT_SESSION.md)）
+- **更新日志**：[CHANGELOG.md](CHANGELOG.md)
+
+---
+
+## 快速验证
+
+### 1. Black Box 记忆库（Python 3.11+，零第三方依赖）
+
+```powershell
+cd blackbox
+$env:PYTHONPATH = "src;."
+python -X utf8 -m unittest discover -s tests -v
 ```
 
-最后一步在本机逐行检查，切勿将敏感差异粘贴到聊天或工单。配置模板只用于说明变量名。所有真实数据和配置都放在仓库外。
+### 2. Safehouse 安全屋安卓 App（Node.js 20+）
 
-## Windows 验证
+```powershell
+cd safehouse
+npm install
+npm run dev       # 本地预览 (http://localhost:3001)
+npm run build:apk # 构建前端并同步到 Capacitor 安卓工程
+```
 
-    $env:PYTHONPATH='src'
-    python -X utf8 -m unittest discover -s tests -v
-    python -X utf8 scripts/check_memory_http.py 盒子局域网地址 18764
+---
 
-最后一条验证无凭据和随机错误凭据均为 401。仅在隔离、可信局域网内加 --test-actor，按提示输入测试角色的凭据。HTTP 为明文。脚本只执行握手、工具发现与随机词检索，禁止向聊天发送凭据。
+## 开源许可与致谢
 
-### 02.6 测试副本恢复演练
-
-仅针对本次独立测试库的一致性副本，禁止指向在线库、正式库或其他应用。配置和凭据不得进入工作树。原始副本保留在仓库外。若源库使用 WAL，须取得一致快照或正确配套的旁文件，不可直接复制在线主文件。
-
-    $env:PYTHONPATH='src'
-    python -X utf8 scripts/drill_fixture.py <替换为仓库外测试副本路径>
-
-只读打开副本，在临时目录中创建备份、独立恢复并逐行比对四张表。核对两个角色空间、两条测试记忆及版本、时间顺序和三条原文的来源与时间差。仅在恢复库追加虚构记录，关闭重开并核对隔离，最后复查源副本和备份无变化。程序仅报告统计和校验项。
-
-仅针对受信的单应用测试备份，可设置 PYTHONPATH 为 src 后运行 python scripts/drill_haos.py 并传入仓库外的 TAR 路径，核对数据库及回环服务权限。详见 docs/ACCEPTANCE.md 末尾。
+- `blackbox/` 为独立原创的记忆服务端代码。
+- `safehouse/` 基于开源项目 [shiaho777/pneuma-android](https://github.com/shiaho777/pneuma-android)（上游为 [xiaolongbao0709/ai-virtual-phone](https://github.com/xiaolongbao0709/ai-virtual-phone)）构建，遵循 **GNU Affero General Public License v3.0 only (`AGPL-3.0-only`)**，详见 [`safehouse/LICENSE`](safehouse/LICENSE) 与 [`safehouse/NOTICE`](safehouse/NOTICE)。
+- 仓库中**不包含任何真实聊天记录、人设正文、API Key 或私有凭据**，所有真实数据均保存在本地或用户自建设备中。

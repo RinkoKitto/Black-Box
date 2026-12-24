@@ -1,4 +1,22 @@
-**最新交接请先读 [NEXT_SESSION.md](NEXT_SESSION.md)。** 旧版本段落仅作历史。
+**最新交接请先读本页顶部（Safehouse + Black Box）与 [blackbox/NEXT_SESSION.md](blackbox/NEXT_SESSION.md)（黑匣子 0.4.0 明细）。** 旧版本段落仅作历史。
+
+# Safehouse & Black Box 交接 · 2026-12-24
+
+**当前正式工作区**：`D:\11我的\Safehouse`（与原 C 盘 Codex 目录完全独立）。
+**详细功能与模块分家蓝图**：[docs/SAFEHOUSE_DESIGN.md](docs/SAFEHOUSE_DESIGN.md)。
+**首轮虚构测试角色**：Keith（会计基思，纯虚构测试假人，验收完清理）。
+
+## 本次完成
+1. **目录解耦**：原有黑匣子服务端已整体移入 `blackbox/`（含 `src/`、`tests/`、`scripts/`、`deploy/`、`docs/` 及独立 `blackbox/.gitignore`），本地 84 项单测通过。
+2. **Safehouse 底座就绪**：在 `safehouse/` 落盘 `pneuma-android` 底座并完成基础改名（应用名 `Safehouse`，包名 `app.safehouse.app`，版本 `0.1.0`），保留 AGPL-3.0 协议与致谢。
+3. **施工规则建立**：根目录 `AGENTS.md` 已融合 `veil-agent` 防膨胀/模块化规范与 Black Box 安全红线。
+
+## 下一步（待用户确认后开工）
+1. 核对并提交本次仓库整理改动（如有需要，在 GitHub 网页把仓库名从 `Black-Box` 改为 `Safehouse`）。
+2. 在 `safehouse/` 安装依赖并跑通第一次本地预览 / 打出第一版可安装的 `Safehouse 0.1.0` APK。
+3. 按模块化原则逐项开发核心刚需：**① `lib/mcp/` 接入黑匣子记忆库 → ② `lib/if-line/` 异世界分支聊天 → ③ 安卓真机特权挂件（悬浮桌宠 / 感知通知 / 感知 App / 无障碍锁 App）**。
+
+---
 
 # Phase 02 交接 · 2026-12-19
 

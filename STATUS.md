@@ -1,4 +1,15 @@
-**最新交接请先读 [NEXT_SESSION.md](NEXT_SESSION.md)。** 旧版本段落仅作历史。
+**最新交接请先读 [HANDOFF.md](HANDOFF.md) 与 [blackbox/NEXT_SESSION.md](blackbox/NEXT_SESSION.md)。** 旧版本段落仅作历史。
+
+# Safehouse & Black Box 项目总状态
+
+## 当前总览 · 2026-12-24
+
+| 子系统 | 当前版本 / 阶段 | 状态 | 说明 |
+| --- | --- | --- | --- |
+| **Black Box (`blackbox/`)** | Stage 2 (`0.4.3` + 5 项可靠性修复) | ✅ 88/88 单测全过 | 修复整理器事务原子性/卡 `running`、改记忆清旧向量与版本校验、同 ID 编辑消息去重、召回 `limit>10` 报错、整理器按会话隔离，以及更新 `docs/SECURITY.md` 公开仓库与 HTTPS 代理说明；本地 88 项单测全部通过（待打包升级 H618）。 |
+| **Safehouse (`safehouse/`)** | `0.1.0` / M1–M3 + UI-1–UI-3 + BG-1 + IH-1 | 🧪 图床、盒子大脑与聊后自动同步就绪 | 黑匣子记忆宫殿（M1–M3）、仿 NJJ 设置与桌面（UI-1–UI-3）、H618 盒子后台大脑（BG-1，已在 `192.168.0.113:18765` 实机连通，已补齐聊完 3 秒自动静默同步）、独立图床系统（IH-1）全部 0 错误通过构建。 |
+
+---
 
 # Black Box Memory 项目状态
 

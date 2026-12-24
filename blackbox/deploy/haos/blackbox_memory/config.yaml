@@ -1,0 +1,40 @@
+name: Black Box Memory
+version: "0.4.4"
+slug: blackbox_memory
+description: "Black Box 独立长期记忆服务，提供 MCP 记忆检索、读取、主动记录与原文存储。"
+arch: [aarch64, amd64]
+startup: application
+boot: manual
+ports:
+  "18764/tcp": null
+options:
+  raw_token: ""
+  actor_token: ""
+  tenant: "test-only"
+  character: "test-character"
+  origin: ""
+  memory_mode_ingest: true
+schema:
+  raw_token: password
+  actor_token: password
+  tenant: str
+  character: str
+  origin: "str?"
+  recent_character: "str?"
+  memory_mode_ingest: "bool?"
+  embed_url: "str?"
+  embed_api_key: "password?"
+  embed_model: "str?"
+  embed_timeout_ms: "int(100,5000)?"
+  llm_url: "str?"
+  llm_api_key: "password?"
+  llm_model: "str?"
+  organizer_interval_sec: "int(60,86400)?"
+  organizer_daily_max_calls: "int(1,500)?"
+  organizer_daily_max_tokens: "int(1000,1000000)?"
+  test_character: "str?"
+  test_character_actor: "password?"
+  test_character_raw: "password?"
+  test_tenant: "str?"
+  test_tenant_actor: "password?"
+  test_tenant_raw: "password?"
