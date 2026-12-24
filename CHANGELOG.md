@@ -27,6 +27,11 @@
 - **体验打磨与开机动画**：
   - MCP 服务列表支持手机长按/电脑拖动排序，MCP Token 与「API 预设」密钥框新增小眼睛显示/隐藏切换，修复普通 Bearer 401 误报 OAuth 提示。
   - 新增独立开机动画模块 `safehouse/components/boot-splash.tsx`（战术安全屋暗号解密风，约 2 秒自动进桌面、轻触秒跳过），保留经典原版并在「外观」中支持自由切换与重播预览。
+- **工单 CINEMA-1（私人放映厅 · 一起看电影）**：
+  - 新增独立模块 `safehouse/lib/watch-together/` 与 `safehouse/components/phone-cinema-app.tsx`，支持本地影片（自动截帧识图）与 B站/YouTube/直链播放、多选角色陪看、防剧透开关、`.srt/.vtt` 字幕同步、弹幕与自动陪看，并支持一键生成「观影记忆卡」写入黑匣子记忆宫殿。
+- **工单 MUSIC-1（网易云黑胶水波涟漪 + 一起听歌感知 + H618 私有音乐源）**：
+  - 新增 H618 HAOS 加载项 `cloud/deploy/haos/netease_music_api/`（端口 `18766`，基于 `@neteasecloudmusicapienhanced/api`，支持二维码扫码登录与自定义歌单）。
+  - 新增独立模块 `safehouse/lib/listen-together.ts` 与 `safehouse/components/music/listen-together-sheet.tsx`，并升级 `music-player.tsx` / `music.css` 为仿网易云黑胶水波涟漪质感（粉金 SVIP 徽章、柔红双头像光晕、半透明红晕时长胶囊、3 层水波涟漪+贝塞尔光环、星环进度条）；聊天引擎（`chat-engine.ts`）实时感知当前播放歌曲、进度、累计一起听时长与当前/附近歌词。
 - **工单 HC-1（仿 iOS Liquid Glass 健康 App + 日历时间轴/双向待办/全局边缘滑返回）**：
   - 新增独立模块 `safehouse/lib/life-hub/` 与 `safehouse/components/life-hub/`，采用原生仿 Apple Health 液态玻璃默认皮肤（今天 / 月历统计 / 快捷记录 / 目标 / 设置）：支持 Health Connect 同步（安卓原生/盒子接口/手动）、经期圆环与健康搭子、饮食热量、用药打卡、护眼统计、步数/体重/睡眠图表、症状统计、本月心情罐子，以及 9 项「让角色知道」精细开关。
   - 日历新增「今日时间轴」视图（提前生成全天、到点自动解锁防剧透）、双向待办清单（我的/TA 的）及聊天工具 `添加待办`/`完成待办`/`打卡吃药`。

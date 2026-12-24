@@ -4,6 +4,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, Heart, MessageCircle, Send, UserPlus, X } from "lucide-react";
 import { useMusicPlayer, type PlayMode } from "@/lib/music-context";
 import { scrollElementWithinContainer } from "@/lib/dom-scroll";
 import { kvGet, kvSet } from "@/lib/kv-db";
@@ -16,7 +17,20 @@ import {
 } from "@/lib/music-service";
 import MusicCommentsPage from "./music-comments";
 import MusicArtistPage from "./music-artist";
+import { ListenTogetherSheet } from "./listen-together-sheet";
 import { loadMusicBg, playerBgStyle, MUSIC_BG_EVENT, type MusicBgConfig } from "@/lib/music-bg";
+import { loadCharacters } from "@/lib/character-storage";
+import { resolveUserIdentity } from "@/lib/settings-storage";
+import {
+    addCharacterListenSeconds,
+    formatListenDuration,
+    getCharacterListenTotalSec,
+    loadListenTogetherSession,
+    saveNowPlayingSnapshot,
+    startListenTogether,
+    stopListenTogether,
+    type ListenTogetherSession,
+} from "@/lib/listen-together";
 
 const PLAY_MODE_ICONS: Record<PlayMode, { svg: string; label: string }> = {
     sequence: {
@@ -64,9 +78,12 @@ export default function MusicPlayer() {
     const [dragTime, setDragTime] = useState(0);
     const [view, setView] = useState<BodyView>("cover");
     const [playerStyle, setPlayerStyle] = useState<PlayerStyle>(() =>
-        (typeof window !== "undefined" && kvGet("music-player-style") === "vinyl") ? "vinyl" : "modern");
+        (typeof window !== "undefined" && kvGet("music-player-style") === "modern") ? "modern" : "vinyl");
     const [showQueue, setShowQueue] = useState(false);
     const [showComments, setShowComments] = useState(false);
+    const [showInviteSheet, setShowInviteSheet] = useState(false);
+    const [listenSession, setListenSession] = useState<ListenTogetherSession | null>(() => loadListenTogetherSession());
+    const [listenTick, setListenTick] = useState(0);
     const [artistView, setArtistView] = useState<{ id: number; name: string } | null>(null);
     const [palette, setPalette] = useState<CoverPalette>(DEFAULT_COVER_PALETTE);
     const [bgCfg, setBgCfg] = useState<MusicBgConfig>(() => loadMusicBg());
@@ -404,6 +421,66 @@ export default function MusicPlayer() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [handleSwitchToTrack, player]);
 
+    // 一起听歌：累计计时 + 实时把歌名/进度/歌词同步给聊天引擎
+    const companionChar = useMemo(() => {
+        if (!listenSession) return null;
+        return loadCharacters().find(c => c.id === listenSession.characterId) ?? null;
+    }, [listenSession]);
+
+    const userIdentity = useMemo(() => {
+        try { return resolveUserIdentity(listenSession?.characterId, "chat"); } catch { return null; }
+    }, [listenSession?.characterId]);
+
+    useEffect(() => {
+        if (!listenSession) return;
+        const timer = setInterval(() => {
+            if (player.isPlaying) {
+                addCharacterListenSeconds(listenSession.characterId, 10);
+            }
+            setListenTick(t => t + 1);
+        }, 10_000);
+        return () => clearInterval(timer);
+    }, [listenSession, player.isPlaying]);
+
+    const currentTimeBucket = Math.floor((player.currentTime || 0) / 5);
+    useEffect(() => {
+        if (!track) return;
+        const lines = parsedLyrics.current || [];
+        const activeText = activeLyricIdx >= 0 ? lines[activeLyricIdx]?.text || "" : "";
+        const nearby = lines
+            .slice(Math.max(0, activeLyricIdx - 2), Math.min(lines.length, activeLyricIdx + 4))
+            .map(l => l.text)
+            .filter(Boolean)
+            .join("\n");
+        saveNowPlayingSnapshot({
+            trackId: track.id,
+            title: track.title,
+            artist: track.artist || "未知歌手",
+            album: track.album,
+            isPlaying: player.isPlaying,
+            currentTimeSec: Math.floor(player.currentTime || 0),
+            durationSec: Math.floor(player.duration || 0),
+            currentLyric: activeText,
+            lyricsContext: nearby,
+            updatedAt: Date.now(),
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [track, player.isPlaying, activeLyricIdx, currentTimeBucket, player.duration]);
+
+    const sessionDurationText = useMemo(() => {
+        void listenTick;
+        if (!listenSession) return "";
+        const sec = Math.max(60, Math.floor((Date.now() - listenSession.startedAt) / 1000));
+        return formatListenDuration(sec);
+    }, [listenSession, listenTick]);
+
+    const totalDurationText = useMemo(() => {
+        void listenTick;
+        if (!listenSession) return "";
+        const total = Math.max(60, getCharacterListenTotalSec(listenSession.characterId));
+        return formatListenDuration(total);
+    }, [listenSession, listenTick]);
+
     if (!track) return null;
 
     const hasLyrics = parsedLyrics.current.length > 0;
@@ -447,37 +524,71 @@ export default function MusicPlayer() {
 
             {/* Header */}
             <div className="mp-top">
-                <button className="music-player-close" onClick={player.closeFullPlayer}>
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-                        <path d="M15 19 8 12l7-7" />
-                    </svg>
+                <button className="music-player-close" onClick={player.closeFullPlayer} title="收起播放器">
+                    <ChevronDown size={22} strokeWidth={1.7} />
                 </button>
-                <div className="mp-titles">
-                    <div className="mp-song" {...(view === "lyrics" ? { "data-glow": "" } : {})}>{track.title}</div>
-                    <button className="mp-artist" onClick={openArtistPage}>
-                        {track.artist || "未知歌手"}
-                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="m9 5 7 7-7 7" /></svg>
-                    </button>
+                <div className="mp-titles" style={{ alignItems: "center" }}>
+                    <div className="flex items-center justify-center gap-1.5 max-w-full">
+                        <span className="ne-header-title truncate">
+                            {track.title}
+                        </span>
+                        <span className="ne-svip-badge shrink-0" aria-label="SVIP" />
+                    </div>
                 </div>
                 <div className="mp-top-actions">
-                    <button className="music-player-ctrl-btn mp-top-btn" onClick={togglePlayerStyle} title={playerStyle === "vinyl" ? "切换现代样式" : "切换黑胶样式"}>
-                        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                            <circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none" />
-                        </svg>
-                    </button>
-                    <button className="music-player-ctrl-btn mp-top-btn" onClick={openMiniChat} title="聊天小窗">
-                        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-                            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                        </svg>
-                    </button>
-                    <button className="music-player-ctrl-btn mp-top-btn" onClick={openShareViaChat} title="分享到聊天">
-                        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                            <circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" />
-                            <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" /><line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
-                        </svg>
-                    </button>
+                    {listenSession ? (
+                        <button
+                            className="music-player-ctrl-btn mp-top-btn text-[#f46b84]"
+                            onClick={() => {
+                                stopListenTogether();
+                                setListenSession(null);
+                                showMusicToast("已结束一起听");
+                            }}
+                            title="结束一起听"
+                        >
+                            <X size={20} strokeWidth={1.8} />
+                        </button>
+                    ) : (
+                        <button
+                            className="music-player-ctrl-btn mp-top-btn"
+                            onClick={() => setShowInviteSheet(true)}
+                            title="邀请角色一起听"
+                        >
+                            <UserPlus size={20} strokeWidth={1.7} />
+                        </button>
+                    )}
                 </div>
             </div>
+
+            {/* 一起听双头像 + 柔红光晕 + 透明红晕时长胶囊（1:1 复刻水波涟漪质感） */}
+            {listenSession && companionChar && (
+                <div className="ne-lt-section">
+                    <div className="flex items-center gap-3">
+                        <div className="ne-lt-avatar">
+                            {userIdentity?.avatarUrl ? (
+                                <img src={userIdentity.avatarUrl} alt="" className="w-full h-full object-cover" />
+                            ) : (
+                                (userIdentity?.name || "我").slice(0, 1)
+                            )}
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setShowInviteSheet(true)}
+                            className="ne-lt-avatar"
+                            title="切换一起听的角色"
+                        >
+                            {companionChar.avatar ? (
+                                <img src={companionChar.avatar} alt={companionChar.name} className="w-full h-full object-cover" />
+                            ) : (
+                                companionChar.name.slice(0, 1)
+                            )}
+                        </button>
+                    </div>
+                    <div className="ne-lt-duration">
+                        一起听了{sessionDurationText} · 累计{totalDurationText}
+                    </div>
+                </div>
+            )}
 
             {/* Body — cover / vinyl / glow lyrics */}
             <div className="mp-body">
@@ -506,13 +617,9 @@ export default function MusicPlayer() {
                         )}
                     </div>
                 ) : playerStyle === "vinyl" ? (
-                    <div className="music-player-vinyl-area" onClick={() => setView("lyrics")}>
-                        <div className="music-player-vinyl-glow" />
-                        <div className="music-player-vinyl" {...(player.isPlaying ? { "data-spinning": "" } : {})}>
-                            <div className="music-player-vinyl-groove music-player-vinyl-groove-1" />
-                            <div className="music-player-vinyl-groove music-player-vinyl-groove-2" />
-                            <div className="music-player-vinyl-groove music-player-vinyl-groove-3" />
-                            <div className="music-player-vinyl-center">
+                    <div className={`music-player-vinyl-area ne-vinyl-stage ${player.isPlaying ? "" : "ne-is-paused"}`} onClick={() => setView("lyrics")}>
+                        <div className="music-player-vinyl ne-vinyl-disc" {...(player.isPlaying ? { "data-spinning": "" } : {})}>
+                            <div className="music-player-vinyl-center ne-vinyl-center">
                                 {track.coverUrl ? (
                                     <img src={track.coverUrl} alt="" className="music-player-vinyl-cover" />
                                 ) : (
@@ -523,13 +630,6 @@ export default function MusicPlayer() {
                                     </div>
                                 )}
                             </div>
-                            <div className="music-player-vinyl-dot" />
-                        </div>
-                        <div className="music-player-tonearm" {...(player.isPlaying ? { "data-playing": "" } : {})}>
-                            <div className="music-player-tonearm-pivot" />
-                            <div className="music-player-tonearm-arm" />
-                            <div className="music-player-tonearm-joint" />
-                            <div className="music-player-tonearm-head" />
                         </div>
                     </div>
                 ) : (
@@ -556,26 +656,100 @@ export default function MusicPlayer() {
                 )}
             </div>
 
-            {/* Waveform progress */}
-            <div className="mp-progress-area">
+            {/* 网易云风格：黑胶/歌词切换圆点 + 歌名/歌手/社交行 + 细进度条 + 单行实时歌词 */}
+            <div className="relative z-10 flex items-center justify-center gap-1.5 mb-2">
+                <span className={`h-1.5 rounded-full transition-all ${view === "cover" ? "w-3.5 bg-white" : "w-1.5 bg-white/35"}`} />
+                <span className={`h-1.5 rounded-full transition-all ${view === "lyrics" ? "w-3.5 bg-white" : "w-1.5 bg-white/35"}`} />
+            </div>
+
+            <div className="relative z-10 px-5 mb-2.5 flex items-end justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                        <span className="ne-song-title truncate">{track.title}</span>
+                        <span className="ne-vip-hires-badge shrink-0" aria-label="VIP Hi-Res" />
+                    </div>
+                    <button
+                        type="button"
+                        onClick={openArtistPage}
+                        className="mt-1 text-[13px] text-white/80 hover:text-white inline-flex items-center gap-1.5 max-w-full"
+                    >
+                        <span className="truncate">{track.artist || "未知歌手"}</span>
+                        <span className="ne-follow-pill shrink-0">+ 关注</span>
+                        <span className="text-white/45 shrink-0">›</span>
+                    </button>
+                </div>
+                <div className="flex items-center gap-3.5 shrink-0 pb-0.5 text-white/90">
+                    <button type="button" onClick={handleLike} className="relative p-1" aria-label="喜欢">
+                        <Heart size={20} className={liked ? "fill-[#FE3A3B] text-[#FE3A3B]" : ""} />
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (!isNeteaseTrack) { showMusicToast("本地歌曲暂无评论区"); return; }
+                            setShowComments(true);
+                        }}
+                        className="relative p-1"
+                        aria-label="评论"
+                    >
+                        <MessageCircle size={20} />
+                        {commentTotal > 0 && (
+                            <span className="absolute -top-1 -right-2 text-[9px] font-bold text-white/90">
+                                {formatCount(commentTotal)}
+                            </span>
+                        )}
+                    </button>
+                    <button type="button" onClick={openShareViaChat} className="p-1" aria-label="分享">
+                        <Send size={19} />
+                    </button>
+                    <button type="button" onClick={openMiniChat} className="p-1" aria-label="和 TA 边听边聊" title="聊天小窗">
+                        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                        </svg>
+                    </button>
+                </div>
+            </div>
+
+            {/* 网易云水波涟漪细线进度条（渐变红填充 + 星环脉冲小圆点 + 臻品母带） + 单行歌词 */}
+            <div className="relative z-10 px-5 mb-2">
                 <div
                     ref={progressRef}
-                    className="mp-wave"
+                    className="relative py-2 cursor-pointer touch-none"
                     onPointerDown={handleProgressDown}
                     onPointerMove={handleProgressMove}
                     onPointerUp={handleProgressUp}
                     onPointerCancel={handleProgressUp}
                 >
-                    {waveBars.map((h, i) => {
-                        const lit = (i + 0.5) / WAVE_BAR_COUNT <= progress;
-                        const head = Math.abs((i + 0.5) / WAVE_BAR_COUNT - progress) < 0.5 / WAVE_BAR_COUNT;
-                        return <i key={i} style={{ height: `${h}px` }} {...(head ? { "data-head": "" } : lit ? { "data-lit": "" } : {})} />;
-                    })}
+                    <div className="h-[3.5px] w-full rounded-full bg-white/22 overflow-hidden">
+                        <div
+                            className="h-full rounded-full"
+                            style={{
+                                width: `${Math.max(0, Math.min(100, progress * 100))}%`,
+                                background: "linear-gradient(90deg, #FF7575, #FE3A3B)",
+                            }}
+                        />
+                    </div>
+                    <div
+                        className="ne-scrubber-thumb absolute top-1/2 -translate-y-1/2 -translate-x-1/2"
+                        style={{ left: `${Math.max(0, Math.min(100, progress * 100))}%` }}
+                    />
                 </div>
-                <div className="mp-times">
-                    <span>{formatTime(currentTime)}</span>
+                <div className="flex items-center justify-between text-[10.5px] text-white/65 font-mono">
+                    <span className="inline-flex items-center gap-2">
+                        {formatTime(currentTime)}
+                        <span className="ne-master-badge" aria-label="臻品母带" />
+                    </span>
                     <span>{formatTime(player.duration)}</span>
                 </div>
+                {view === "cover" && (
+                    <button
+                        type="button"
+                        onClick={() => setView("lyrics")}
+                        className="mt-2 w-full text-left text-[13px] font-semibold text-white tracking-wide truncate"
+                        style={{ textShadow: "0 1px 10px rgba(0, 0, 0, 0.5)" }}
+                    >
+                        {activeLyricText || (hasLyrics ? "点击查看完整歌词" : "纯音乐 / 暂无歌词")}
+                    </button>
+                )}
             </div>
 
             {/* Controls */}
@@ -616,40 +790,18 @@ export default function MusicPlayer() {
                 </button>
             </div>
 
-            {/* Social row: like / comments / share */}
-            <div className="mp-social">
-                <button className="mp-social-btn" {...(liked ? { "data-liked": "" } : {})} onClick={handleLike}>
-                    {liked ? (
-                        <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" stroke="none">
-                            <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
-                        </svg>
-                    ) : (
-                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
-                        </svg>
-                    )}
-                    <span>喜欢</span>
-                </button>
-                <button
-                    className="mp-social-btn"
-                    onClick={() => {
-                        if (!isNeteaseTrack) { showMusicToast("本地歌曲暂无评论区"); return; }
-                        setShowComments(true);
-                    }}
-                >
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                        <path d="M21 12a8.5 8.5 0 0 1-12.4 7.6L4 21l1.5-4.3A8.5 8.5 0 1 1 21 12z" />
-                    </svg>
-                    <span>{commentTotal > 0 ? formatCount(commentTotal) : "评论"}</span>
-                </button>
-                <button className="mp-social-btn" onClick={openShareViaChat}>
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                        <circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" />
-                        <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" /><line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
-                    </svg>
-                    <span>分享</span>
-                </button>
-            </div>
+            {/* 邀请一起听角色弹窗 */}
+            <ListenTogetherSheet
+                open={showInviteSheet}
+                activeCharacterId={listenSession?.characterId || null}
+                onSelect={(charId) => {
+                    const next = startListenTogether(charId);
+                    setListenSession(next);
+                    const ch = loadCharacters().find(c => c.id === charId);
+                    showMusicToast(`已邀请 ${ch?.name || "角色"} 一起听歌`);
+                }}
+                onClose={() => setShowInviteSheet(false)}
+            />
 
             {/* Queue drawer */}
             {showQueue && (

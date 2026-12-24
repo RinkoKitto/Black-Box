@@ -75,6 +75,7 @@ import { formatCustomAppChatDirectivesForPrompt } from "./custom-app-chat-direct
 import { loadAllTracks } from "./music-storage";
 import { getActiveAppTags } from "./content-tag-utils";
 import { isNeteaseConfigured, getUserPlaylists, getPlaylistTracks, checkLoginStatus, loadMusicApiConfig } from "./music-service";
+import { buildListenTogetherPromptHint } from "./listen-together";
 import { buildCalendarScheduleMarker, clockForCalendarOwner, getCurrentCalendarScheduleForPrompt } from "./calendar-storage";
 import { formatPresenceForPrompt, resolveCharacterPresence } from "./presence-engine";
 
@@ -2029,6 +2030,11 @@ export async function buildChatPromptMessages(
     const avatarChangeIntent = !session.isGroup
         ? findUserAvatarChangeIntent(historyForPrompt, session.id, character.id)
         : null;
+    // 正在一起听歌状态：让角色实时知道当前播放的歌名、歌手、进度与歌词
+    const listenTogetherHint = buildListenTogetherPromptHint(character.id);
+    if (listenTogetherHint) {
+        llmMessages.push({ role: "system", content: listenTogetherHint });
+    }
     // 时间锚点：尾部压一条高显著度"现在"。隔夜续聊时模型容易把"昨晚晚安"当"今天"——
     // 历史里的逐条时间戳不够醒目，末位注入让它在生成时把注意力锚在当前时刻。
     if (resolvePromptTimeAware(loadChatAppSettings().timeAware)) {

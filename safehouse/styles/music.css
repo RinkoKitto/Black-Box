@@ -4986,3 +4986,163 @@
     font-size: calc(9px*var(--app-text-scale,1));
     color: color-mix(in srgb, var(--c-music-text) 55%, transparent);
 }
+
+
+/* ==========================================================================
+   Safehouse · 仿网易云水波涟漪质感（顶栏粉金SVIP + 柔红双头像 + 3层水波涟漪黑胶）
+   ========================================================================== */
+.ne-header-title {
+    color: rgba(255, 255, 255, 0.95);
+    font-weight: 700;
+    font-size: 15px;
+    letter-spacing: 0.6px;
+}
+
+.ne-svip-badge {
+    display: inline-block;
+    width: 54px;
+    height: 17px;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='54' height='17' viewBox='0 0 54 17'><defs><linearGradient id='bg' x1='0' y1='0' x2='1' y2='0'><stop offset='0%' stop-color='%232D2220'/><stop offset='100%' stop-color='%231C1514'/></linearGradient><linearGradient id='pk' x1='0' y1='0' x2='1' y2='1'><stop offset='0%' stop-color='%23FFE3D8'/><stop offset='50%' stop-color='%23F4B5A4'/><stop offset='100%' stop-color='%23E59885'/></linearGradient></defs><rect x='0.6' y='0.6' width='52.8' height='15.8' rx='7.9' fill='url(%23bg)' stroke='url(%23pk)' stroke-width='1'/><circle cx='9.5' cy='8.5' r='5.5' fill='%23140F0E' stroke='url(%23pk)' stroke-width='0.9'/><path d='M6 5.5 A4.5 4.5 0 0 1 13 5.5' fill='none' stroke='%23F4B5A4' stroke-width='0.6' opacity='0.7'/><path d='M6 11.5 A4.5 4.5 0 0 0 13 11.5' fill='none' stroke='%23F4B5A4' stroke-width='0.6' opacity='0.7'/><circle cx='9.5' cy='8.5' r='2' fill='url(%23pk)'/><circle cx='9.5' cy='8.5' r='0.7' fill='%231C1514'/><text x='18' y='12' fill='url(%23pk)' font-size='9.8' font-weight='900' font-style='italic' font-family='-apple-system,BlinkMacSystemFont,Arial,sans-serif' letter-spacing='0.4'>SVIP</text></svg>");
+    background-size: contain;
+    background-repeat: no-repeat;
+    background-position: center;
+}
+
+.ne-lt-section {
+    position: relative;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-top: -6px;
+    margin-bottom: 4px;
+}
+
+.ne-lt-avatar {
+    width: 44px;
+    height: 44px;
+    border-radius: 999px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 700;
+    border: 1.5px solid rgba(254, 58, 59, 0.85);
+    box-shadow: 0 2px 14px rgba(254, 58, 59, 0.42);
+}
+
+.ne-lt-duration {
+    margin-top: 8px;
+    padding: 3px 14px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    letter-spacing: 0.3px;
+    color: rgba(255, 255, 255, 0.9);
+    background: rgba(254, 58, 59, 0.18);
+    border: 1px solid rgba(254, 58, 59, 0.38);
+    backdrop-filter: blur(8px);
+}
+
+.ne-vinyl-stage {
+    position: relative;
+    overflow: visible !important;
+}
+
+.ne-vinyl-disc {
+    position: relative !important;
+    width: 224px !important;
+    height: 224px !important;
+    background: #121214 !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
+    box-shadow:
+        0 14px 44px rgba(0, 0, 0, 0.55),
+        0 0 0 6px rgba(255, 255, 255, 0.05),
+        inset 0 0 0 8px #222226,
+        inset 0 0 0 18px #17171A,
+        inset 0 0 0 42px #101013 !important;
+    overflow: visible !important;
+}
+
+.ne-vinyl-disc::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 356px;
+    height: 356px;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    z-index: -1;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: contain;
+    transition: opacity 0.4s ease;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 400'><defs><linearGradient id='rg1' x1='0' y1='0' x2='1' y2='1'><stop offset='0%' stop-color='%23FFFFFF' stop-opacity='0.65'/><stop offset='50%' stop-color='%23FFB8B8' stop-opacity='0.45'/><stop offset='100%' stop-color='%23FE3A3B' stop-opacity='0.60'/></linearGradient><linearGradient id='rg2' x1='1' y1='0' x2='0' y2='1'><stop offset='0%' stop-color='%23F4B5A4' stop-opacity='0.55'/><stop offset='50%' stop-color='%23FFFFFF' stop-opacity='0.35'/><stop offset='100%' stop-color='%23FE3A3B' stop-opacity='0.45'/></linearGradient><radialGradient id='glow' cx='50%' cy='50%' r='50%'><stop offset='58%' stop-color='%23FE3A3B' stop-opacity='0'/><stop offset='72%' stop-color='%23FE3A3B' stop-opacity='0.14'/><stop offset='100%' stop-color='%23FE3A3B' stop-opacity='0'/></radialGradient></defs><circle cx='200' cy='200' r='185' fill='url(%23glow)'/><g fill='none' stroke='url(%23rg1)'><circle cx='200' cy='200' r='116' stroke-width='1.4'><animate attributeName='r' values='116;186' dur='4.2s' repeatCount='indefinite'/><animate attributeName='opacity' values='0.75;0.35;0' keyTimes='0;0.6;1' dur='4.2s' repeatCount='indefinite'/></circle><circle cx='200' cy='200' r='116' stroke-width='1.2'><animate attributeName='r' values='116;186' dur='4.2s' begin='1.4s' repeatCount='indefinite'/><animate attributeName='opacity' values='0.75;0.35;0' keyTimes='0;0.6;1' dur='4.2s' begin='1.4s' repeatCount='indefinite'/></circle><circle cx='200' cy='200' r='116' stroke-width='1.0'><animate attributeName='r' values='116;186' dur='4.2s' begin='2.8s' repeatCount='indefinite'/><animate attributeName='opacity' values='0.75;0.35;0' keyTimes='0;0.6;1' dur='4.2s' begin='2.8s' repeatCount='indefinite'/></circle></g><path fill='rgba(255,255,255,0.03)' stroke='url(%23rg1)' stroke-width='1.5'><animate attributeName='d' dur='4.5s' repeatCount='indefinite' values='M 200,56 C 242,56 264,74 295,105 C 326,136 348,158 348,200 C 348,242 326,264 295,295 C 264,326 242,334 200,334 C 158,334 136,326 105,295 C 74,264 52,242 52,200 C 52,158 74,136 105,105 C 136,74 158,56 200,56 Z;M 200,66 C 242,66 268,68 300,100 C 332,132 334,158 334,200 C 334,242 332,268 300,300 C 268,332 242,346 200,346 C 158,346 132,332 100,300 C 68,268 66,242 66,200 C 66,158 68,132 100,100 C 132,68 158,66 200,66 Z;M 200,56 C 242,56 264,74 295,105 C 326,136 348,158 348,200 C 348,242 326,264 295,295 C 264,326 242,334 200,334 C 158,334 136,326 105,295 C 74,264 52,242 52,200 C 52,158 74,136 105,105 C 136,74 158,56 200,56 Z'/><animateTransform attributeName='transform' type='rotate' from='0 200 200' to='360 200 200' dur='20s' repeatCount='indefinite'/></path><path fill='none' stroke='url(%23rg2)' stroke-width='1.15'><animate attributeName='d' dur='3.8s' repeatCount='indefinite' values='M 200,68 C 240,68 266,70 298,102 C 330,134 336,160 336,200 C 336,240 330,266 298,298 C 266,330 240,344 200,344 C 160,344 134,330 102,298 C 70,266 64,240 64,200 C 64,160 70,134 102,102 C 134,70 160,68 200,68 Z;M 200,58 C 240,58 262,76 293,107 C 324,138 346,160 346,200 C 346,240 324,262 293,293 C 262,324 240,332 200,332 C 160,332 138,324 107,293 C 76,262 54,240 54,200 C 54,160 76,138 107,107 C 138,76 160,58 200,58 Z;M 200,68 C 240,68 266,70 298,102 C 330,134 336,160 336,200 C 336,240 330,266 298,298 C 266,330 240,344 200,344 C 160,344 134,330 102,298 C 70,266 64,240 64,200 C 64,160 70,134 102,102 C 134,70 160,68 200,68 Z'/><animateTransform attributeName='transform' type='rotate' from='360 200 200' to='0 200 200' dur='15s' repeatCount='indefinite'/></path><g><animateTransform attributeName='transform' type='rotate' from='0 200 200' to='360 200 200' dur='18s' repeatCount='indefinite'/><circle cx='200' cy='52' r='2.5' fill='%23FFFFFF' opacity='0.85'/><circle cx='344' cy='218' r='2' fill='%23F4B5A4' opacity='0.8'/><circle cx='62' cy='168' r='2.2' fill='%23FFFFFF' opacity='0.7'/></g></svg>");
+}
+
+.ne-is-paused .ne-vinyl-disc::before {
+    opacity: 0.25;
+}
+
+.ne-vinyl-center {
+    width: 142px !important;
+    height: 142px !important;
+    box-shadow: 0 0 0 5px #101013, 0 0 24px rgba(254, 58, 59, 0.25) !important;
+}
+
+.ne-song-title {
+    font-size: 19px;
+    font-weight: 700;
+    color: #ffffff;
+    text-shadow: 0 2px 12px rgba(254, 58, 59, 0.35);
+}
+
+.ne-vip-hires-badge {
+    display: inline-block;
+    width: 60px;
+    height: 14px;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='60' height='14' viewBox='0 0 60 14'><rect x='0.5' y='1' width='21' height='12' rx='2.5' fill='rgba(254,58,59,0.16)' stroke='%23FE3A3B' stroke-width='1'/><text x='11' y='9.8' text-anchor='middle' fill='%23FE3A3B' font-size='8' font-weight='800' font-family='-apple-system,sans-serif'>VIP</text><rect x='25' y='1' width='34' height='12' rx='2.5' fill='rgba(245,211,153,0.14)' stroke='%23F5D399' stroke-width='1'/><text x='42' y='9.8' text-anchor='middle' fill='%23F5D399' font-size='7.6' font-weight='800' font-family='-apple-system,sans-serif'>Hi-Res</text></svg>");
+    background-size: contain;
+    background-repeat: no-repeat;
+    background-position: center;
+}
+
+.ne-follow-pill {
+    padding: 1px 8px;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 15px;
+    color: #ffffff;
+    background: rgba(254, 58, 59, 0.22);
+    border: 1px solid rgba(254, 58, 59, 0.55);
+    border-radius: 999px;
+}
+
+@keyframes neThumbPulse {
+    0%, 100% { box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.20), 0 0 10px rgba(254, 58, 59, 0.65); }
+    50%      { box-shadow: 0 0 0 5px rgba(254, 58, 59, 0.28), 0 0 16px rgba(254, 58, 59, 0.90); }
+}
+
+.ne-scrubber-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 14px 14px;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='10' fill='none' stroke='rgba(255,255,255,0.55)' stroke-width='1'/><g><animateTransform attributeName='transform' type='rotate' from='0 12 12' to='360 12 12' dur='3.2s' repeatCount='indefinite'/><circle cx='12' cy='2' r='1.8' fill='%23FE3A3B'/></g><circle cx='12' cy='12' r='5.5' fill='white'/><circle cx='12' cy='12' r='2.3' fill='%23FE3A3B'/></svg>");
+    animation: neThumbPulse 2.4s ease-in-out infinite;
+}
+
+.ne-master-badge {
+    display: inline-block;
+    width: 58px;
+    height: 14px;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='58' height='14' viewBox='0 0 58 14'><rect x='0.5' y='1' width='57' height='12' rx='3' fill='rgba(36,30,24,0.75)' stroke='rgba(245,211,153,0.5)' stroke-width='0.8'/><text x='29' y='9.8' text-anchor='middle' fill='%23F5D399' font-size='8' font-weight='600' font-family='PingFang SC,sans-serif' letter-spacing='0.5'>臻品母带</text></svg>");
+    background-size: contain;
+    background-repeat: no-repeat;
+    background-position: center;
+}
