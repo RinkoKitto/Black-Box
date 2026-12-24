@@ -120,6 +120,8 @@ const MascotPreviewHost = lazy(() => import("@/components/mascot/mascot-preview-
 const PhoneResourcesApp = lazy(() => import("@/components/phone-resources-app").then(m => ({ default: m.PhoneResourcesApp })));
 const PhoneRulesApp = lazy(() => import("@/components/phone-rules-app").then(m => ({ default: m.PhoneRulesApp })));
 const PhoneMcpApp = lazy(() => import("@/components/phone-mcp-app").then(m => ({ default: m.PhoneMcpApp })));
+const PhoneCinemaApp = lazy(() => import("@/components/phone-cinema-app").then(m => ({ default: m.PhoneCinemaApp })));
+const PhoneHealthApp = lazy(() => import("@/components/life-hub/phone-health-app").then(m => ({ default: m.PhoneHealthApp })));
 const CheckPhoneApp = lazy(() => import("@/components/checkphone/checkphone-app").then(m => ({ default: m.CheckPhoneApp })));
 const ShoppingApp = lazy(() => import("@/components/shopping/shopping-app").then(m => ({ default: m.ShoppingApp })));
 const GameHubApp = lazy(() => import("@/components/game/game-hub-app").then(m => ({ default: m.GameHubApp })));
@@ -3994,6 +3996,14 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
 
     if (activeApp === "mcp_tools") {
       return <PhoneMcpApp onClose={() => setActiveApp(null)} />;
+    }
+
+    if (activeApp === "cinema") {
+      return <PhoneCinemaApp onClose={() => setActiveApp(null)} />;
+    }
+
+    if (activeApp === "health_app") {
+      return <PhoneHealthApp onClose={() => setActiveApp(null)} />;
     }
 
     if (activeApp === "music") {

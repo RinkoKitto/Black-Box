@@ -80,6 +80,11 @@ import {
 } from "./local-data-fs";
 import { makeTimedWakeId, saveTimedWakeSchedule } from "./timed-wake-storage";
 import { resolveUserIdentity } from "./settings-storage";
+import {
+    addTodoItem,
+    completeTodoByKeyword,
+    markMedicationTakenByKeyword,
+} from "./life-hub/storage";
 import { attachAbortSignal, isAbortError, throwIfAborted } from "./abort-utils";
 import { httpFetch, isNativeHttpAvailable } from "./native-http";
 
@@ -913,7 +918,10 @@ function isCalendarToolName(name: string): boolean {
     return name === "查看日程"
         || name === "添加日程"
         || name === "修改日程"
-        || name === "取消日程";
+        || name === "取消日程"
+        || name === "添加待办"
+        || name === "完成待办"
+        || name === "打卡吃药";
 }
 
 function isLocalDataToolName(name: string): boolean {
@@ -1757,6 +1765,54 @@ async function executeCalendarTool(call: ToolCall, context?: ToolExecutionContex
                 return executeCalendarUpdateTool(call.args, context.characterId);
             case "取消日程":
                 return executeCalendarDeleteTool(call.args, context.characterId);
+            case "添加待办": {
+                const text = typeof call.args.text === "string" ? call.args.text.trim() : "";
+                if (!text) return { name: call.name, success: false, error: "待办内容不能为空" };
+                const owner = call.args.owner === "character" ? "character" : "user";
+                const charName = loadCharacters().find(c => c.id === context.characterId)?.name;
+                const item = addTodoItem({
+                    ownerType: owner,
+                    ownerId: owner === "user" ? "self" : context.characterId,
+                    text,
+                    createdBy: "character",
+                    createdByName: charName,
+                });
+                return {
+                    name: call.name,
+                    success: true,
+                    data: `已记录到${owner === "user" ? "用户" : "角色"}待办清单：「${item.text}」`,
+                    userNotice: `已帮你记入待办：${item.text}`,
+                };
+            }
+            case "完成待办": {
+                const keyword = typeof call.args.keyword === "string" ? call.args.keyword.trim() : "";
+                if (!keyword) return { name: call.name, success: false, error: "请提供待办关键词" };
+                const owner = call.args.owner === "character" ? "character" : "user";
+                const charName = loadCharacters().find(c => c.id === context.characterId)?.name;
+                const matched = completeTodoByKeyword(owner, owner === "user" ? "self" : context.characterId, keyword, charName);
+                if (!matched) {
+                    return { name: call.name, success: false, error: `未找到包含「${keyword}」的未完成待办` };
+                }
+                return {
+                    name: call.name,
+                    success: true,
+                    data: `已将待办「${matched.text}」打勾完成`,
+                    userNotice: `已帮你打勾待办：${matched.text}`,
+                };
+            }
+            case "打卡吃药": {
+                const keyword = typeof call.args.keyword === "string" ? call.args.keyword.trim() : "";
+                const res = markMedicationTakenByKeyword(keyword);
+                if (!res.matched) {
+                    return { name: call.name, success: false, error: "今日没有待打卡的吃药提醒" };
+                }
+                return {
+                    name: call.name,
+                    success: true,
+                    data: `已为「${res.medName}」完成今日吃药打卡`,
+                    userNotice: `已帮你打卡吃药：${res.medName}`,
+                };
+            }
         }
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err);

@@ -26,7 +26,9 @@ export type IconId =
   | "worldbook_app"
   | "presets_app"
   | "regex_app"
-  | "mcp_tools";
+  | "mcp_tools"
+  | "cinema"
+  | "health_app";
 
 // 桌面文件夹：以 folder: 前缀的 id 伪装成图标占一个格子参与拖拽/换页，
 // 内容（名字 + 成员图标）另存 DesktopFolderMap。文件夹不允许进 dock。
@@ -52,7 +54,7 @@ export type IconMeta = {
   path?: string;
 };
 
-export const PAGE_1_DEFAULT: IconId[] = ["chat", "worldbook_app", "presets_app", "regex_app", "mcp_tools", "checkphone", "calendar", "appmarket"];
+export const PAGE_1_DEFAULT: IconId[] = ["chat", "worldbook_app", "presets_app", "regex_app", "mcp_tools", "health_app", "cinema", "checkphone", "calendar", "appmarket"];
 
 export const PAGE_2_DEFAULT: IconId[] = [
   "diary",
@@ -110,4 +112,6 @@ export const ICONS: Record<IconId, IconMeta> = {
   presets_app: { id: "presets_app", label: "预设", tone: "var(--c-icon-amber)", placeholder: false },
   regex_app: { id: "regex_app", label: "正则", tone: "var(--c-icon-teal)", placeholder: false },
   mcp_tools: { id: "mcp_tools", label: "MCP 工具", tone: "var(--c-icon-violet)", placeholder: false },
+  cinema: { id: "cinema", label: "放映厅", tone: "var(--c-icon-rose)", placeholder: false },
+  health_app: { id: "health_app", label: "健康", tone: "var(--c-icon-rose)", placeholder: false },
 };

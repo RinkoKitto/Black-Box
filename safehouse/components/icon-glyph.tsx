@@ -76,6 +76,8 @@ const MDI_PATHS: Record<IconId, string> = {
   presets_app: mdiScriptTextOutline,
   regex_app: mdiCogOutline,
   mcp_tools: mdiPackageVariant,
+  cinema: mdiMovie,
+  health_app: mdiHeart,
 };
 
 function IconGlyphImpl({ id, className }: IconGlyphProps) {

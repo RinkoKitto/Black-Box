@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode, Ref } from "react";
+import { useRef, type ReactNode, type Ref } from "react";
 import { ChevronLeft } from "lucide-react";
 
 type PageShellProps = {
@@ -15,8 +15,54 @@ type PageShellProps = {
 };
 
 export function PageShell({ title = "", onBack, leftAction, rightAction, children, footer, className, bodyRef }: PageShellProps) {
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const edgeSwipeRef = useRef<{ x: number; y: number; edge: "left" | "right" } | null>(null);
+
+  const onEdgeStart = (clientX: number, clientY: number) => {
+    if (!onBack) return;
+    const rect = shellRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const relX = clientX - rect.left;
+    if (relX <= 28) {
+      edgeSwipeRef.current = { x: clientX, y: clientY, edge: "left" };
+    } else if (rect.width - relX <= 28) {
+      edgeSwipeRef.current = { x: clientX, y: clientY, edge: "right" };
+    } else {
+      edgeSwipeRef.current = null;
+    }
+  };
+
+  const onEdgeEnd = (clientX: number, clientY: number) => {
+    const start = edgeSwipeRef.current;
+    edgeSwipeRef.current = null;
+    if (!start || !onBack) return;
+    const dx = clientX - start.x;
+    const dy = Math.abs(clientY - start.y);
+    if (Math.abs(dx) < 60 || Math.abs(dx) < dy * 1.4) return;
+    if ((start.edge === "left" && dx > 60) || (start.edge === "right" && dx < -60)) {
+      onBack();
+    }
+  };
+
   return (
-    <div className={`page-shell ${className ?? ""}`}>
+    <div
+      ref={shellRef}
+      onTouchStart={e => {
+        const t = e.touches[0];
+        if (t) onEdgeStart(t.clientX, t.clientY);
+      }}
+      onTouchEnd={e => {
+        const t = e.changedTouches[0];
+        if (t) onEdgeEnd(t.clientX, t.clientY);
+      }}
+      onPointerDown={e => {
+        if (e.pointerType === "mouse") onEdgeStart(e.clientX, e.clientY);
+      }}
+      onPointerUp={e => {
+        if (e.pointerType === "mouse") onEdgeEnd(e.clientX, e.clientY);
+      }}
+      className={`page-shell ${className ?? ""}`}
+    >
       <header className="page-header" data-ui="header">
         <div className="page-header-safe-area" />
         <div className="page-header-content">

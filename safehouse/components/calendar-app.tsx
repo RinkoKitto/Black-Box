@@ -51,6 +51,7 @@ import {
 import { CalendarMonthPage } from "./calendar/month-page";
 import { CalendarDetailPage } from "./calendar/detail-page";
 import { CalendarEventEditModal, type CalendarEventDraft } from "./calendar/event-edit-modal";
+import { CalendarTimelineView } from "./life-hub/calendar-timeline-view";
 import "@/styles/calendar.css";
 
 type OwnerOption = {
@@ -145,7 +146,7 @@ export function PhoneCalendarApp({
   }, []);
   const [owners, setOwners] = useState<OwnerOption[]>(() => buildOwnerOptions());
   const [selectedKey, setSelectedKey] = useState<string>(() => owners[0]?.key ?? "user:me");
-  const [view, setView] = useState<"month" | "detail">("month");
+  const [view, setView] = useState<"timeline" | "month" | "detail">("timeline");
   const [selectedDate, setSelectedDate] = useState<string>(() => formatIsoDate(new Date()));
   const [detailKey, setDetailKey] = useState(0);
   const [ownerPlans, setOwnerPlans] = useState<CalendarWeekPlan[]>([]);
@@ -622,18 +623,91 @@ export function PhoneCalendarApp({
     <div className="calendar-app-shell" data-calendar-theme={config.theme}>
       {appliedCalendarCss && <SessionCustomCSS css={appliedCalendarCss} scope=".calendar-app-shell" />}
       <div className="calendar-app">
-        {view === "month" ? (
-          <CalendarMonthPage
-            todayIso={todayIso}
-            zoneCity={zoneCity}
-            localTimeLabel={zoneCity ? ownerClock.label : ""}
-            itemsByDate={itemsByDate}
-            cycleMap={cycleMap}
-            ownerStrip={ownerStrip}
-            onPickDay={openDetail}
-            onClose={onClose}
-            onOpenTheme={() => setShowThemePanel(true)}
-          />
+        {view === "timeline" ? (
+          <div className="flex flex-col min-h-full overflow-y-auto">
+            <div className="flex items-center justify-between px-4 pt-3 pb-2 gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-8 h-8 rounded-full bg-white/80 border border-black/5 flex items-center justify-center text-neutral-700 shrink-0"
+                aria-label="返回"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <div className="flex items-center gap-1 bg-black/5 rounded-full p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setView("timeline")}
+                  className="px-3 py-1 rounded-full text-[12px] font-semibold bg-white text-neutral-900 shadow-sm"
+                >
+                  今日时间轴
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setView("month")}
+                  className="px-3 py-1 rounded-full text-[12px] font-medium text-neutral-600"
+                >
+                  月历视图
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowThemePanel(true)}
+                className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-white/80 border border-black/5 text-neutral-600 shrink-0"
+              >
+                主题
+              </button>
+            </div>
+            <div className="px-4 pb-3">{ownerStrip}</div>
+            <CalendarTimelineView
+              ownerType={selectedOwner?.ownerType ?? "user"}
+              ownerId={selectedOwner?.ownerId ?? "self"}
+              ownerName={selectedOwner?.name ?? "我"}
+              ownerAvatar={selectedOwner?.avatar}
+              selectedDate={selectedDate}
+              weekdayLabel={["周日", "周一", "周二", "周三", "周四", "周五", "周六"][parseIsoDate(selectedDate).getDay()]}
+              dayTheme={worldByDate.get(selectedDate)?.vibe}
+              items={itemsByDate.get(selectedDate) || []}
+              generating={isGenerating}
+              onGenerateDay={() => {
+                void handleGenerateDay();
+              }}
+              onAddManual={() => openNewDraft(selectedDate)}
+              onEditItem={openEditItem}
+            />
+          </div>
+        ) : view === "month" ? (
+          <div className="flex flex-col min-h-full">
+            <div className="flex justify-center pt-2">
+              <div className="flex items-center gap-1 bg-black/5 rounded-full p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setView("timeline")}
+                  className="px-3 py-1 rounded-full text-[12px] font-medium text-neutral-600"
+                >
+                  今日时间轴
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setView("month")}
+                  className="px-3 py-1 rounded-full text-[12px] font-semibold bg-white text-neutral-900 shadow-sm"
+                >
+                  月历视图
+                </button>
+              </div>
+            </div>
+            <CalendarMonthPage
+              todayIso={todayIso}
+              zoneCity={zoneCity}
+              localTimeLabel={zoneCity ? ownerClock.label : ""}
+              itemsByDate={itemsByDate}
+              cycleMap={cycleMap}
+              ownerStrip={ownerStrip}
+              onPickDay={openDetail}
+              onClose={onClose}
+              onOpenTheme={() => setShowThemePanel(true)}
+            />
+          </div>
         ) : (
           <CalendarDetailPage
             key={detailKey}

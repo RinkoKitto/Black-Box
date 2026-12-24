@@ -14,6 +14,7 @@ import {
   timeToMinutes,
 } from "./calendar-utils";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
+import { buildLifeHubPromptSummary } from "./life-hub/storage";
 
 const STORAGE_KEY = "ai_phone_calendar_plans_v1";
 const CALENDAR_CONFIG_KEY = "ai_phone_calendar_config_v1";
@@ -326,10 +327,12 @@ export function buildCalendarScheduleMarker(
   weekStart: string,
 ): string {
   const ownerLabel = ownerType === "user" ? "用户" : "角色";
+  const lifeSummary = buildLifeHubPromptSummary(ownerType === "character" ? ownerId : undefined);
   return [
     `当前查看周起始日期：${weekStart}`,
     `${ownerLabel}本周日程：`,
     formatCalendarScheduleForPrompt(ownerType, ownerId, weekStart),
+    ...(lifeSummary ? [`今日健康/心情/待办快照：${lifeSummary}`] : []),
     // 把日程从"话题清单"里摘出来：模型最容易的偷懒就是把日程逐条念给用户，
     // 一周内这块字节不变——念过一次还念，就是用户嘴里的"鬼打墙"。
     "（日程是生活节奏的背景，用来保持作息与状态一致；只在与本轮对话相关时提一句，" +
