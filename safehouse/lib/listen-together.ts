@@ -4,7 +4,26 @@
 const SESSION_KEY = "safehouse_listen_together_session_v1";
 const TOTALS_KEY = "safehouse_listen_together_totals_v1";
 const SNAPSHOT_KEY = "safehouse_listen_together_snapshot_v1";
+const WIDGET_STYLE_KEY = "safehouse_music_widget_style_v1";
 export const LISTEN_TOGETHER_EVENT = "safehouse-listen-together-updated";
+export const MUSIC_WIDGET_STYLE_EVENT = "safehouse-music-widget-style-updated";
+
+export type MusicWidgetStyle = "island_lyrics" | "island_title" | "desktop_lyrics" | "off";
+
+export function getMusicWidgetStyle(): MusicWidgetStyle {
+  if (typeof window === "undefined") return "island_lyrics";
+  const raw = window.localStorage.getItem(WIDGET_STYLE_KEY);
+  if (raw === "island_lyrics" || raw === "island_title" || raw === "desktop_lyrics" || raw === "off") {
+    return raw;
+  }
+  return "island_lyrics";
+}
+
+export function setMusicWidgetStyle(style: MusicWidgetStyle): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(WIDGET_STYLE_KEY, style);
+  window.dispatchEvent(new CustomEvent(MUSIC_WIDGET_STYLE_EVENT));
+}
 
 export type ListenTogetherSession = {
   characterId: string;
