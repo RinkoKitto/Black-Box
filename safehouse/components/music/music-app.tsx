@@ -9,6 +9,7 @@ import {
 } from "@/lib/music-storage";
 import { useMusicControls, type MusicControlsValue } from "@/lib/music-context";
 import { SessionCustomCSS } from "@/components/ui/session-custom-css";
+import { AppStyleInjector } from "@/components/ui/app-style-drawer";
 import {
     isNeteaseConfigured, loadMusicApiConfig, saveMusicApiConfig,
     searchNetease, getNeteasePlayInfo, getNeteaseLyrics, getNeteaseSongDetail,
@@ -26,6 +27,7 @@ import {
 } from "@/lib/music-service";
 import { clearMusicCloudSyncData } from "@/lib/chat-engine";
 import MusicCommentsPage from "./music-comments";
+import { getMusicWidgetStyle, setMusicWidgetStyle, type MusicWidgetStyle } from "@/lib/listen-together";
 import {
     loadMusicBg, saveMusicBg, clearMusicBg, fileToCompressedDataUrl, appBgStyle,
     MUSIC_BG_EVENT, type MusicBgConfig, type MusicPlayerBgMode,
@@ -278,7 +280,8 @@ export default function MusicApp({ onClose }: Props) {
     };
 
     return (
-        <div className="music-app" style={appBgStyle(bgCfg)} {...(player.currentTrack ? { "data-nowbar": "" } : {})}>
+        <div data-app-style="music" className="music-app" style={appBgStyle(bgCfg)} {...(player.currentTrack ? { "data-nowbar": "" } : {})}>
+            <AppStyleInjector appId="music" />
             {customCss && <SessionCustomCSS css={customCss} scope=".music-app" />}
             {musicToast && (
                 <div className="music-toast-overlay">
@@ -1511,6 +1514,11 @@ function MusicSettingsTab({ onBack, onSaved }: { onBack: () => void; onSaved: ()
 
     // Custom background state (app pages + player each have their own image)
     const [bg, setBg] = useState<MusicBgConfig>(() => loadMusicBg());
+    const [widgetStyle, setWidgetStyleState] = useState<MusicWidgetStyle>(() => getMusicWidgetStyle());
+    const updateWidgetStyle = (next: MusicWidgetStyle) => {
+        setWidgetStyleState(next);
+        setMusicWidgetStyle(next);
+    };
     const [bgMsg, setBgMsg] = useState<string | null>(null);
     const [bgUrlDraft, setBgUrlDraft] = useState(() => {
         const cfg = loadMusicBg();
@@ -1780,6 +1788,29 @@ function MusicSettingsTab({ onBack, onSaved }: { onBack: () => void; onSaved: ()
                             />
                         </>
                     )}
+                </div>
+
+                <div className="music-settings-section music-qr-section">
+                    <div className="music-settings-label">一起听组件展示</div>
+                    <div className="music-settings-hint">退出音乐页后的悬浮样式，默认在顶部居中显示灵动岛并实时滚动歌词</div>
+                    <div className="music-bg-modes" style={{ flexWrap: "wrap", gap: 6 }}>
+                        {([
+                            ["island_lyrics", "灵动岛(带歌词)"],
+                            ["island_title", "灵动岛(歌名)"],
+                            ["desktop_lyrics", "桌面歌词"],
+                            ["off", "隐藏"],
+                        ] as const).map(([val, label]) => (
+                            <button
+                                key={val}
+                                type="button"
+                                className="music-bg-mode"
+                                {...(widgetStyle === val ? { "data-on": "" } : {})}
+                                onClick={() => updateWidgetStyle(val)}
+                            >
+                                {label}
+                            </button>
+                        ))}
+                    </div>
                 </div>
 
                 <div className="music-settings-section music-qr-section">

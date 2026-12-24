@@ -16,6 +16,7 @@ import { HealthTodayTab } from "./health/health-today-tab";
 import { HealthCalendarTab } from "./health/health-calendar-tab";
 import { HealthGoalsTab } from "./health/health-goals-tab";
 import { HealthSettingsTab } from "./health/health-settings-tab";
+import { AppStyleInjector } from "@/components/ui/app-style-drawer";
 import { HealthQuickAddSheet, type QuickAddKind } from "./health/health-quick-add-sheet";
 import "./health/apple-health-glass.css";
 
@@ -105,8 +106,10 @@ export function PhoneHealthApp({ onClose }: { onClose: () => void }) {
       onPointerUp={e => {
         if (e.pointerType === "mouse") handleEdgeEnd(e.clientX, e.clientY);
       }}
+      data-app-style="health"
       className="sh-health-root relative flex flex-col w-full h-full overflow-hidden"
     >
+      <AppStyleInjector appId="health" />
       {/* Safe-area spacer so phone status bar never blocks clicks on the back button */}
       <div className="page-header-safe-area shrink-0" />
       <div className="relative z-20 shrink-0 px-4 pt-1.5 pb-1 flex items-center justify-between">

@@ -3,6 +3,7 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { Globe, Fingerprint, Database } from "lucide-react";
 import { PageShell } from "./ui/page-shell";
+import { AppStyleInjector } from "./ui/app-style-drawer";
 import { SettingsContext } from "./phone-settings-app";
 import { WorldBookManager } from "./settings/worldbook-manager";
 import { PresetManager } from "./settings/preset-manager";
@@ -45,6 +46,8 @@ export function PhoneRulesApp({ onClose, fixedTab }: { onClose: () => void; fixe
 
     return (
         <SettingsContext.Provider value={{ setSubpageTitle, setOverrideBack, setSubpageRightAction }}>
+            <div data-app-style="worldbook" className="w-full h-full flex flex-col">
+            <AppStyleInjector appId="worldbook" />
             <PageShell
                 title={subpageTitle || (fixedTab ? currentLabel : `设定 · ${currentLabel}`)}
                 onBack={handleBack}
@@ -107,6 +110,7 @@ export function PhoneRulesApp({ onClose, fixedTab }: { onClose: () => void; fixe
                     {activeTab === "regex" && <RegexManager isActive />}
                 </div>
             </PageShell>
+            </div>
         </SettingsContext.Provider>
     );
 }

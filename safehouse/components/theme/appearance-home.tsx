@@ -55,6 +55,8 @@ import { saveChatAudioToIndexedDB } from "@/lib/chat-asset-storage";
 import { previewChatSound } from "@/lib/chat-sound";
 import type { DockStylePreset, IconTexturePreset, ThemeProfile } from "@/lib/theme-types";
 import type { ThemePreset } from "@/lib/theme-preset-storage";
+import { AppStyleDrawer } from "@/components/ui/app-style-drawer";
+import type { AppStyleId } from "@/lib/app-style-storage";
 
 const DOCK_PRESETS: Array<{ id: DockStylePreset; label: string }> = [
   { id: "liquid-glass", label: "液态玻璃" },
@@ -127,6 +129,7 @@ export function AppearanceHome({
   const [expandLabelColor, setExpandLabelColor] = useState(false);
   const [expandIconTint, setExpandIconTint] = useState(false);
   const [fullscreenOn, setFullscreenOn] = useState(false);
+  const [activeAppStyleId, setActiveAppStyleId] = useState<AppStyleId | null>(null);
 
   // Sound state synced to ChatAppSettings.globalChatSounds
   const [sounds, setSounds] = useState(() => loadChatAppSettings().globalChatSounds ?? {});
@@ -1058,7 +1061,33 @@ export function AppearanceHome({
             </SoftIosCard>
           ) : null}
 
-          {/* 3. 声音（轻量接口，直接复用 chat-sound） */}
+          {/* 3. 独立 App 页面美化 */}
+          {match("App", "独立美化", "聊天", "看书", "看电影", "世界书", "名册", "一起听", "CSS") ? (
+            <SoftIosCard title="独立 App 页面美化">
+              {(
+                [
+                  { id: "chat", label: "聊天界面美化", tone: "sky" },
+                  { id: "reading", label: "一起看书美化", tone: "amber" },
+                  { id: "cinema", label: "一起看电影美化", tone: "rose" },
+                  { id: "worldbook", label: "世界书美化", tone: "indigo" },
+                  { id: "characters", label: "角色名册美化", tone: "purple" },
+                  { id: "music", label: "一起听美化", tone: "mint" },
+                ] as const
+              ).map((item, idx) => (
+                <SoftIosRow
+                  key={item.id}
+                  first={idx === 0}
+                  tone={item.tone}
+                  icon={<Palette size={15} strokeWidth={1.9} />}
+                  label={item.label}
+                  showChevron
+                  onClick={() => setActiveAppStyleId(item.id)}
+                />
+              ))}
+            </SoftIosCard>
+          ) : null}
+
+          {/* 4. 声音（轻量接口，直接复用 chat-sound） */}
           {match("声音", "音效", "通知音效", "发送消息音效", "来电音效", "致电音效", "MP3", "WAV") ? (
             <SoftIosCard title="声音">
               <SoftIosRow
@@ -1383,6 +1412,13 @@ export function AppearanceHome({
           ) : null}
         </div>
       </div>
+      {activeAppStyleId ? (
+        <AppStyleDrawer
+          appId={activeAppStyleId}
+          open={Boolean(activeAppStyleId)}
+          onClose={() => setActiveAppStyleId(null)}
+        />
+      ) : null}
     </div>
   );
 }

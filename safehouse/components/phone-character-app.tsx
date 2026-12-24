@@ -39,6 +39,7 @@ import { RelationLinkDialog, RelationPairSheet } from "@/components/character/re
 import { loadMomentsConfig, saveMomentsConfig } from "@/lib/moments-storage";
 import type { CanvasBgItem } from "@/lib/character-types";
 import { PageShell } from "@/components/ui/page-shell";
+import { AppStyleInjector } from "@/components/ui/app-style-drawer";
 import { ConfirmDialog } from "@/components/ui/modal";
 import { AlertCircle, History } from "lucide-react";
 import {
@@ -1010,7 +1011,8 @@ function CharListView({
   }
 
   return (
-    <>
+    <div data-app-style="characters" className="w-full h-full flex flex-col">
+      <AppStyleInjector appId="characters" />
       <PageShell
         title={<strong style={{ fontWeight: 900, fontFamily: 'Impact, "Arial Black", sans-serif', fontSize: '1.15em', letterSpacing: '0.04em' }}>TARGET ARCHIVES</strong>}
         leftAction={
@@ -1596,7 +1598,7 @@ function CharListView({
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }
 

@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Eye, EyeOff, Heart, RefreshCw, Search } from "lucide-react";
+import { Eye, EyeOff, Heart, Palette, RefreshCw, Search } from "lucide-react";
+import { AppStyleButton } from "@/components/ui/app-style-drawer";
 import { Avatar } from "@/components/ui/primitives";
 import { Input, Toggle } from "@/components/ui/form";
 import type { Character } from "@/lib/character-types";
@@ -213,6 +214,20 @@ export function HealthSettingsTab({
             onChange={v => updateHealthConfig({ allowCharacterRecord: v })}
           />
         </div>
+      </div>
+
+      {/* 5. 健康页面专属美化 */}
+      <div className="sh-glass-card p-4 flex items-center justify-between gap-3">
+        <div>
+          <div className="text-[14px] font-semibold text-[#17171b] flex items-center gap-1.5">
+            <Palette className="w-4 h-4 text-[#007aff]" />
+            健康页面美化
+          </div>
+          <div className="text-[11px] text-[#747784] mt-0.5">
+            切换主题色调或粘贴自定义 CSS，仅对健康 App 生效
+          </div>
+        </div>
+        <AppStyleButton appId="health" label="美化" />
       </div>
     </div>
   );

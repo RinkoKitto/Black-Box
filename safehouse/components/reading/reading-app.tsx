@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, type CSSProperties } from "react";
 import { hydrateReadingStorage } from "@/lib/reading-storage";
 import { ReadingShelf } from "./reading-shelf";
 import { ReadingViewer } from "./reading-viewer";
+import { AppStyleInjector } from "@/components/ui/app-style-drawer";
 import type { Book } from "@/lib/reading-types";
 import {
     DEFAULT_READING_APPEARANCE,
@@ -123,7 +124,8 @@ export default function ReadingApp({ onClose }: Props) {
     if (!ready) return <div className="absolute inset-0 z-[100] flex items-center justify-center" style={{ background: "#fffced" }}><span className="ts-14" style={{ color: "#a39487" }}>加载中...</span></div>;
 
     return (
-        <div className="absolute inset-0" style={appearanceStyle}>
+        <div data-app-style="reading" className="absolute inset-0" style={appearanceStyle}>
+            <AppStyleInjector appId="reading" />
             {!activeBook && (
                 <ReadingShelf
                     onOpenBook={setActiveBook}
