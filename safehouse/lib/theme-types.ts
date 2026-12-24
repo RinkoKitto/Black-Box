@@ -27,6 +27,20 @@ export type IconSkinScheme = {
 /* ═══════════════════════════════════════════
    ThemeProfile v2
    ═══════════════════════════════════════════ */
+export type DockStylePreset =
+  | "liquid-glass"
+  | "no-pill"
+  | "android"
+  | "dark-pill"
+  | "white-pill";
+
+export type IconTexturePreset =
+  | "original"
+  | "glass"
+  | "soft"
+  | "flat"
+  | "embossed";
+
 export type ThemeProfile = {
   version: 2;
   name: string;
@@ -44,6 +58,22 @@ export type ThemeProfile = {
   activeIconSchemeId: string;
   // DOCK 栏背景皮肤
   dockSkinAssetId: string | null;
+  // 主页面美化（Safehouse 轻量外观扩展）
+  showAppNames: boolean;
+  folderCloseButton: boolean;
+  dockStyle: DockStylePreset;
+  iconTexture: IconTexturePreset;
+  iconSize: number;
+  iconTextureRadius: number;
+  iconTextureOpacity: number;
+  iconTextureShadow: number;
+  desktopLabelColor: string;
+  desktopIconTint: string;
+  // 系统界面缩放与触感
+  uiScale: number;
+  uiScaleLocked: boolean;
+  hapticFeedback: boolean;
+  hidePhoneBezel: boolean;
   // 排版
   fontAssetId: string | null;
   fontFamily: string;
@@ -176,6 +206,20 @@ export const DEFAULT_THEME_PROFILE: ThemeProfile = {
   iconSchemes: [createDefaultIconScheme()],
   activeIconSchemeId: "icon_scheme_default",
   dockSkinAssetId: null,
+  showAppNames: true,
+  folderCloseButton: false,
+  dockStyle: "liquid-glass",
+  iconTexture: "original",
+  iconSize: 54,
+  iconTextureRadius: 8,
+  iconTextureOpacity: 100,
+  iconTextureShadow: 50,
+  desktopLabelColor: "#ffffff",
+  desktopIconTint: "",
+  uiScale: 100,
+  uiScaleLocked: false,
+  hapticFeedback: true,
+  hidePhoneBezel: false,
   fontAssetId: null,
   fontFamily: DEFAULT_FONT_FAMILY,
   hideTopBar: true,
@@ -315,6 +359,40 @@ export function normalizeThemeProfile(raw: unknown): ThemeProfile {
 
   // ── Dock skin ──
   base.dockSkinAssetId = typeof source.dockSkinAssetId === "string" ? source.dockSkinAssetId : null;
+
+  // ── Home screen appearance extensions ──
+  base.showAppNames = typeof source.showAppNames === "boolean" ? source.showAppNames : true;
+  base.folderCloseButton = typeof source.folderCloseButton === "boolean" ? source.folderCloseButton : false;
+  const validDockStyles: DockStylePreset[] = ["liquid-glass", "no-pill", "android", "dark-pill", "white-pill"];
+  base.dockStyle = validDockStyles.includes(source.dockStyle as DockStylePreset)
+    ? (source.dockStyle as DockStylePreset)
+    : "liquid-glass";
+  const validIconTextures: IconTexturePreset[] = ["original", "glass", "soft", "flat", "embossed"];
+  base.iconTexture = validIconTextures.includes(source.iconTexture as IconTexturePreset)
+    ? (source.iconTexture as IconTexturePreset)
+    : "original";
+  base.iconSize = typeof source.iconSize === "number" && isFinite(source.iconSize)
+    ? Math.min(60, Math.max(40, Math.round(source.iconSize)))
+    : 54;
+  base.iconTextureRadius = typeof source.iconTextureRadius === "number" && isFinite(source.iconTextureRadius)
+    ? Math.min(28, Math.max(4, Math.round(source.iconTextureRadius)))
+    : 8;
+  base.iconTextureOpacity = typeof source.iconTextureOpacity === "number" && isFinite(source.iconTextureOpacity)
+    ? Math.min(100, Math.max(35, Math.round(source.iconTextureOpacity)))
+    : 100;
+  base.iconTextureShadow = typeof source.iconTextureShadow === "number" && isFinite(source.iconTextureShadow)
+    ? Math.min(100, Math.max(0, Math.round(source.iconTextureShadow)))
+    : 50;
+  base.desktopLabelColor = typeof source.desktopLabelColor === "string" && source.desktopLabelColor.trim()
+    ? source.desktopLabelColor.trim()
+    : "#ffffff";
+  base.desktopIconTint = typeof source.desktopIconTint === "string" ? source.desktopIconTint.trim() : "";
+  base.uiScale = typeof source.uiScale === "number" && isFinite(source.uiScale)
+    ? Math.min(150, Math.max(50, Math.round(source.uiScale)))
+    : 100;
+  base.uiScaleLocked = typeof source.uiScaleLocked === "boolean" ? source.uiScaleLocked : false;
+  base.hapticFeedback = typeof source.hapticFeedback === "boolean" ? source.hapticFeedback : true;
+  base.hidePhoneBezel = typeof source.hidePhoneBezel === "boolean" ? source.hidePhoneBezel : false;
 
   // ── Typography ──
   base.fontAssetId = typeof source.fontAssetId === "string" ? source.fontAssetId : null;

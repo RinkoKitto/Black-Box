@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "zh-CN"
+early_access: false
+
+reviews:
+  profile: "assertive"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "main"
+
+  path_filters:
+    - "!**/node_modules/**"
+    - "!**/dist/**"
+    - "!**/.next/**"
+    - "!**/package-lock.json"
+    - "!**/*.png"
+    - "!**/*.jpg"
+    - "!**/*.jpeg"
+    - "!**/*.webp"
+    - "!**/*.woff2"
+
+  path_instructions:
+    - path: "blackbox/**"
+      instructions: |
+        重点检查：
+        1. SQLite 写入与断点推进是否在同一事务内原子提交，防止中途失败造成重复记忆；
+        2. 向量索引与记忆版本一致性（修改/删除记忆后旧向量必须失效）；
+        3. 角色/会话边界隔离，避免不同聊天窗口串台；
+        4. 严格检查是否存在硬编码密钥、Token 或真实隐私数据泄露。
+    - path: "safehouse/**"
+      instructions: |
+        重点检查：
+        1. TypeScript 类型安全与 React Hooks 依赖/内存泄漏；
+        2. 模块解耦：新功能应保持独立模块，避免污染老文件或跨模块强耦合；
+        3. 移动端/Android WebView 适配（状态栏安全区、z-index 遮挡、触摸点击穿透、滚动性能）；
+        4. 严禁把 API Key、用户私密图片/聊天记录写入源码。
+    - path: "cloud/**"
+      instructions: |
+        重点检查：
+        1. 鉴权校验（Bearer Token / 角色权限）是否严密；
+        2. SSE 推送连接泄漏、异常重连与并发安全；
+        3. 日志中不得输出明文密钥或敏感内容。
+
+chat:
+  auto_reply: true

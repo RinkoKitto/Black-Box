@@ -77,6 +77,8 @@ import {
   THEME_PRESET_LIMIT,
   type ThemePreset,
 } from "@/lib/theme-preset-storage";
+import { AppearanceHome } from "@/components/theme/appearance-home";
+import { importNjjAppearanceJson } from "@/lib/njj-appearance-importer";
 
 type ThemeSection =
   | "menu"
@@ -229,7 +231,9 @@ export function PhoneThemeApp({
   const [showThemeTransfer, setShowThemeTransfer] = useState(false);
   const [themeTransferBusy, setThemeTransferBusy] = useState(false);
   const [showThemePresets, setShowThemePresets] = useState(false);
-  const [themePresets, setThemePresets] = useState<ThemePreset[]>([]);
+  const [themePresets, setThemePresets] = useState<ThemePreset[]>(() =>
+    typeof window !== "undefined" ? readThemePresets() : []
+  );
   const [presetName, setPresetName] = useState("");
   const [presetBusyId, setPresetBusyId] = useState<string | null>(null);
   const [presetPendingDelete, setPresetPendingDelete] = useState<ThemePreset | null>(null);
@@ -325,19 +329,32 @@ export function PhoneThemeApp({
 
     setThemeTransferBusy(true);
     try {
-      const result = await installThemePackageFile(file);
-      onDesktopThemeChange({ widgets: result.widgets, iconLayout: result.iconLayout, dock: result.dock, folders: result.folders });
-      await onApply(result.themeProfile);
-      onDraftChange(result.themeProfile);
-      setShowThemeTransfer(false);
-      onNotice(`已导入主题包：${result.summary.assetCount} 个资源，${result.summary.widgetCount} 个桌面组件。`);
+      if (file.name.toLowerCase().endsWith(".json") || file.type === "application/json") {
+        const res = await importNjjAppearanceJson(file, draft);
+        if (res.placedWidgets.length > 0) {
+          onDesktopThemeChange({ widgets: res.placedWidgets, iconLayout: pageIcons });
+        }
+        await onApply(res.themeProfile);
+        onDraftChange(res.themeProfile);
+        setShowThemeTransfer(false);
+        onNotice(
+          `已同步主画面：${res.hasWallpaper ? "壁纸已更新、" : ""}${res.importedIcons} 个图标、${res.importedWidgets} 个桌面组件已摆放到桌面。`,
+        );
+      } else {
+        const result = await installThemePackageFile(file);
+        onDesktopThemeChange({ widgets: result.widgets, iconLayout: result.iconLayout, dock: result.dock, folders: result.folders });
+        await onApply(result.themeProfile);
+        onDraftChange(result.themeProfile);
+        setShowThemeTransfer(false);
+        onNotice(`已导入主题包：${result.summary.assetCount} 个资源，${result.summary.widgetCount} 个桌面组件。`);
+      }
     } catch (error) {
       console.error(error);
       onNotice(error instanceof Error ? error.message : "主题导入失败");
     } finally {
       setThemeTransferBusy(false);
     }
-  }, [onApply, onDesktopThemeChange, onDraftChange, onNotice]);
+  }, [draft, onApply, onDesktopThemeChange, onDraftChange, onNotice]);
 
   const handleResetTheme = useCallback(async () => {
     setThemeTransferBusy(true);
@@ -364,236 +381,69 @@ export function PhoneThemeApp({
     }
   }
 
+  const handlePatchTheme = useCallback(
+    (patch: Partial<ThemeProfile>) => {
+      const next: ThemeProfile = { ...draft, ...patch };
+      onDraftChange(next);
+      void onApply(next);
+    },
+    [draft, onApply, onDraftChange],
+  );
+
   const title = section === "menu" ? "\u5916\u89C2" : SECTION_TITLES[section];
 
   return (
-    <PageShell title={title} onBack={handleBack}>
-        {section === "menu" ? (
-          <div className="page-menu appearance-main-menu">
-            {/* Section 1: 外观定制 — 2x2 card grid */}
-            <div>
-              <h3 className="appearance-menu-section-title">Appearance</h3>
-              <div className="card-grid mt-2.5">
-                {MENU_ITEMS.filter(item => ["palette", "wallpaper", "icons", "widgets"].includes(item.section)).map((item) => (
-                  <button
-                    key={item.section}
-                    className="app-card card-card"
-                    type="button"
-                    onClick={() => {
-                      if (item.section !== "transfer" && item.section !== "reset" && item.section !== "presets") {
-                        setSection(item.section);
-                      }
-                    }}
-                  >
-                    <span className="card-icon card-icon-glass">
-                      <GlassIcon name={item.glass} />
-                    </span>
-                    <span className="card-card-body">
-                      <span className="card-label">{item.label}</span>
-                      <span className="card-desc">{item.desc}</span>
-                    </span>
-                    <span className="card-card-chevron" aria-hidden="true"><IconChevronRight /></span>
-                  </button>
-                ))}
-              </div>
+    <Fragment>
+      {section === "menu" ? (
+        <AppearanceHome
+          draft={draft}
+          wallpaperStyle={wallpaperStyle}
+          presets={themePresets}
+          presetBusyId={presetBusyId}
+          themeTransferBusy={themeTransferBusy}
+          onClose={onClose}
+          onPatchTheme={handlePatchTheme}
+          onOpenSection={(s) => setSection(s)}
+          onOpenTextAdjust={() => setShowTextAdjust(true)}
+          onOpenStatusBarAdjust={() => setShowStatusBarAdjust(true)}
+          onOpenPresetsModal={openThemePresets}
+          onApplyPreset={(preset) => void handleApplyThemePreset(preset)}
+          onRequestDeletePreset={(preset) => setPresetPendingDelete(preset)}
+          onExportTheme={() => void handleExportTheme()}
+          onTriggerImportTheme={() => importFileRef.current?.click()}
+          onRequestReset={() => setConfirmThemeReset(true)}
+          onNotice={onNotice}
+        />
+      ) : (
+        <PageShell title={title} onBack={handleBack}>
+          {section === "wallpaper" ? (
+            <WallpaperPage
+              draft={draft}
+              onDraftChange={onDraftChange}
+              onApply={onApply}
+              onNotice={onNotice}
+            />
+          ) : section === "widgets" ? (
+            <WidgetManagerPage
+              widgets={widgets}
+              onWidgetsChange={onWidgetsChange}
+              pageIcons={pageIcons}
+              iconSkins={iconSkins}
+              wallpaperStyle={wallpaperStyle}
+            />
+          ) : section === "palette" ? (
+            <PalettePresetPage draft={draft} onDraftChange={onDraftChange} onApply={onApply} onNotice={onNotice} />
+          ) : section === "css" ? (
+            <GlobalCSSPage draft={draft} onDraftChange={onDraftChange} onApply={onApply} onNotice={onNotice} />
+          ) : section === "icons" ? (
+            <IconSkinPage draft={draft} onDraftChange={onDraftChange} onApply={onApply} onNotice={onNotice} />
+          ) : (
+            <div className="flex-1 overflow-y-auto items-start justify-center flex">
+              <p className="ts-14 text-[var(--c-icon)]">{"\u300C"}{SECTION_TITLES[section]}{"\u300D\u529F\u80FD\u5F00\u53D1\u4E2D\u2026"}</p>
             </div>
-
-            {/* Section 2: 系统设置 — Glass list group (has toggle) */}
-            <div>
-              <h3 className="appearance-menu-section-title">System Settings</h3>
-              <div className="menu-group mt-2.5">
-                {/* 流畅模式（关闭毛玻璃省电，从设置页迁入外观） */}
-                <div className="menu-item">
-                  <span className="menu-label appearance-menu-item-label">流畅模式（关闭毛玻璃省电）</span>
-                  <label className="block w-10 h-[22px] cursor-pointer relative shrink-0 ml-auto">
-                    <input
-                      type="checkbox"
-                      defaultChecked={isSmoothModeEnabled()}
-                      onChange={(e) => { setSmoothMode(e.target.checked); }}
-                      className="w-full h-full rounded-[11px] m-0 outline-none"
-                      style={{
-                        appearance: "none",
-                        backgroundColor: "var(--c-success)",
-                        opacity: 0.9,
-                        transition: "0.2s",
-                      }}
-                    />
-                  </label>
-                </div>
-                {/* 开机动画风格切换（保留原版 + 新增战术安全屋）与预览 */}
-                <div className="menu-item">
-                  <span className="menu-label appearance-menu-item-label">开机动画</span>
-                  <select
-                    defaultValue={getBootSplashStyle()}
-                    onChange={(e) => setBootSplashStyle(e.target.value as BootSplashStyle)}
-                    className="ml-auto mr-2 rounded-lg border border-black/10 bg-white/80 px-2 py-1 text-[12px] text-neutral-700"
-                  >
-                    <option value="tactical">战术安全屋</option>
-                    <option value="classic">经典原版</option>
-                    <option value="off">关闭</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => triggerBootSplashPreview()}
-                    className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-black/5 text-neutral-700 shrink-0"
-                  >
-                    重播预览
-                  </button>
-                </div>
-                {/* 状态栏开关 + 位置调节 */}
-                {(() => {
-                  const caseItem = MENU_ITEMS.find(i => i.section === "case")!;
-                  return (
-                    <div className="menu-item cursor-pointer" onClick={() => setShowStatusBarAdjust(true)}>
-                      <span className="card-icon card-icon-glass"><GlassIcon name={caseItem.glass} /></span>
-                      <span className="menu-label appearance-menu-item-label">{caseItem.label}</span>
-                      <label
-                        className="block w-10 h-[22px] cursor-pointer relative shrink-0 ml-auto"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={!draft.hideTopBar}
-                          onChange={(e) => { const next = { ...draft, hideTopBar: !e.target.checked }; onDraftChange(next); onApply(next); }}
-                          className="w-full h-full rounded-[11px] m-0 outline-none"
-                          style={{
-                            appearance: "none",
-                            backgroundColor: !draft.hideTopBar ? "var(--c-success)" : "var(--c-page-body-bg)",
-                            transition: "0.2s",
-                          }}
-                        />
-                        <div className="absolute w-[18px] h-[18px] bg-white rounded-full top-[2px] pointer-events-none" style={{
-                          left: !draft.hideTopBar ? 20 : 2,
-                          transition: "0.2s",
-                          boxShadow: "0 2px 4px rgba(0,0,0,0.15)",
-                        }} />
-                      </label>
-                    </div>
-                  );
-                })()}
-                {MENU_ITEMS.filter(item => ["text"].includes(item.section)).map((item) => (
-                  <button
-                    key={item.section}
-                    className="menu-item"
-                    type="button"
-                    onClick={() => setShowTextAdjust(true)}
-                  >
-                    <span className="card-icon card-icon-glass">
-                      <GlassIcon name={item.glass} />
-                    </span>
-                    <span className="menu-label appearance-menu-item-label">{item.label}</span>
-                    <span className="menu-right">
-                      <IconChevronRight />
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Section 3: 高级 — Featured card for CSS */}
-            {(() => {
-              const presetItem = MENU_ITEMS.find(i => i.section === "presets")!;
-              return (
-                <div>
-                  <h3 className="appearance-menu-section-title">Theme Presets</h3>
-                  <button
-                    className="app-card card-featured mt-2.5"
-                    type="button"
-                    onClick={openThemePresets}
-                  >
-                    <span className="card-icon" style={menuIconStyle(presetItem.color)}>
-                      <Bookmark size={21} strokeWidth={1.75} />
-                    </span>
-                    <div className="card-featured-body">
-                      <div className="card-featured-label">{presetItem.label}</div>
-                      <div className="card-featured-desc">{presetItem.desc}</div>
-                    </div>
-                    <span className="card-featured-chevron"><IconChevronRight /></span>
-                  </button>
-                </div>
-              );
-            })()}
-
-            {/* Section 4: 高级 — Featured card for CSS */}
-            {(() => {
-              const cssItem = MENU_ITEMS.find(i => i.section === "css")!;
-              return (
-                <div>
-                  <h3 className="appearance-menu-section-title">Advanced</h3>
-                  <button
-                    className="app-card card-featured mt-2.5"
-                    type="button"
-                    onClick={() => setSection("css")}
-                  >
-                    <span className="card-icon card-icon-glass">
-                      <GlassIcon name={cssItem.glass} />
-                    </span>
-                    <div className="card-featured-body">
-                      <div className="card-featured-label">{cssItem.label}</div>
-                      <div className="card-featured-desc">{cssItem.desc}</div>
-                    </div>
-                    <span className="card-featured-chevron"><IconChevronRight /></span>
-                  </button>
-                </div>
-              );
-            })()}
-
-            {/* Section 5: 系统 — 2-column card grid */}
-            <div>
-              <h3 className="appearance-menu-section-title">System</h3>
-              <div className="card-grid mt-2.5">
-                {MENU_ITEMS.filter(item => ["transfer", "reset"].includes(item.section)).map((item) => (
-                  <button
-                    key={item.section}
-                    className="app-card card-card"
-                    type="button"
-                    onClick={() => {
-                      if (item.section === "transfer") {
-                        setShowThemeTransfer(true);
-                      } else {
-                        setConfirmThemeReset(true);
-                      }
-                    }}
-                  >
-                    <span className="card-icon card-icon-glass">
-                      <GlassIcon name={item.glass} />
-                    </span>
-                    <span className="card-card-body">
-                      <span className="card-label">{item.label}</span>
-                      {item.desc && <span className="card-desc">{item.desc}</span>}
-                    </span>
-                    <span className="card-card-chevron" aria-hidden="true"><IconChevronRight /></span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        ) : section === "wallpaper" ? (
-          <WallpaperPage
-            draft={draft}
-            onDraftChange={onDraftChange}
-            onApply={onApply}
-            onNotice={onNotice}
-          />
-        ) : section === "widgets" ? (
-          <WidgetManagerPage
-            widgets={widgets}
-            onWidgetsChange={onWidgetsChange}
-            pageIcons={pageIcons}
-            iconSkins={iconSkins}
-            wallpaperStyle={wallpaperStyle}
-          />
-        ) : section === "palette" ? (
-          <PalettePresetPage draft={draft} onDraftChange={onDraftChange} onApply={onApply} onNotice={onNotice} />
-        ) : section === "css" ? (
-          <GlobalCSSPage draft={draft} onDraftChange={onDraftChange} onApply={onApply} onNotice={onNotice} />
-        ) : section === "icons" ? (
-          <IconSkinPage draft={draft} onDraftChange={onDraftChange} onApply={onApply} onNotice={onNotice} />
-        ) : (
-          <div className="flex-1 overflow-y-auto items-start justify-center flex">
-            <p className="ts-14 text-[var(--c-icon)]">{"\u300C"}{SECTION_TITLES[section]}{"\u300D\u529F\u80FD\u5F00\u53D1\u4E2D\u2026"}</p>
-          </div>
-        )}
+          )}
+        </PageShell>
+      )}
       {/* 不限定 accept：.ai-theme 是自定义后缀，iOS「文件」选择器会把
           没有注册 UTI 的类型置灰导致选不中。放开后由 installThemePackageFile
           校验包内 manifest.json，非法文件照样会被拒。 */}
@@ -877,7 +727,7 @@ export function PhoneThemeApp({
         </ContentDialog>,
         document.querySelector(".phone-shell") ?? document.body
       )}
-    </PageShell>
+    </Fragment>
   );
 }
 

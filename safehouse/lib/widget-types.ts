@@ -17,6 +17,7 @@ export type WidgetType =
   | "ticketStub"
   | "postCard"
   | "profileCard"
+  | "anniversary"
   | (string & {});
 
 export type DIYTemplateSlot = {
@@ -112,6 +113,7 @@ export const WIDGET_CATALOG: WidgetCatalogEntry[] = [
   { type: "coupleChat", name: "悄悄话", desc: "模拟双人气泡对话，内含自动心形波形", size: "2x4" },
   { type: "moodPill", name: "悬浮心情气泡", desc: "极简浮动文字标签与表情装饰", size: "1x4" },
   // 🪪 Objects & Badges
+  { type: "anniversary", name: "纪念日", desc: "选角色自动同步双人头像，自定义标题与精准天数计数", size: "2x2", track: "freestyle" },
   { type: "vinylRecord", name: "黑胶唱片", desc: "旋转的极简黑胶音乐装饰", size: "2x2" },
   // 🎨 Freestyle & Analog Designs (Custom physics rendering)
   { type: "receiptTask", name: "自由 · 购物小票", desc: "纯粹的带锯齿边缘脱轨小票", size: "3x2", track: "freestyle" },

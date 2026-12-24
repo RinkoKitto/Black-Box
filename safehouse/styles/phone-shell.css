@@ -1460,3 +1460,276 @@ html.phone-shell-mobile .splash-shell-wrap .phone-frame {
 .folder-dots .dot.active {
   background: color-mix(in srgb, var(--c-home-label, #ffffff) 85%, transparent);
 }
+
+
+/* ═══════════════════════════════════════════════════════════════
+   Safehouse Appearance Extensions (Dock, Icon Texture, Labels)
+   ═══════════════════════════════════════════════════════════════ */
+
+/* 1. 显示 / 隐藏 App 名称 & 桌面文字颜色 */
+.phone-shell[data-show-app-names="0"] .icon-label {
+  display: none !important;
+}
+
+.phone-shell .icon-label {
+  color: var(--safehouse-label-color, var(--c-home-label, #ffffff));
+}
+
+/* 2. 图标大小、圆角、透明度与统一色调（对齐 P2 经典 iOS 圆角比例） */
+.phone-shell .icon-glyph-box {
+  width: min(var(--safehouse-icon-size, 54px), var(--slot-size, 58px));
+  height: min(var(--safehouse-icon-size, 54px), var(--slot-size, 58px));
+  border-radius: var(--safehouse-icon-radius, 8px);
+  opacity: var(--safehouse-icon-opacity, 1);
+}
+
+.phone-shell .dock .dock-glyph-box {
+  width: var(--safehouse-icon-size, 54px);
+  height: var(--safehouse-icon-size, 54px);
+}
+
+/* 桌面文件夹永远保持通透半透毛玻璃（对齐 P2），不被原样图标白底盖住 */
+.phone-shell .icon-glyph-box:has(.folder-mini-grid) {
+  background: rgba(255, 255, 255, 0.34) !important;
+  backdrop-filter: blur(18px) saturate(145%) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(145%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.48) !important;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.1) !important;
+}
+
+.phone-shell .folder-mini {
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+.phone-shell[data-has-icon-tint="1"] .icon-glyph-box:not(.icon-glyph-box-skin) {
+  background: var(--safehouse-icon-tint) !important;
+  color: #ffffff !important;
+}
+
+.phone-shell[data-has-icon-tint="1"] .icon-glyph-box:not(.icon-glyph-box-skin) .icon-glyph {
+  color: #ffffff !important;
+}
+
+/* 3. App 图标质感预设：原样 / 柔和半透 / 平铺方角 / 立体浮雕 */
+.phone-shell[data-icon-effect="original"] .icon-glyph-box:not(.icon-glyph-box-skin) {
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, calc(var(--safehouse-icon-shadow, 0.5) * 0.2));
+}
+
+.phone-shell[data-icon-effect="soft"] .icon-glyph-box:not(.icon-glyph-box-skin) {
+  background: rgba(255, 255, 255, 0.62);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, calc(var(--safehouse-icon-shadow, 0.5) * 0.14));
+}
+
+.phone-shell[data-icon-effect="flat"] .icon-glyph-box {
+  border-radius: min(var(--safehouse-icon-radius, 12px), 12px) !important;
+  box-shadow: none !important;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.phone-shell[data-icon-effect="embossed"] .icon-glyph-box {
+  border-top: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow:
+    0 5px 0 rgba(15, 23, 42, 0.14),
+    0 10px 18px rgba(15, 23, 42, calc(var(--safehouse-icon-shadow, 0.5) * 0.25)) !important;
+}
+
+/* 4. Dock 与页数点点美化：无胶囊 / 安卓风 / 深色胶囊 / 白色胶囊 */
+.phone-shell[data-dock-style="no-pill"] .dock:not([data-skinned]) {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+.phone-shell[data-dock-style="no-pill"] .dock:not([data-skinned])::before,
+.phone-shell[data-dock-style="no-pill"] .dock:not([data-skinned])::after {
+  display: none !important;
+}
+
+.phone-shell[data-dock-style="android"] .dock:not([data-skinned]) {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+.phone-shell[data-dock-style="android"] .dock:not([data-skinned])::before,
+.phone-shell[data-dock-style="android"] .dock:not([data-skinned])::after {
+  display: none !important;
+}
+.phone-shell[data-dock-style="android"] .page-controls {
+  background: rgba(15, 23, 42, 0.24);
+  padding: 4px 10px;
+  border-radius: 999px;
+  width: fit-content;
+  margin-left: auto;
+  margin-right: auto;
+}
+.phone-shell[data-dock-style="android"] .page-controls .dot.active {
+  width: 14px;
+  border-radius: 999px;
+}
+
+.phone-shell[data-dock-style="dark-pill"] .dock:not([data-skinned]) {
+  background: rgba(24, 24, 28, 0.78) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34) !important;
+  backdrop-filter: blur(20px) !important;
+  -webkit-backdrop-filter: blur(20px) !important;
+}
+.phone-shell[data-dock-style="dark-pill"] .dock:not([data-skinned])::before,
+.phone-shell[data-dock-style="dark-pill"] .dock:not([data-skinned])::after {
+  display: none !important;
+}
+
+.phone-shell[data-dock-style="white-pill"] .dock:not([data-skinned]) {
+  background: rgba(255, 255, 255, 0.9) !important;
+  border: 1px solid rgba(15, 23, 42, 0.06) !important;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12) !important;
+  backdrop-filter: blur(18px) !important;
+  -webkit-backdrop-filter: blur(18px) !important;
+}
+.phone-shell[data-dock-style="white-pill"] .dock:not([data-skinned])::before,
+.phone-shell[data-dock-style="white-pill"] .dock:not([data-skinned])::after {
+  display: none !important;
+}
+
+
+/* ═══════════════════════════════════════════════════════════════
+   5. 无边框 App 模式（铺满整个窗口，隐藏仿真手机金属框与黑边）
+   ═══════════════════════════════════════════════════════════════ */
+.phone-shell-wrap[data-borderless="1"] {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  gap: 0;
+  z-index: 20;
+  display: block;
+}
+
+.phone-shell-wrap[data-borderless="1"] .phone-case {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.phone-shell-wrap[data-borderless="1"] .phone-case::before,
+.phone-shell-wrap[data-borderless="1"] .phone-case::after,
+.phone-shell-wrap[data-borderless="1"] .phone-frame::before,
+.phone-shell-wrap[data-borderless="1"] .phone-frame::after {
+  display: none !important;
+}
+
+.phone-shell-wrap[data-borderless="1"] .phone-frame {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.phone-shell-wrap[data-borderless="1"] .phone-shell {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   6. Soft iOS Settings & Appearance（毛玻璃开启 vs 省电实底 + 浮动返回键）
+   ═══════════════════════════════════════════════════════════════ */
+.soft-ios-page {
+  background: rgba(247, 247, 250, 0.44);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  transition: background-color 0.2s ease, backdrop-filter 0.2s ease;
+}
+
+.soft-ios-card {
+  background: rgba(255, 255, 255, 0.62);
+  backdrop-filter: blur(18px) saturate(135%);
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.045);
+  overflow: hidden;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.soft-ios-search {
+  width: 100%;
+  height: 36px;
+  padding: 0 30px 0 34px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.56);
+  font-size: 13px;
+  color: #1d1d1f;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.soft-ios-floating-back {
+  position: absolute;
+  top: calc(var(--page-header-safe-top, 48px) + 6px);
+  left: 14px;
+  z-index: 80;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #1d1d1f;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+/* 关闭毛玻璃效果（省电降温）时切换为清爽实底纯白卡片（对齐 P1） */
+html.perf-smooth .soft-ios-page {
+  background: #f7f7f9 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.perf-smooth .soft-ios-card {
+  background: #ffffff !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid rgba(15, 23, 42, 0.04) !important;
+  box-shadow: 0 1px 6px rgba(15, 23, 42, 0.035) !important;
+}
+
+html.perf-smooth .soft-ios-search {
+  background: #ededf0 !important;
+  border-color: transparent !important;
+}
+
+html.perf-smooth .soft-ios-floating-back {
+  background: #ffffff !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid rgba(15, 23, 42, 0.06) !important;
+}

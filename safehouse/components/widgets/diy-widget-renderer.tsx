@@ -15,6 +15,7 @@ const CODE_WIDGET_BRIDGE_SOURCE = "ai-phone-diy-widget";
  *  管不进来——不禁掉的话长按组件文字会选中并呼出系统菜单，打断长按拖拽。
  *  需要可选文本的元素用 input/textarea/[contenteditable]/[data-selectable] 豁免。 */
 export const DIY_WIDGET_GUARD_STYLE = `<style>
+html, body { width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; background: transparent; }
 :root { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 input, textarea, [contenteditable], [data-selectable] {
   -webkit-user-select: auto;
@@ -35,12 +36,32 @@ function inlineJson(value: unknown): string {
 }
 
 function injectCodeWidgetBridge(html: string, widgetId: string, config: Record<string, unknown> | undefined): string {
+  // Resolve {{avatar1}} / {{image}} placeholders from widget.config.images at render time
+  // so template.htmlString stays clean and readable in the code editor.
+  let resolvedHtml = html;
+  const imgMap = config && typeof config.images === "object" && config.images !== null
+    ? (config.images as Record<string, unknown>)
+    : null;
+  if (imgMap) {
+    for (const [key, val] of Object.entries(imgMap)) {
+      if (typeof val === "string" && val.trim()) {
+        resolvedHtml = resolvedHtml.split(`{{${key}}}`).join(val);
+      }
+    }
+  }
   const bridge = `${DIY_WIDGET_GUARD_STYLE}<script>
 (function(){
   var SOURCE = ${inlineJson(CODE_WIDGET_BRIDGE_SOURCE)};
   var HOST_SOURCE = SOURCE + "-host";
   var widgetId = ${inlineJson(widgetId)};
   var initialConfig = ${inlineJson(config || {})};
+  var widgetStateMap = (initialConfig && typeof initialConfig.state === "object" && initialConfig.state) ? initialConfig.state : {};
+  if (!window.widget) {
+    window.widget = {
+      getState: function(k) { return Promise.resolve(widgetStateMap[k]); },
+      setState: function(k, v) { widgetStateMap[k] = v; return Promise.resolve(); }
+    };
+  }
   var MAX_IMAGE_DIMENSION = 1000;
   var INLINE_IMAGE_LIMIT = 1500000;
   var IMAGE_QUALITY = 0.86;
@@ -333,13 +354,13 @@ function injectCodeWidgetBridge(html: string, widgetId: string, config: Record<s
 })();
 <\/script>`;
 
-  if (/<head[\s>]/i.test(html)) {
-    return html.replace(/<head([^>]*)>/i, `<head$1>${bridge}`);
+  if (/<head[\s>]/i.test(resolvedHtml)) {
+    return resolvedHtml.replace(/<head([^>]*)>/i, `<head$1>${bridge}`);
   }
-  if (/<body[\s>]/i.test(html)) {
-    return html.replace(/<body([^>]*)>/i, `<body$1>${bridge}`);
+  if (/<body[\s>]/i.test(resolvedHtml)) {
+    return resolvedHtml.replace(/<body([^>]*)>/i, `<body$1>${bridge}`);
   }
-  return `${bridge}${html}`;
+  return `${bridge}${resolvedHtml}`;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

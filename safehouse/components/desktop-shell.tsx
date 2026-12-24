@@ -82,6 +82,7 @@ import {
   type DesktopPageKey,
 } from "@/lib/desktop-layout-storage";
 import { WidgetRenderer } from "@/components/widgets/widget-renderer";
+import { AdvancedWidgetCodeModal, WidgetQuickMenu } from "@/components/widgets/widget-quick-menu";
 import type { DIYWidgetTemplate } from "@/lib/widget-types";
 import { DebugPromptGate } from "@/components/debug-prompt-gate";
 import { QuickActionFloat } from "@/components/quick-action-float";
@@ -1214,6 +1215,12 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   // ── Edit mode (long-press drag) ──
   const [editMode, setEditMode] = useState(false);
   const [showWidgetPicker, setShowWidgetPicker] = useState(false);
+  const [widgetContextTarget, setWidgetContextTarget] = useState<{
+    widget: WidgetInstance;
+    anchor: { x: number; y: number };
+  } | null>(null);
+  const [editingCodeWidget, setEditingCodeWidget] = useState<WidgetInstance | null>(null);
+  const [diyRenderVersion, setDiyRenderVersion] = useState(0);
   const [diyTemplates, setDiyTemplates] = useState<DIYWidgetTemplate[]>([]);
 
   useEffect(() => {
@@ -3548,9 +3555,10 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       if (!data || typeof data !== "object") return;
       if (data.source !== "ai-phone-diy-widget" || data.type !== "longPress") return;
       if (typeof data.widgetId !== "string") return;
-      if (!widgetsRef.current.some((w) => w.id === data.widgetId)) return;
-      setEditMode(true);
+      const targetWidget = widgetsRef.current.find((w) => w.id === data.widgetId);
+      if (!targetWidget) return;
       try { navigator.vibrate?.(30); } catch { /* ignore */ }
+      setWidgetContextTarget({ widget: targetWidget, anchor: { x: 0, y: 1 } });
     }
     window.addEventListener("message", handleDiyLongPress);
     return () => window.removeEventListener("message", handleDiyLongPress);
@@ -4085,6 +4093,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
           "--status-bar-drop": `${draftTheme.statusBarDropPx ?? 0}px`
         } as React.CSSProperties}
         data-hide-top-bar={draftTheme.hideTopBar ? "1" : "0"}
+        data-borderless={draftTheme.hidePhoneBezel ? "1" : "0"}
       >
         {/* User's global custom CSS is injected via useEffect into document.head */}
         <div className="phone-case">
@@ -4096,7 +4105,11 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
               data-active-app={activeApp || ""}
               data-app={activeApp || ""}
               data-shadows={Number(draftTheme.cssOverrides["--desktop-global-shadow"] ?? (draftTheme.enableGlobalShadows ? "0.5" : "0")) > 0 ? "on" : "off"}
-              data-icon-effect={iconEffect}
+              data-icon-effect={draftTheme.iconTexture || iconEffect}
+              data-dock-style={draftTheme.dockStyle || "liquid-glass"}
+              data-show-app-names={draftTheme.showAppNames === false ? "0" : "1"}
+              data-folder-close-btn={draftTheme.folderCloseButton ? "1" : "0"}
+              data-has-icon-tint={draftTheme.desktopIconTint ? "1" : "0"}
               data-widget-effect={widgetEffect}
               data-glass-pass={glassPaintPass % 2}
               data-borders={draftTheme.enableGlobalBorder ? "on" : "off"}
@@ -4106,7 +4119,14 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                 "--custom-global-stroke": draftTheme.cssOverrides["--desktop-icon-stroke"] || "2.0",
                 "--desktop-outline-width": resolvedOutlineWidth,
                 "--desktop-outline-opacity": draftTheme.cssOverrides["--desktop-outline-opacity"] || "1",
-                "--desktop-shadow-strength": draftTheme.cssOverrides["--desktop-global-shadow"] ?? (draftTheme.enableGlobalShadows ? "0.5" : "0")
+                "--desktop-shadow-strength": draftTheme.cssOverrides["--desktop-global-shadow"] ?? (draftTheme.enableGlobalShadows ? "0.5" : "0"),
+                "--safehouse-icon-size": `${draftTheme.iconSize ?? 50}px`,
+                "--safehouse-icon-radius": `${draftTheme.iconTextureRadius ?? 16}px`,
+                "--safehouse-icon-opacity": String((draftTheme.iconTextureOpacity ?? 100) / 100),
+                "--safehouse-icon-shadow": String((draftTheme.iconTextureShadow ?? 50) / 100),
+                "--safehouse-label-color": draftTheme.desktopLabelColor || "#ffffff",
+                "--safehouse-icon-tint": draftTheme.desktopIconTint || "",
+                ...(draftTheme.uiScale && draftTheme.uiScale !== 100 ? { zoom: `${draftTheme.uiScale}%` } : {}),
               } as React.CSSProperties}
             >
               <div className="phone-wallpaper" style={wallpaperStyle} />
@@ -4421,9 +4441,14 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                               const wDragging = dragItem?.type === "widget" && dragItem.id === widget.id;
                               return (
                                 <div
-                                  key={widget.id}
+                                  key={`${widget.id}-${diyRenderVersion}`}
                                   className={wDragging ? "widget-drag-wrap dragging" : "widget-drag-wrap"}
                                   onPointerDownCapture={(e) => handleItemPointerDown(e, "widget", widget.id, pageKey)}
+                                  onContextMenu={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    setWidgetContextTarget({ widget, anchor: { x: e.clientX, y: e.clientY } });
+                                  }}
                                 >
                                   <WidgetRenderer widget={widget} onConfigChange={handleWidgetConfigChange} />
                                   {editMode && !wDragging && (
@@ -4925,6 +4950,28 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                   clone keeps theme variables + glass effect selectors
                   (.phone-shell[data-icon-effect] etc.); follows pointer via ref */}
               <div ref={ghostRef} className="drag-ghost" />
+
+              {widgetContextTarget ? (
+                <WidgetQuickMenu
+                  widget={widgetContextTarget.widget}
+                  anchor={widgetContextTarget.anchor}
+                  onClose={() => setWidgetContextTarget(null)}
+                  onEditContent={(w) => setEditingCodeWidget(w)}
+                  onChangeStyle={() => setShowWidgetPicker(true)}
+                  onEditHomeScreen={() => setEditMode(true)}
+                />
+              ) : null}
+
+              {editingCodeWidget ? (
+                <AdvancedWidgetCodeModal
+                  widget={editingCodeWidget}
+                  onClose={() => setEditingCodeWidget(null)}
+                  onSaved={(msg) => {
+                    setDiyRenderVersion((v) => v + 1);
+                    setNotice(msg);
+                  }}
+                />
+              ) : null}
             </div>
           </div>
         </div>

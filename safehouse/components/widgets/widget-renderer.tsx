@@ -11,6 +11,7 @@ import { getMascotState, activateMascot, subscribeMascot } from "@/lib/mascot-st
 import { getMascotSettingsSnapshot, resolveMascotImageRef, subscribeMascotSettings } from "@/lib/mascot-settings";
 import { loadDIYTemplates } from "@/lib/widget-storage";
 import { DIYWidgetRenderer } from "@/components/widgets/diy-widget-renderer";
+import { AnniversaryWidget } from "@/components/widgets/anniversary-widget";
 
 const DEFAULT_WHITE_IMAGE =
   'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="400" height="400" fill="transparent"/></svg>';
@@ -96,6 +97,8 @@ function WidgetContent({
       return <ClockWidget />;
     case "photo":
       return <PhotoWidget config={config} widgetId={widgetId} onConfigChange={onConfigChange} preview={preview} />;
+    case "anniversary":
+      return <AnniversaryWidget config={config} widgetId={widgetId} onConfigChange={onConfigChange} preview={preview} />;
     case "loveNote":
       return <LoveNoteWidget config={config} widgetId={widgetId} onConfigChange={onConfigChange} />;
     case "kaomoji":
