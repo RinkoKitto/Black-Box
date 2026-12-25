@@ -146,8 +146,6 @@
   border: none !important;
 }
 
-
-
 /* Preview mode: scaled-down widget inside manager.
    Renders the widget at full size then scales it down with CSS transform
    so all text, SVGs, and controls look exactly like the real home screen. */
@@ -615,355 +613,6 @@
 }
 
 /* ══════════════════════════════════════════
-   Widget Manager (Appearance → 桌面组件)
-   ══════════════════════════════════════════ */
-
-/* Page tabs */
-/* Real miniature desktop preview */
-.wm-preview {
-  display: flex;
-  justify-content: center;
-  padding: 2px 0 6px;
-}
-
-/* Outer metal mid-frame (matches .phone-case styling)
-   Scale: 0.512 of real phone (410×864 → 210×442) */
-.wm-phone-wrap {
-  width: 210px;
-  border-radius: 30px;
-  padding: 3px;
-  border: 0.5px solid rgba(0, 0, 0, 0.3);
-  background:
-    linear-gradient(175deg,
-      #a8adb2 0%,
-      #8a9096 6%,
-      #6a7078 16%,
-      #565c64 30%,
-      #7a8088 42%,
-      #9aa0a6 48%,
-      #6e747c 56%,
-      #585e66 68%,
-      #788088 80%,
-      #969ca4 90%,
-      #a0a6ac 100%);
-  box-shadow:
-    0 12px 28px rgba(60, 60, 60, 0.32),
-    0 4px 10px rgba(80, 80, 80, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.55),
-    inset 0 -0.5px 0 rgba(0, 0, 0, 0.25);
-}
-
-/* Inner black bezel (matches .phone-frame styling) */
-.wm-phone-case {
-  border-radius: 27px;
-  background: var(--c-home-card); padding: 2px;
-  box-shadow:
-    inset 0 0.5px 0 rgba(255, 255, 255, 0.03),
-    inset 0 -0.5px 0 rgba(255, 255, 255, 0.02);
-}
-
-.wm-phone-frame {
-  border-radius: 25px;
-  overflow: hidden;
-}
-
-.wm-home-preview {
-  --wm-slot: 34px;
-  --wm-gap-x: 10px;
-  --wm-gap-y: 2px;
-  border-radius: 25px;
-  background: var(--c-home-card); display: flex;
-  flex-direction: column;
-  padding: 6px;
-  height: 432px;
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-}
-
-.wm-home-preview::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(circle at 50% -8%, rgba(255, 255, 255, 0.36), transparent 42%),
-    linear-gradient(160deg, rgba(255, 255, 255, 0.11), transparent 46%),
-    radial-gradient(90% 70% at 18% 86%, rgba(245, 252, 248, 0.14), transparent 60%);
-  z-index: 1;
-  border-radius: inherit;
-}
-
-.wm-phone-wallpaper {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  background-repeat: no-repeat;
-  background-position: center;
-  background-size: cover;
-  border-radius: inherit;
-}
-
-.wm-home-preview>*:not(.wm-phone-wallpaper) {
-  position: relative;
-  z-index: 2;
-}
-
-.wm-home-statusbar {
-  height: 18px;
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  padding: 0 12px;
-  z-index: 4;
-  color: var(--c-home-text); font-family: -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif;
-}
-
-.wm-home-time {
-  font-size: calc(7.2px*var(--app-text-scale,1));
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  justify-self: start;
-  line-height: 1;
-}
-
-.wm-home-island {
-  width: 64px;
-  height: 18px;
-  border-radius: 10px;
-  background: var(--c-home-card); justify-self: center;
-}
-
-.wm-home-status-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 2.5px;
-  justify-self: end;
-}
-
-.wm-home-signal {
-  height: 6px;
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 0.7px;
-}
-
-.wm-home-signal i {
-  display: block;
-  width: 1.5px;
-  border-radius: 0.6px;
-  background: var(--c-home-card); }
-
-.wm-home-signal i:nth-child(1) {
-  height: 1.8px;
-}
-
-.wm-home-signal i:nth-child(2) {
-  height: 2.8px;
-}
-
-.wm-home-signal i:nth-child(3) {
-  height: 4px;
-}
-
-.wm-home-signal i:nth-child(4) {
-  height: 5.5px;
-}
-
-.wm-home-wifi {
-  width: 8px;
-  height: 6px;
-  color: var(--c-home-text); }
-
-.wm-home-battery {
-  width: 12px;
-  height: 5.5px;
-  border: 0.8px solid rgba(26, 26, 26, 0.85);
-  border-radius: 1.5px;
-  position: relative;
-  padding: 0.7px;
-  display: inline-flex;
-  align-items: stretch;
-}
-
-.wm-home-battery::after {
-  content: "";
-  position: absolute;
-  right: -1.8px;
-  top: 1.2px;
-  width: 1px;
-  height: 2.5px;
-  border-radius: 0 0.7px 0.7px 0;
-  background: rgba(26, 26, 26, 0.85);
-}
-
-.wm-home-battery-fill {
-  width: 70%;
-  border-radius: 0.7px;
-  background: var(--c-home-card); }
-
-.wm-preview-grid {
-  display: grid;
-  grid-template-columns: repeat(4, var(--wm-slot));
-  grid-template-rows: repeat(6, minmax(0, 1fr));
-  column-gap: var(--wm-gap-x);
-  row-gap: var(--wm-gap-y);
-  justify-content: center;
-  flex: 1 1 auto;
-  min-height: 0;
-  width: fit-content;
-  margin: 0 auto;
-  margin-top: 26px;
-  padding: 0 0 4px;
-}
-
-.wm-home-dock {
-  margin: 4px auto 18px;
-  width: calc((4 * var(--wm-slot)) + (3 * var(--wm-gap-x)) + 12px);
-  border-radius: 14px;
-  border: 0.5px solid rgba(255, 255, 255, 0.2);
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.012), rgba(255, 255, 255, 0.003));
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
-  box-shadow:
-    0 3px 9px rgba(0, 0, 0, 0.1),
-    inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
-  display: grid;
-  grid-template-columns: repeat(4, var(--wm-slot));
-  column-gap: var(--wm-gap-x);
-  justify-content: center;
-  padding: 5px 6px 3px;
-  flex-shrink: 0;
-}
-
-.wm-home-dock-item {
-  width: var(--wm-slot);
-  height: 32px;
-  display: grid;
-  place-items: center;
-}
-
-/* Preview icon (miniature real icon) */
-.wm-preview-icon {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 1px;
-  pointer-events: none;
-}
-
-.wm-preview-icon-box {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  border: none;
-  box-shadow: none;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  position: relative;
-  background: var(--c-desktop-icon-box, #ffffff);
-}
-
-.wm-preview-icon-skin {
-  position: absolute;
-  inset: 0;
-  background-size: cover;
-  background-position: center;
-  border-radius: inherit;
-}
-
-.wm-preview-icon-glyph {
-  width: 24px;
-  height: 24px;
-  color: var(--c-desktop-icon, #2f343b);
-  filter: none;
-}
-
-.wm-preview-icon-glyph-music {
-  transform: translateX(-2px);
-}
-
-.wm-preview-icon-label {
-  font-size: calc(5.4px*var(--app-text-scale,1));
-  color: var(--c-home-label);
-  text-shadow: 0 0.5px 1px rgba(20, 30, 26, 0.36);
-  letter-spacing: 0.01em;
-  line-height: 1.1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: var(--wm-slot);
-  text-align: center;
-}
-
-/* Preview widget wrapper — explicit size matching scaled widget */
-.wm-preview-widget {
-  --wm-widget-scale: 0.52;
-  position: relative;
-  cursor: pointer;
-  border-radius: 8px;
-  transition: outline 120ms ease;
-  overflow: hidden;
-  align-self: start;
-}
-
-/* Explicit dimensions: full-size * scale factor (0.52) */
-.wm-pw-1x4 {
-  width: 166px;
-  height: 32px;
-}
-
-.wm-pw-2x2 {
-  width: 77px;
-  height: 83px;
-}
-
-.wm-pw-2x4 {
-  width: 166px;
-  height: 83px;
-}
-
-.wm-pw-3x4 {
-  width: 166px;
-  height: 134px;
-}
-
-.wm-preview-widget:hover {
-  outline: 2px solid rgba(255, 255, 255, 0.4);
-  outline-offset: 1px;
-}
-
-.wm-preview-widget-delete {
-  outline: 2px solid rgba(220, 80, 80, 0.6);
-  outline-offset: 1px;
-}
-
-.wm-preview-delete-overlay {
-  position: absolute;
-  inset: 0;
-  background: rgba(220, 80, 80, 0.4);
-  border-radius: 6px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: calc(8.1px*var(--app-text-scale,1));
-  font-weight: 600;
-  color: #fff;
-  z-index: 5;
-}
-
-/* Ghost outline shown when hovering during placement */
-.wm-preview-ghost {
-  border: 2px solid rgba(120, 200, 160, 0.7);
-  border-radius: 8px;
-  background: rgba(120, 200, 160, 0.12);
-  pointer-events: none;
-  align-self: start;
-  z-index: 3;
-}
-
-/* ══════════════════════════════════════════
    11. Kaomoji Status Bar (1x4)
    ══════════════════════════════════════════ */
 .widget-glass:has(.wg-kaomoji) {
@@ -1070,33 +719,6 @@
   line-height: 1;
 }
 
-/* Empty cell for placement */
-.wm-preview-empty {
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  cursor: default;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-}
-
-.wm-preview-empty:disabled {
-  opacity: 0.3;
-}
-
-.wm-preview-empty:not(:disabled) {
-  cursor: pointer;
-}
-
-.wm-no-space {
-  margin: 0;
-  text-align: center;
-  font-size: calc(10.8px*var(--app-text-scale,1));
-  color: var(--c-danger);
-}
-
 /* Widget catalog */
 .wm-catalog {
   display: flex;
@@ -1117,18 +739,6 @@
   row-gap: 20px;
   column-gap: 24px;
   justify-content: center;
-}
-
-.wm-cat-size-2x4,
-.wm-cat-size-2x3,
-.wm-cat-size-1x4,
-.wm-cat-size-3x3,
-.wm-cat-size-3x4,
-.wm-cat-size-4x4 {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
 }
 
 .wm-cat-item {
@@ -1167,51 +777,6 @@
   top: auto;
   left: auto;
   transform: none;
-}
-
-.wm-cat-size-2x2 .widget-preview-mode {
-  width: 148px;
-  height: 160px;
-}
-
-.wm-cat-size-2x4 .widget-preview-mode {
-  width: 320px;
-  height: 160px;
-}
-
-.wm-cat-size-2x3 .widget-preview-mode {
-  width: 234px;
-  height: 160px;
-}
-
-.wm-cat-size-1x4 .widget-preview-mode {
-  width: 320px;
-  height: 58px;
-}
-
-.wm-cat-size-3x3 .widget-preview-mode {
-  width: 234px;
-  height: 258px;
-}
-
-.wm-cat-size-3x4 .widget-preview-mode {
-  width: 320px;
-  height: 258px;
-}
-
-.wm-cat-size-4x2 .widget-preview-mode {
-  width: 148px;
-  height: 356px;
-}
-
-.wm-cat-size-4x3 .widget-preview-mode {
-  width: 234px;
-  height: 356px;
-}
-
-.wm-cat-size-4x4 .widget-preview-mode {
-  width: 320px;
-  height: 356px;
 }
 
 /* ══════════════════════════════════════════
@@ -1579,7 +1144,6 @@
 .kwmp-btn-next svg { width: 20px; height: 20px; }
 .kwmp-btn-headphones svg { width: 18px; height: 18px; }
 
-
 /* ══════════════════════════════════════════
    System Menu Popup
    ══════════════════════════════════════════ */
@@ -1679,8 +1243,6 @@
   backdrop-filter: blur(22.01px) saturate(140%);
   -webkit-backdrop-filter: blur(22.01px) saturate(140%);
 }
-
-
 
 /* SVG 强行缩放补丁由于新画布的完美裁切，已经正式退役 */
 
@@ -1908,7 +1470,6 @@
 /* ══════════════════════════════════════════
    Global Overrides for Widgets (Shadows & Borders)
    ══════════════════════════════════════════ */
-
 
 /* ══════════════════════════════════════════
    Couple Chat Widget (2x4)
@@ -2303,8 +1864,6 @@
   /* give it the shadow here so it applies to the whole shape */
   filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.08));
 }
-
-
 
 .widget-glass.widget-freestyle::after, 
 .widget-glass.widget-freestyle::before {

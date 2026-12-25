@@ -5,17 +5,17 @@
 
 import { isReadingDiscussMessage, isSystemInstructionMessage, loadChatSessions, loadChatMessages, type ChatMessage } from "./chat-storage";
 import { buildGroupAdminBracketText } from "./group-admin";
-import { loadMomentPosts, loadMomentComments } from "./moments-storage";
+const getAllPosts = (): any[] => []; const loadMomentPosts = (): any[] => [];  const loadMomentComments = (..._a: any[]): any[] => [];
 import { loadCharacters } from "./character-storage";
 import { resolveUserIdentity } from "./settings-storage";
 import { loadMemoryConfig } from "./memory-storage";
 import type { MemoryConfig } from "./memory-types";
 import { estimateTokens } from "./token-counter";
-import { buildTwoLevelMomentThreads } from "./moments-comment-threading";
+const buildTwoLevelMomentThreads = (..._a: any[]): any[] => [];
 import { formatXiaohongshuShareForPrompt } from "./chat-share";
 import { stripStateAndInnerForPrompt } from "./prompt-sanitizer";
 import { renderUserNameMacro } from "./user-macro";
-import { loadChatOfflineProjectionEntries } from "./chat-offline-storage";
+const loadChatOfflineProjectionEntries = (..._a: any[]): any[] => [];
 import {
     canCharacterSeeMomentPost,
     getVisibleMomentCommentsForCharacter,

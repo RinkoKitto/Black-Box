@@ -342,7 +342,6 @@
   padding-bottom: var(--home-grid-bottom-trim);
 }
 
-
 /* Explicit grid mode (used when widgets present) */
 .icon-grid-explicit {
   padding-bottom: var(--home-grid-bottom-trim);
@@ -549,7 +548,6 @@
   background-size: cover;
   background-position: center;
 }
-
 
 .icon-glyph {
   width: 28px;
@@ -998,7 +996,6 @@
   /* hide instantly so it doesn't bleed through transparent app during fade-in */
 }
 
-
 /* ── Notice toast ── */
 
 .phone-shell-notice {
@@ -1178,11 +1175,6 @@ html.phone-shell-mobile .splash-shell-wrap {
 html.phone-shell-mobile .splash-shell-wrap .phone-case,
 html.phone-shell-mobile .splash-shell-wrap .phone-frame {
   width: var(--phone-screen-width);
-}
-
-.settings-main-menu,
-.appearance-main-menu {
-  padding-bottom: calc(var(--safe-area-bottom, 0px) + 28px);
 }
 
 /* ══════════════════════════════════════════
@@ -1461,7 +1453,6 @@ html.phone-shell-mobile .splash-shell-wrap .phone-frame {
   background: color-mix(in srgb, var(--c-home-label, #ffffff) 85%, transparent);
 }
 
-
 /* ═══════════════════════════════════════════════════════════════
    Safehouse Appearance Extensions (Dock, Icon Texture, Labels)
    ═══════════════════════════════════════════════════════════════ */
@@ -1602,7 +1593,6 @@ html.phone-shell-mobile .splash-shell-wrap .phone-frame {
 .phone-shell[data-dock-style="white-pill"] .dock:not([data-skinned])::after {
   display: none !important;
 }
-
 
 /* ═══════════════════════════════════════════════════════════════
    5. 无边框 App 模式（铺满整个窗口，隐藏仿真手机金属框与黑边）

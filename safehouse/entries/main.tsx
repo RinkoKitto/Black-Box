@@ -6,7 +6,6 @@ import { createRoot } from "react-dom/client";
 import { installWriteFlushListeners } from "@/lib/pending-writes";
 import { installShellLayoutMode } from "@/lib/shell-layout-mode";
 import { migrateLegacyLocalStorageKeys } from "@/lib/legacy-brand-migration";
-import { ChatPluginBootstrap } from "@/components/chat-plugin-bootstrap";
 import { ChatReasoningVisibilityController } from "@/components/chat-reasoning-visibility-controller";
 import { PWAManifestInjector } from "@/components/pwa-manifest-injector";
 import { MainApp } from "@/components/main-app";
@@ -25,7 +24,6 @@ installShellLayoutMode();
 createRoot(document.getElementById("root")!).render(
     <>
         <PWAManifestInjector />
-        <ChatPluginBootstrap />
         <ChatReasoningVisibilityController />
         <MainApp />
     </>,

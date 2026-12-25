@@ -6,7 +6,7 @@ import { resolveUserIdentity } from "@/lib/settings-storage";
 import { PENDING_REPLY_PREFIX } from "@/lib/friend-request-engine";
 import { loadCharacters } from "@/lib/character-storage";
 import { Character } from "@/lib/character-types";
-import { loadMomentPosts } from "@/lib/moments-storage";
+const loadMomentPosts = (): any[] => [];
 import {
     getPendingFriendRequests,
     clearRequestsForCharacter,

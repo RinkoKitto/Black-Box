@@ -1,8 +1,8 @@
 import { saveChatImageToIndexedDB } from "./chat-asset-storage";
 import { syncChatGeneratedImagePromptText, updateChatMessage, type ChatMessage } from "./chat-storage";
 import { generatedImageFilename, generateImageFromConfiguredApi } from "./image-generation-service";
-import { updateMomentPost } from "./moments-storage";
-import type { MomentPost } from "./moments-types";
+const getAllPosts = (): any[] => []; const updateMomentPost = (..._a: any[]): any => false; const getPostById = (_id: string): any => null;
+type MomentPost = Record<string, any>;
 
 function errorToMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);

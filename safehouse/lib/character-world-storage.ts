@@ -2,7 +2,7 @@ import { loadCharacters } from "./character-storage";
 import { loadChatContacts } from "./chat-storage";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
 import type { Character } from "./character-types";
-import type { MomentComment, MomentLike, MomentPost } from "./moments-types";
+type MomentComment = Record<string, any>; type MomentLike = Record<string, any>; type MomentPost = Record<string, any>;
 
 const CHARACTER_WORLDS_KEY = "ai_phone_character_worlds_v1";
 export const CHARACTER_WORLDS_UPDATED_EVENT = "character-worlds-updated";

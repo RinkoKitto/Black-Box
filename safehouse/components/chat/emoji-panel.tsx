@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { loadStickerPacksForCharacters, resolvePackStickerMap, type StickerPack } from "@/lib/custom-sticker-storage";
-import { BUILTIN_SCREEN_EFFECTS, loadBuiltinScreenEffectSettings } from "@/lib/chat-screen-effects";
+const loadChatScreenEffectRules = (): any[] => []; const CHAT_SCREEN_EFFECTS_UPDATED_EVENT = "chat-screen-effects-updated"; const getChatScreenEffectSummary = (..._a: any[]) => ""; const loadBuiltinScreenEffectSettings = (): Record<string, any> => ({}); const BUILTIN_SCREEN_EFFECTS: any[] = [];
 
 // ── Emoji categories ─────────────────────────────
 

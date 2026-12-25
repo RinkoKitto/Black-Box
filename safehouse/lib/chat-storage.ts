@@ -10,7 +10,7 @@ import {
 import { resolveUserIdentity } from "./settings-storage";
 import { loadCharacters, saveCharacters } from "./character-storage";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
-import { emitChatPluginEvent, runChatPluginTransformSync } from "./chat-plugin-hooks";
+const emitChatPluginEvent = (..._a: any[]) => {}; const runChatPluginTransformSync = <T,>(_e: string, v: T, ..._a: any[]): T => v;
 import { recordUserInteraction } from "./character-tier";
 import { parseAIResponse } from "./rich-message-parser";
 import { extractTextToolDirectiveText } from "./text-tool-protocol";

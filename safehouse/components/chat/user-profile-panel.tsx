@@ -21,21 +21,21 @@ import { PageShell } from "@/components/ui/page-shell";
 import { CHAT_APP_CSS_EXAMPLE } from "@/lib/css-examples";
 import { Toggle } from "@/components/ui/form";
 import { StickerManager } from "./sticker-manager";
-import { ChatPluginManager } from "./chat-plugin-manager";
-import { ChatPluginPageBoundary } from "./chat-plugin-page-boundary";
+const ChatPluginManager = (_p: any) => null;
+const ChatPluginPageBoundary = ({ children }: any) => <>{children}</>;
 import { GlobalChatInfoSettings } from "./global-chat-info-settings";
-import { WalletPanel } from "./wallet-panel";
-import { loadMomentsConfig, saveMomentsConfig, DEFAULT_MOMENTS_CONFIG, type MomentsInteractionConfig, getAllPosts } from "@/lib/moments-storage";
+const WalletPanel = (_p: any) => null;
+const loadMomentsConfig = (): any => ({}); const saveMomentsConfig = (..._a: any[]) => {}; const getAllPosts = (): any[] => []; type MomentsInteractionConfig = Record<string, any>; const DEFAULT_MOMENTS_CONFIG: any = { enabled: false, intervalMinutes: 60, maxDailyPosts: 3, autoReply: false, npcReactions: false };
 import { loadChatContacts } from "@/lib/chat-storage";
 import { loadCharacters } from "@/lib/character-storage";
-import { triggerImmediatePost } from "@/lib/moments-engine";
+const triggerImmediatePost = async (..._a: any[]) => false;
 import type { Character } from "@/lib/character-types";
 import { requestNotificationPermission } from "@/lib/browser-notification";
 import { loadTimedWakeSchedules, makeTimedWakeId, removeTimedWakeSchedule, saveTimedWakeSchedule, type TimedWakeSchedule } from "@/lib/timed-wake-storage";
 import { IDLE_RECONNECT_MAX_CONSECUTIVE, isRandomIdleInterval, loadIdleReconnectRules, removeIdleReconnectRule, upsertIdleReconnectRule, type IdleReconnectRule } from "@/lib/idle-reconnect-storage";
 import { addChatContact, createOrGetSession } from "@/lib/chat-storage";
 import { kvGet, kvSet, kvRemove } from "@/lib/kv-db";
-import { formatWalletAmount, getWalletBalance, loadWalletState, WALLET_UPDATED_EVENT } from "@/lib/wallet-storage";
+const loadWalletState = (): any => ({ balance: 0, transactions: [] }); const formatWalletCurrency = (v: number) => `¥${Number(v || 0).toFixed(2)}`; const WALLET_UPDATED_EVENT = "wallet-updated"; const formatWalletAmount = (v: number) => `¥${Number(v || 0).toFixed(2)}`; const getWalletBalance = (..._a: any[]) => 0;
 import { ChatFallbackAvatar } from "./chat-fallback-avatar";
 import {
     Loader2,

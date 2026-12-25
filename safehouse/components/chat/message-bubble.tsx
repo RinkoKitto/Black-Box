@@ -8,7 +8,7 @@ import { ChatMessage, createOrGetSession, loadChatAppSettings, resolveMeetingInv
 import { resolveContactCard } from "@/lib/contact-card";
 import { loadCharacters } from "@/lib/character-storage";
 import { CHAT_OPEN_SESSION_EVENT, dispatchOpenAddContact } from "@/lib/chat-notification-events";
-import { ContactCardGenerateFlow } from "@/components/chat/contact-card-generate-flow";
+const ContactCardGenerateFlow = (_p: any) => null; const canGenerateContactCardCharacter = () => false;
 import { MediaPreviewOverlay } from "@/components/chat/media-preview-overlay";
 import { findStickerByName } from "@/lib/sticker-data";
 import { splitBilingualText } from "@/lib/bilingual-text";
@@ -21,11 +21,11 @@ import { createPortal } from "react-dom";
 import { Blocks, Maximize2, ReceiptText } from "lucide-react";
 import { retryChatGeneratedImage } from "@/lib/generated-image-retry";
 import { GeneratedImageErrorDialog } from "./generated-image-error-dialog";
-import { ScanPayCard } from "@/components/chat/scan-pay-card";
-import { payWithWalletBalance } from "@/lib/wallet-storage";
-import { ChatPluginSlot } from "@/components/chat/chat-plugin-slot";
+const ScanPayCard = (_p: any) => null;
+const payWithWalletBalance = (..._a: any[]): any => ({ ok: true, transaction: null, error: "" });
+const ChatPluginSlot = (_p: any) => null;
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
-import { CHAT_PLUGIN_SLOTS_CHANGED_EVENT, getChatPluginRuntime } from "@/lib/chat-plugin-runtime";
+const CHAT_PLUGIN_SLOTS_CHANGED_EVENT = "chat-plugin-slots-changed"; const getChatPluginRuntime = (): any => ({ getSlots: () => [], getMessageBadges: () => [] });
 import { anchorGeneratedCss, isHostDocumentHtml, scopeGeneratedCss } from "@/lib/css-scoper";
 
 interface MessageBubbleProps {

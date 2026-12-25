@@ -7,7 +7,6 @@ import { ArrowRight } from "lucide-react";
 import { MediaMaintenanceScheduler } from "@/components/media-maintenance-scheduler";
 import { DesktopShell } from "./desktop-shell";
 
-import { SplashAnimation } from "./splash-animation";
 import {
   BOOT_SPLASH_PREVIEW_EVENT,
   getBootSplashStyle,
@@ -47,22 +46,7 @@ function SplashScreen({
         <div className="phone-case">
           <div className="phone-frame">
             <div className="phone-shell splash-phone-screen">
-              {style === "classic" ? (
-                <>
-                  <SplashAnimation />
-                  <button
-                    type="button"
-                    className={ready ? "splash-enter-button splash-enter-button-show" : "splash-enter-button"}
-                    onClick={onEnter}
-                    disabled={!ready}
-                    aria-label="Enter"
-                  >
-                    <ArrowRight size={18} strokeWidth={1.8} />
-                  </button>
-                </>
-              ) : (
-                <SafehouseBootSplash ready={ready} onDone={onEnter} />
-              )}
+              <SafehouseBootSplash ready={ready} onDone={onEnter} />
             </div>
           </div>
         </div>

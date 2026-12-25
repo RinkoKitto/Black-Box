@@ -7,9 +7,9 @@ import type { ApiConfig, PresetConfig, RegexConfig } from "./settings-types";
 import { loadCharacters } from "./character-storage";
 import type { Character } from "./character-types";
 import { buildGroupMoneyHint } from "./character-currency";
-import { buildScreenEffectPromptHint } from "./chat-screen-effects";
-import { runChatPluginTransform } from "./chat-plugin-hooks";
-import { buildChatPluginPromptFragments } from "./chat-plugin-storage";
+const buildScreenEffectPromptHint = () => ""; const matchChatScreenEffectRule = (..._a: any[]) => null;
+const emitChatPluginEvent = (..._a: any[]) => {}; const runChatPluginTransform = async <T,>(_e: string, v: T, ..._a: any[]): Promise<T> => v; const runChatPluginTransformSync = <T,>(_e: string, v: T, ..._a: any[]): T => v;
+const getEnabledChatPlugins = (): any[] => []; const loadEnabledChatPlugins = (): any[] => []; const loadChatPlugins = (): any[] => []; type ParsedOfflineResponse = any; const buildChatPluginPromptFragments = (..._a: any[]): any => ({ systemBlocks: [], richMediaHint: "" }); const parseOfflineResponse = (..._a: any[]): any => ({ text: "", narrative: "", dialogue: "" });
 import {
     sendLLMRequest,
     sendLLMToolRequest,
@@ -78,7 +78,7 @@ import { formatToolsForPrompt, formatGroupToolsForPrompt, formatToolSchema } fro
 import { parseToolCalls, parseToolFetches, executeToolCalls, formatToolResults, type ToolCall } from "./tool-executor";
 import { stripStateAndInnerForPrompt } from "./prompt-sanitizer";
 import { buildGroupRosterMacro } from "./group-admin";
-import { parseOfflineResponse, type ParsedOfflineResponse } from "./chat-offline-storage";
+const loadChatOfflineTurns = (..._a: any[]): any[] => [];
 import { buildProviderRequest, nativeToolProtocolForConfig, toLlmRequestMessages, type LlmRequestMessage, type LlmToolCall } from "./llm-provider-adapter";
 import type { DebugPromptSnapshot } from "./debug-store";
 import { throwIfAborted } from "./abort-utils";

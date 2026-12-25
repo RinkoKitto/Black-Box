@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback } from "react";
-import { CallSttWarningDialog, hideCallSttWarningPermanently, isCallSttWarningHidden } from "./call-stt-warning-dialog";
+const CallSttWarningDialog = (_p: any) => null; const hideCallSttWarningPermanently = () => {}; const isCallSttWarningHidden = () => true;
 import { isAndroidBrowser } from "./voice-input-platform";
 import { ensureMicrophonePermission } from "@/lib/media-permissions";
 

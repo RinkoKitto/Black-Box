@@ -233,7 +233,6 @@
     position: relative;
 }
 
-
 .music-song-cover-placeholder {
     color: var(--c-music-accent);
 }
@@ -249,7 +248,6 @@
     border-radius: 8px;
 }
 
-
 .music-song-title {
     font-size: calc(12.6px*var(--app-text-scale,1));
     letter-spacing: 0.2px;
@@ -258,7 +256,6 @@
 .music-song[data-playing] .music-song-title {
     color: var(--c-music-accent);
 }
-
 
 .music-song-duration {
     font-size: calc(9.9px*var(--app-text-scale,1));
@@ -527,7 +524,6 @@
     animation: music-vinyl-spin 8s linear infinite;
 }
 
-
 /* Now-bar cover placeholder (no cover art) */
 .music-now-bar-cover-placeholder {
     width: 100%;
@@ -537,11 +533,9 @@
     justify-content: center;
 }
 
-
 .music-now-bar-title {
     font-size: calc(11.7px*var(--app-text-scale,1));
 }
-
 
 .music-now-bar-controls {
     display: flex;
@@ -569,7 +563,6 @@
 .music-app::after {
     display: none;
 }
-
 
 /* ══════════════════════════════════════════════════════
    Full-Screen Player — Premium vinyl + lyrics experience
@@ -636,7 +629,6 @@
     font-size: calc(13.5px*var(--app-text-scale,1));
     font-weight: 500;
 }
-
 
 .music-player-lyrics-toggle {
     width: 36px;
@@ -868,7 +860,6 @@
     box-shadow: 0 1px 3px var(--c-music-accent-dim);
 }
 
-
 /* ── Lyrics View ── */
 .music-player-lyrics {
     width: 100%;
@@ -1063,7 +1054,6 @@
     background: var(--c-music-surface-solid);
 }
 
-
 /* ══════════════════════════════════════════════════
    Floating Widget — Rounded Rectangle Glassmorphism Player
    ══════════════════════════════════════════════════ */
@@ -1183,7 +1173,6 @@
     z-index: 2;
 }
 
-
 .music-float-cover-placeholder {
     width: 100%;
     height: 100%;
@@ -1218,7 +1207,6 @@
     letter-spacing: 0.3px;
 }
 
-
 /* ── Controls Area ── */
 .music-float-controls {
     display: flex;
@@ -1249,8 +1237,6 @@
 .music-float-btn-play {
     color: var(--c-music-accent);
 }
-
-
 
 /* ══════════════════════════════════
    Animations
@@ -1331,7 +1317,6 @@
     animation: music-fade-in 0.4s var(--ease-out) both;
 }
 
-
 /* ══════════════════════════════════════════
    Search Tab
    ══════════════════════════════════════════ */
@@ -1398,7 +1383,6 @@
         transform: rotate(360deg);
     }
 }
-
 
 /* ══════════════════════════════════════════
    Playlists Tab
@@ -1480,7 +1464,6 @@
     overflow: hidden;
     background: var(--c-music-accent-dim);
 }
-
 
 .music-playlist-count {
     position: absolute;
@@ -3079,40 +3062,6 @@
     padding-top: 2px;
 }
 
-.mp-song {
-    font-size: calc(17px*var(--app-text-scale,1));
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    color: var(--c-music-text);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.mp-song[data-glow] {
-    color: #fff;
-    text-shadow: 0 0 12px rgba(220, 235, 255, 0.75), 0 0 32px rgba(160, 195, 255, 0.4);
-}
-
-.mp-artist {
-    background: none;
-    border: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    max-width: 100%;
-    color: var(--c-music-accent);
-    font-size: calc(11.7px*var(--app-text-scale,1));
-    font-family: inherit;
-    margin-top: 3px;
-    padding: 0;
-    cursor: pointer;
-}
-
-.mp-artist:active {
-    opacity: 0.7;
-}
-
 .mp-top-actions {
     display: flex;
     gap: 2px;
@@ -3263,51 +3212,6 @@
     }
 }
 
-/* Waveform progress */
-.mp-progress-area {
-    position: relative;
-    z-index: 1;
-    padding: 0 24px;
-    flex-shrink: 0;
-}
-
-.mp-wave {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    height: 36px;
-    cursor: pointer;
-    touch-action: none;
-}
-
-.mp-wave i {
-    flex: 1;
-    min-width: 2px;
-    border-radius: 1px;
-    background: rgba(190, 212, 250, 0.18);
-    transition: background 0.2s;
-    display: block;
-}
-
-.mp-wave i[data-lit] {
-    background: rgba(240, 248, 255, 0.85);
-    box-shadow: 0 0 6px rgba(200, 224, 255, 0.7);
-}
-
-.mp-wave i[data-head] {
-    background: #fff;
-    box-shadow: 0 0 10px rgba(230, 242, 255, 0.95), 0 0 20px rgba(160, 195, 255, 0.7);
-}
-
-.mp-times {
-    display: flex;
-    justify-content: space-between;
-    font-size: calc(9.9px*var(--app-text-scale,1));
-    color: var(--c-music-accent);
-    font-variant-numeric: tabular-nums;
-    padding-top: 2px;
-}
-
 /* Controls */
 .mp-controls {
     position: relative;
@@ -3353,45 +3257,6 @@
     transform: scale(0.94);
     color: #10131c;
     background: #fff;
-}
-
-/* Social row */
-.mp-social {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    justify-content: center;
-    gap: 14px;
-    padding: 12px 16px calc(26px + env(safe-area-inset-bottom, 0px));
-    flex-shrink: 0;
-}
-
-.mp-social-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 36px;
-    padding: 0 16px;
-    border-radius: 999px;
-    border: 1px solid var(--c-music-surface-solid);
-    background: var(--c-music-surface);
-    color: var(--c-music-text);
-    font-size: calc(10.8px*var(--app-text-scale,1));
-    font-family: inherit;
-    cursor: pointer;
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    font-variant-numeric: tabular-nums;
-    transition: transform 0.15s;
-}
-
-.mp-social-btn:active {
-    transform: scale(0.95);
-}
-
-.mp-social-btn[data-liked] {
-    color: var(--c-music-liked);
-    border-color: rgba(255, 84, 104, 0.4);
 }
 
 /* ══════════════════════════════════════════
@@ -4579,7 +4444,6 @@
     background: var(--c-music-primary-dim);
 }
 
-
 /* ═══════════════════════════════════════════════════════
    默认背景改黑灰中性系 — 清除残留的蓝色调
    ═══════════════════════════════════════════════════════ */
@@ -4986,7 +4850,6 @@
     font-size: calc(9px*var(--app-text-scale,1));
     color: color-mix(in srgb, var(--c-music-text) 55%, transparent);
 }
-
 
 /* ==========================================================================
    Safehouse · 仿网易云水波涟漪质感（顶栏粉金SVIP + 柔红双头像 + 3层水波涟漪黑胶）

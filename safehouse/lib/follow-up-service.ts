@@ -56,7 +56,7 @@ import { clockForCalendarOwner, loadCalendarWeekPlan } from "./calendar-storage"
 import { timeToMinutes } from "./calendar-utils";
 import { getSystemTimeZone, getZonedClock, normalizeTimeZone, zonedDateTimeToEpoch } from "./character-time";
 import { loadDailyWorldPlan, saveDailyWorldPlan } from "./daily-world-storage";
-import { triggerImmediatePost } from "./moments-engine";
+const triggerImmediatePost = async (..._a: any[]) => false;
 
 const INTERACTION_PROPAGATION_INTERVAL_MS = 60_000;
 const INTERACTION_PROPAGATION_GRACE_MS = 5 * 60_000;

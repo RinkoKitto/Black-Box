@@ -5,21 +5,15 @@ import { getDebugChatState, getDebugPromptSnapshot, subscribeDebugChatState, sub
 import { previewPromptRequestSnapshot, ChatEngineError } from "@/lib/chat-engine";
 import { previewGroupPromptRequestSnapshot } from "@/lib/group-chat-engine";
 import { FileText, X } from "lucide-react";
-import {
-    previewMomentsPostPrompt,
-    previewMomentsCommentPrompt,
-    previewMomentsNPCPrompt,
-    previewMomentsReplyPrompt,
-    type MomentsPreviewResult,
-} from "@/lib/moments-engine";
+type MomentsPreviewResult = { messages: any[]; totalChars: number; estimatedTokens: number; characterName?: string; model?: string; presetName?: string }; const previewMomentsPromptPayload = async (..._a: any[]): Promise<MomentsPreviewResult> => ({ messages: [], totalChars: 0, estimatedTokens: 0 }); const previewMomentsPostPrompt = previewMomentsPromptPayload; const previewMomentsCommentPrompt = previewMomentsPromptPayload; const previewMomentsNPCPrompt = previewMomentsPromptPayload; const previewMomentsReplyPrompt = previewMomentsPromptPayload;
 import { previewCalendarPromptPayload } from "@/lib/calendar-engine";
 import { loadChatContacts, loadChatMessages, loadChatSessions, type ChatSession } from "@/lib/chat-storage";
 import { loadCharacters } from "@/lib/character-storage";
-import { getAllPosts } from "@/lib/moments-storage";
+const getAllPosts = (): any[] => [];
 import type { LLMMessage } from "@/lib/llm-prompt-assembler";
 import { getWeekStartIso } from "@/lib/calendar-utils";
-import { loadChatOfflineTurns } from "@/lib/chat-offline-storage";
-import { buildOfflinePromptHistory } from "@/lib/offline-prompt-builder";
+const loadChatOfflineTurns = (_id: string): any[] => [];
+const buildOfflinePromptHistory = (..._a: any[]): any[] => [];
 import { EXTRA_PROMPT_APPS, type ExtraPromptAppId } from "@/components/debug-prompt-registry";
 const hydrateReadingStorage = async () => {}; const loadBooks = (): any[] => []; const loadChapters = async (_id: string): Promise<any[]> => []; const loadAnnotations = async (_b: string, _c: number): Promise<any[]> => [];
 const previewReadingAnnotationPrompt = async (..._args: any[]): Promise<any> => ({ messages: [], totalChars: 0, estimatedTokens: 0 }); const previewReadingDiscussPrompt = previewReadingAnnotationPrompt;

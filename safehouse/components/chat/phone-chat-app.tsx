@@ -3,7 +3,6 @@
 import { memo, useState, useEffect, useRef } from "react";
 import { ChatMessageList } from "./chat-message-list";
 import { ChatContactsList } from "./chat-contacts-list";
-import { MomentsFeed } from "./moments-feed";
 import { ChatRoom } from "./chat-room";
 import { UserProfilePanel } from "./user-profile-panel";
 import { MessageCircle, Users, Aperture, UserRound } from "lucide-react";
@@ -263,7 +262,7 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
                         }}
                     />
                 )}
-                {activeTab === "feeds" && <MomentsFeed onCloseApp={onClose} />}
+                {activeTab === "feeds" && <div style={{ padding: 24, textAlign: "center", opacity: 0.6 }}>朋友圈模块已移除，等待后续以通用底座重构。</div>}
                 {activeTab === "me" && <UserProfilePanel onClose={() => setActiveTab("messages")} />}
             </div>
 

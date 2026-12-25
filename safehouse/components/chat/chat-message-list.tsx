@@ -14,7 +14,7 @@ import { PageShell } from "@/components/ui/page-shell";
 import { GroupCreateModal } from "./group-create-modal";
 import { Toggle } from "@/components/ui/form";
 import { formatChatUiTime } from "@/lib/chat-time";
-import { getChatOfflineTurnPreview, getLastChatOfflineTurn } from "@/lib/chat-offline-storage";
+const getChatOfflineTurnPreview = (_t: any) => ""; const getLastChatOfflineTurn = (_id: string): any => null;
 import {
     dismissMergeSignatures,
     findPromptableDuplicateSessionGroups,

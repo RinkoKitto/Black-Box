@@ -18,7 +18,7 @@ import { EmojiPanel, StickerPanel } from "./emoji-panel";
 import { StickerSearchSuggest } from "./sticker-search-suggest";
 import { StateValuesPanel } from "./state-values-panel";
 import { generateChatCompletion, generateOfflineChatCompletion, flattenCompletionResult, ChatEngineError } from "@/lib/chat-engine";
-import { formatOfflineTurnXml as formatOfflineTurnXmlShared, buildOfflinePromptHistory as buildOfflinePromptHistoryShared } from "@/lib/offline-prompt-builder";
+const buildOfflinePromptHistory = (..._a: any[]): any[] => []; const buildOfflinePromptHistoryShared = (..._a: any[]): any[] => []; const formatOfflineTurnXmlShared = (..._a: any[]) => ""; const parseOfflineResponse = (..._a: any[]): any => ({ text: "", narrative: "", dialogue: "" });
 import { getStatusRegionConfig, isCustomStatusRegionActive, STATUS_REGION_UPDATED_EVENT } from "@/lib/chat-status-region";
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { sendBrowserNotification } from "@/lib/browser-notification";
@@ -66,15 +66,15 @@ const CustomAppRunner = (_props: Record<string, unknown>) => null;
 const CustomAppForegroundBoundary = ({ children }: { children?: React.ReactNode; [k: string]: unknown }) => <>{children}</>;
 
 import { ChatSettingsPanel } from "./chat-settings-panel";
-import { VoiceCallScreen } from "./voice-call-screen";
-import { VideoCallScreen } from "./video-call-screen";
-import { GroupCallScreen } from "./group-call-screen";
-import { TransferTargetModal } from "./transfer-target-modal";
-import { GiftPickerModal } from "./gift-picker-modal";
+const VoiceCallScreen = (_p: any) => null;
+const VideoCallScreen = (_p: any) => null;
+const GroupCallScreen = (_p: any) => null;
+const TransferTargetModal = (_p: any) => null;
+type ShoppingGiftCandidate = Record<string, any>; const GiftPickerModal = (_p: any) => null;
 import { ConfirmDialog } from "@/components/ui/modal";
 import { loadBindingConfig, loadPresets, loadRegexes, resolveBinding, resolveUserIdentity, USER_IDENTITIES_UPDATED_EVENT } from "@/lib/settings-storage";
 import { generateGroupChatCompletion, generateGroupOfflineChatCompletion, parseGroupChatResponse, buildEditableGroupRoundText } from "@/lib/group-chat-engine";
-import { appendChatOfflineTurn, deleteChatOfflineTurn, deleteChatOfflineTurnsFrom, loadChatOfflineTurns, parseOfflineResponse, saveChatOfflineTurns, updateChatOfflineTurn, type ChatOfflineTurn } from "@/lib/chat-offline-storage";
+type ChatOfflineTurn = Record<string, any>; const loadChatOfflineTurns = (_id: string): any[] => []; const saveChatOfflineTurns = (..._a: any[]) => {}; const appendChatOfflineTurn = (..._a: any[]): any => null; const clearChatOfflineTurns = (_id: string) => {}; const deleteChatOfflineTurn = (..._a: any[]): any => []; const deleteChatOfflineTurnsFrom = (..._a: any[]): any => []; const updateChatOfflineTurn = (..._a: any[]): any => null;
 import { applyDisplayRegex, applyEditRegex } from "@/lib/llm-prompt-assembler";
 import { scheduleFollowUp, cancelFollowUp, cancelBackgroundGeneration, isBackgroundReplyGenerating } from "@/lib/follow-up-service";
 import { useKeyboardDismissAutoSend } from "@/components/chat/use-keyboard-dismiss-auto-send";
@@ -94,8 +94,7 @@ import { kvGet, kvSet, kvRemove } from "@/lib/kv-db";
 import {
     setGenerationLock, clearGenerationLock, hasActiveGenerationLock,
 } from "@/lib/chat-generation-lock";
-import { creditWalletBalance, payWithWalletBalance } from "@/lib/wallet-storage";
-import type { ShoppingGiftCandidate } from "./gift-picker-modal";
+const creditWalletBalance = (..._a: any[]): any => ({ ok: true, transaction: null, error: "" }); const payWithWalletBalance = (..._a: any[]): any => ({ ok: true, transaction: null, error: "" });
 import type { RegexConfig } from "@/lib/settings-types";
 import { MacroEngine } from "@/lib/macro-engine";
 import {
@@ -105,19 +104,14 @@ import {
 } from "@/lib/generated-image-retry";
 import { scrollElementWithinContainer } from "@/lib/dom-scroll";
 import { ChatFallbackAvatar } from "./chat-fallback-avatar";
-import { ChatScreenEffectOverlay, type ActiveScreenEffect } from "./chat-screen-effect";
-import {
-    formatChatDiceResultMessage,
-    isDiceOnlyMessage,
-    matchChatScreenEffectRule,
-    rollChatDiceFace,
-} from "@/lib/chat-screen-effects";
+type ActiveScreenEffect = Record<string, any>; const ChatScreenEffectOverlay = (_p: any) => null;
+const formatChatDiceResultMessage = (..._a: any[]) => ""; const isDiceOnlyMessage = (..._a: any[]) => false; const matchChatScreenEffectRule = (..._a: any[]): any => null; const rollChatDiceFace = () => 1;
 import { abortableDelay, throwIfAborted } from "@/lib/abort-utils";
 import { GROUP_SELF_KEY, canGroupAdminAct, applyGroupAdminAction, buildGroupAdminNoticeText, getGroupMemberDisplayName, getGroupMuteRemainingMs, getGroupRole, isGroupMuted, formatMuteRemainingLabel, resolveGroupMemberKeyByName, type GroupAdminAction } from "@/lib/group-admin";
 import { extractTextToolDirectiveText } from "@/lib/text-tool-protocol";
-import { emitChatPluginEvent, getChatPluginHookBus, runChatPluginTransform } from "@/lib/chat-plugin-hooks";
-import { CHAT_PLUGIN_TOAST_EVENT, getChatPluginRuntime } from "@/lib/chat-plugin-runtime";
-import { ChatPluginSlot } from "@/components/chat/chat-plugin-slot";
+const emitChatPluginEvent = (..._a: any[]) => {}; const getChatPluginHookBus = (): any => ({ on: () => () => {} }); const runChatPluginTransform = async <T,>(_e: string, v: T, ..._a: any[]): Promise<T> => v;
+const CHAT_PLUGIN_TOAST_EVENT = "chat-plugin-toast"; const getChatPluginRuntime = (): any => ({ getSlots: () => [], getPlusActions: () => [], getToolbarActions: () => [] });
+const ChatPluginSlot = (_p: any) => null;
 
 // ── Call system message detection ──────────────────────────
 // Call messages are stored with user/assistant role for correct prompt alternation,
@@ -741,7 +735,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
         { icon: <Gift size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "礼物", onClick: () => onOpenRichModal("gift") },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>, label: "位置", onClick: () => onOpenRichModal("location") },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /><line x1="8" y1="22" x2="16" y2="22" /></svg>, label: "语音条", onClick: () => onOpenRichModal("voice_msg") },
-        ...customPlusActions.map(action => ({
+        ...customPlusActions.map((action: any) => ({
             icon: action.appIconDataUrl
                 ? <span className="chat-plus-custom-app-icon" style={{ backgroundImage: `url(${action.appIconDataUrl})` }} aria-hidden="true" />
                 : <Blocks size={22} strokeWidth={1.5} color="var(--c-text)" />,
@@ -875,7 +869,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
             {showPlusMenu && (
                 <div className="chat-plus-menu">
                     {plusMenuItems.map((item, i) => (
-                        <div key={`${item.label}-${i}`} onClick={item.onClick} className="chat-plus-menu-item flex flex-col items-center gap-1.5 cursor-pointer" {...(item.active ? { "data-active": "" } : {})}>
+                        <div key={`${item.label}-${i}`} onClick={item.onClick} className="chat-plus-menu-item flex flex-col items-center gap-1.5 cursor-pointer" {...("active" in item && item.active ? { "data-active": "" } : {})}>
                             <div className="chat-plus-icon-box">
                                 {item.icon}
                             </div>
@@ -4908,7 +4902,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     if (pluginActions.length === 0) return null;
                     return (
                         <div className="flex">
-                            {pluginActions.map(action => (
+                            {pluginActions.map((action: any) => (
                                 <button
                                     key={`${action.pluginId}:${action.id}`}
                                     className="ctx-menu-btn"
@@ -5557,9 +5551,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                             }
                                         }}
                                         onContextMenu={(e) => { e.preventDefault(); openOfflineContextMenu({ turnId: turn.id, role: "user" }, { x: e.clientX, y: e.clientY }); }}
-                                        {...(activeOfflineTarget?.turnId === turn.id && activeOfflineTarget.role === "user" ? { "data-active": "" } : {})}
+                                        {...(activeOfflineTarget?.turnId === turn.id && activeOfflineTarget?.role === "user" ? { "data-active": "" } : {})}
                                     >
-                                        {activeOfflineTarget?.turnId === turn.id && activeOfflineTarget.role === "user" && renderOfflineContextMenu(turn, "user")}
+                                        {activeOfflineTarget?.turnId === turn.id && activeOfflineTarget?.role === "user" && renderOfflineContextMenu(turn, "user")}
                                         <BilingualTextBlock
                                             text={offlineDisplay.userContent}
                                             mode="markdown"
@@ -5625,9 +5619,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                             }
                                         }}
                                         onContextMenu={(e) => { e.preventDefault(); openOfflineContextMenu({ turnId: turn.id, role: "assistant" }, { x: e.clientX, y: e.clientY }); }}
-                                        {...(activeOfflineTarget?.turnId === turn.id && activeOfflineTarget.role === "assistant" ? { "data-active": "" } : {})}
+                                        {...(activeOfflineTarget?.turnId === turn.id && activeOfflineTarget?.role === "assistant" ? { "data-active": "" } : {})}
                                     >
-                                        {activeOfflineTarget?.turnId === turn.id && activeOfflineTarget.role === "assistant" && renderOfflineContextMenu(turn, "assistant")}
+                                        {activeOfflineTarget?.turnId === turn.id && activeOfflineTarget?.role === "assistant" && renderOfflineContextMenu(turn, "assistant")}
                                         <OfflineAssistantTextBlock
                                             text={offlineDisplay.assistantContent}
                                             defaultExpanded={session.collapseBilingualTranslation !== false ? false : true}
@@ -6418,7 +6412,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     gifts={availableShoppingGifts}
                     isGroup={session.isGroup}
                     recipients={groupCharacters}
-                    onSend={(gift, recipient) => {
+                    onSend={(gift: any, recipient: any) => {
                         const sent = sendShoppingGiftMessage(gift, recipient);
                         if (sent) setRichModal(null);
                     }}
@@ -6439,7 +6433,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             {richModal === "transfer_target" && session.isGroup && (
                 <TransferTargetModal
                     participants={groupCharacters}
-                    onSelect={(char) => {
+                    onSelect={(char: any) => {
                         setTransferTarget(char);
                         setRichModal("transfer");
                     }}

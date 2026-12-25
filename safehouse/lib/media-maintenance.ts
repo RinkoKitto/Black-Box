@@ -8,8 +8,8 @@ import { openIndexedDbAtLeast } from "./idb-open";
 import { hydrateKvDb, isKvHydrated, kvEntries, kvGet, kvSet, registerKvMigration } from "./kv-db";
 import { deleteMediaRef, isMediaStoreRef, loadMediaBlob, MEDIA_STORE_PROTOCOL, storeMediaBlob } from "./media-cache-storage";
 import { getAudioBlob, deleteTrack, loadAllTracks } from "./music-storage";
-import { momentsDb } from "./moments-db";
-import { hydrateMomentsStorage, updateMomentPost } from "./moments-storage";
+const hydrateMomentsDb = async () => {}; const momentsDb: any = { posts: { toArray: async () => [], put: async () => {}, delete: async () => {} } }; const getAllMomentPostsFromDb = async (): Promise<any[]> => []; const saveMomentPostToDb = async (..._a: any[]): Promise<any> => false; const pruneMomentMediaInDb = async (..._a: any[]) => ({ removed: 0, freedBytes: 0 });
+const getAllPosts = (): any[] => []; const loadMomentPosts = (): any[] => []; const saveMomentPosts = (..._a: any[]) => {}; const updateMomentPost = (..._a: any[]): any => false; const hydrateMomentsStorage = async () => {};
 import {
   collectThemeAssetIds,
   deleteThemeAsset,

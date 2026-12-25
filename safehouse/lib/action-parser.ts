@@ -3,28 +3,18 @@
 // Extracts structured action tags from LLM output and dispatches them
 // to the appropriate subsystem (moments, chat, etc.).
 
-import {
-    addMomentPost,
-    addMomentComment,
-    addPendingReaction,
-    findRecentDuplicateMomentPost,
-    getVisibleComments,
-    getVisiblePosts,
-    loadMomentsConfig,
-} from "./moments-storage";
+const addMomentPost = (..._a: any[]): any => null; const addMomentComment = (..._a: any[]) => {}; const addMomentLike = (..._a: any[]) => {}; const findRecentDuplicateMomentPost = (..._a: any[]) => null; const getAllPosts = (): any[] => []; const loadMomentsConfig = (): any => ({}); const canCharacterSeeMomentPost = (..._a: any[]) => false; const addPendingReaction = (..._a: any[]) => {}; const loadFollowUp = (..._a: any[]): any => null; const getVisiblePosts = (..._a: any[]): any[] => []; const getVisibleComments = (..._a: any[]): any[] => [];
 import { loadChatContacts, loadChatSessions, loadChatMessages, createOrGetSession, addChatContact } from "./chat-storage";
 import { loadCharacters } from "./character-storage";
 import { clearRequestsForCharacter, dispatchFriendRequestUpdated } from "./friend-request-storage";
 import { sendBrowserNotification } from "./browser-notification";
-import type { MomentPost, MomentComment } from "./moments-types";
+type MomentPost = Record<string, any>; type MomentComment = Record<string, any>;
 import { isAbortError, throwIfAborted } from "./abort-utils";
 
 // 这两个模块分别拉进 chat-engine / tool-executor / 生图服务，合计几百 KB。
 // 派发动作本身是低频异步路径，用懒加载把它们挡在启动包之外。
 let followUpModule: Promise<typeof import("./follow-up-service")> | null = null;
-let momentsEngineModule: Promise<typeof import("./moments-engine")> | null = null;
-const loadFollowUp = () => (followUpModule ??= import("./follow-up-service"));
-const loadMomentsEngine = () => (momentsEngineModule ??= import("./moments-engine"));
+const loadMomentsEngine = async (): Promise<any> => ({ parseMomentPostResponse: () => null, attachMomentPhotoInBackground: () => {}, triggerNpcReactions: async () => {} });
 
 // ── Types ──
 

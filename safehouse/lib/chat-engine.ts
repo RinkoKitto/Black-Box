@@ -4,10 +4,10 @@ import { createSseJsonParser } from "./sse-json";
 import { fetchLlmPayload } from "./llm-http";
 import { httpFetch } from "./native-http";
 import { loadCharacters } from "./character-storage";
-import { buildScreenEffectPromptHint } from "./chat-screen-effects";
-import { emitChatPluginEvent, runChatPluginTransform } from "./chat-plugin-hooks";
-import { buildChatPluginPromptFragments } from "./chat-plugin-storage";
-import type { LlmRequestPayload } from "./chat-plugin-types";
+const buildScreenEffectPromptHint = () => ""; const matchChatScreenEffectRule = (..._a: any[]) => null;
+const emitChatPluginEvent = (..._a: any[]) => {}; const runChatPluginTransform = async (_e: string, v: any, ..._a: any[]): Promise<any> => v; const runChatPluginTransformSync = <T,>(_e: string, v: T, ..._a: any[]): T => v;
+const getEnabledChatPlugins = (): any[] => []; const loadEnabledChatPlugins = (): any[] => []; const loadChatPlugins = (): any[] => [];
+type ChatPluginToolDefinition = Record<string, any>; type LlmRequestPayload = any; type ParsedOfflineResponse = any; const buildChatPluginPromptFragments = (..._a: any[]): any => ({ systemBlocks: [], richMediaHint: "" }); const parseOfflineResponse = (..._a: any[]): any => ({ text: "", narrative: "", dialogue: "" });
 import type { Character } from "./character-types";
 import { buildCharacterMoneyHint } from "./character-currency";
 import {
@@ -106,7 +106,7 @@ import {
     DEFAULT_OFFLINE_CHAT_BILINGUAL_PROMPT,
     resolveBilingualPrompt,
 } from "./bilingual-prompt-defaults";
-import { parseOfflineResponse, type ParsedOfflineResponse } from "./chat-offline-storage";
+const loadChatOfflineTurns = (..._a: any[]): any[] => [];
 import { throwIfAborted } from "./abort-utils";
 
 

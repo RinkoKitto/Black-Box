@@ -7,13 +7,13 @@ import { bgTimerCleanup } from "@/lib/bg-timer";
 import { isNativeApp } from "@/lib/download-utils";
 import { isPhoneShellMobile } from "@/lib/shell-layout-mode";
 import { PhonePlaceholderApp } from "@/components/phone-placeholder-app";
-import { ChatPluginPageBoundary } from "@/components/chat/chat-plugin-page-boundary";
+const ChatPluginPageBoundary = ({ children }: any) => <>{children}</>;
 import type { ResourceSubPage } from "@/components/phone-resources-app";
 import { useMusicControlsOptional } from "@/lib/music-context";
 const CustomAppForegroundBoundary = ({ children }: { children?: React.ReactNode; [k: string]: unknown }) => <>{children}</>;
 import { hydrateKvDb, kvGet, kvSet, kvRemove, kvKeysWithPrefix } from "@/lib/kv-db";
 import { deleteDatabase } from "@/lib/data-management/idb";
-import { hydrateMomentsStorage } from "@/lib/moments-storage";
+const hydrateMomentsStorage = async () => {};
 import { hydrateSettingsDb } from "@/lib/settings-db";
 import {
   ensureBuiltinAppsRegistered,
@@ -101,7 +101,7 @@ import { ensureGlobalBindingDefaults, resolveUserIdentity } from "@/lib/settings
 import { loadCharacters } from "@/lib/character-storage";
 import { pullCloudMessagesOnce, startCloudRealtimeListener } from "@/lib/cloud-sync";
 import { CHAT_MESSAGE_NOTICE_EVENT, CHAT_OPEN_SESSION_EVENT, type ChatMessageNoticeDetail } from "@/lib/chat-notification-events";
-import { startIncomingCallVibration } from "@/lib/call-vibration";
+const startIncomingCallVibration = () => () => {};
 import { installChatSoundListener, playChatSoundOnce, setMiniChatSoundSessionId, startChatSoundLoop } from "@/lib/chat-sound";
 const setMascotContext = (_ctx: unknown) => {};
 const DESKTOP_WIDGETS_CHANGED_EVENT = "desktop-widgets-changed";
@@ -1774,14 +1774,13 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       // 这三个引擎经 chat-engine / tool-executor 串起约 600KB 代码，
       // 首帧并不需要，等存储水合完成后再按需加载。
       try {
-        const [followUp, moments] = await Promise.all([
+        const [followUp] = await Promise.all([
           import("@/lib/follow-up-service"),
-          import("@/lib/moments-engine"),
         ]);
         if (cancelled) return;
         followUp.startFollowUpService();
-        moments.startMomentsService();
-        stops = [followUp.stopFollowUpService, moments.stopMomentsService];
+        
+        stops = [followUp.stopFollowUpService];
         servicesStarted = true;
       } catch (error) {
         console.warn("[Desktop] background services failed to start:", error);

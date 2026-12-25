@@ -4,7 +4,7 @@
 // 用户可以按组选择合并或保留；选了「不合并」的组记签名，成员不变就不再提醒。
 
 import { loadCharacters } from "./character-storage";
-import { getLastChatOfflineTurn, loadChatOfflineTurns, saveChatOfflineTurns } from "./chat-offline-storage";
+const getLastChatOfflineTurn = (_id: string): { createdAt?: string } | null => null; const loadChatOfflineTurns = (_id: string): any[] => []; const saveChatOfflineTurns = (_id: string, _turns: any[]) => {};
 import { removeChatSessionCompletely } from "./chat-session-remove";
 import {
     getLastVisibleSessionMessage,
