@@ -7,13 +7,10 @@ import { bgTimerCleanup } from "@/lib/bg-timer";
 import { isNativeApp } from "@/lib/download-utils";
 import { isPhoneShellMobile } from "@/lib/shell-layout-mode";
 import { PhonePlaceholderApp } from "@/components/phone-placeholder-app";
-const ChatPluginPageBoundary = ({ children }: any) => <>{children}</>;
 import type { ResourceSubPage } from "@/components/phone-resources-app";
 import { useMusicControlsOptional } from "@/lib/music-context";
-const CustomAppForegroundBoundary = ({ children }: { children?: React.ReactNode; [k: string]: unknown }) => <>{children}</>;
 import { hydrateKvDb, kvGet, kvSet, kvRemove, kvKeysWithPrefix } from "@/lib/kv-db";
 import { deleteDatabase } from "@/lib/data-management/idb";
-const hydrateMomentsStorage = async () => {};
 import { hydrateSettingsDb } from "@/lib/settings-db";
 import {
   ensureBuiltinAppsRegistered,
@@ -32,28 +29,31 @@ import {
   type IconId,
   type IconPosition
 } from "@/lib/desktop-config";
-type InstalledCustomApp = {
-  id: string;
-  name: string;
-  version?: string;
-  iconDataUrl?: string;
-  icon?: string;
-  permissions?: string[];
-  manifest?: { version?: string; events?: unknown[]; sdk?: { events?: unknown[] }; permissions?: string[]; [k: string]: unknown };
-  events?: unknown[];
-  sdk?: { events?: unknown[] };
-};
-const isCustomAppIconId = (id: string): id is `custom_app:${string}` => id.startsWith("custom_app:");
-const toCustomAppIconId = (id: string) => `custom_app:${id}` as const;
-const customAppIdFromIconId = (id: string): string | null => (id.startsWith("custom_app:") ? id.slice("custom_app:".length) : null);
-type CustomAppToolExecutorPayload = { app: InstalledCustomApp; tool: { id: string; name: string; timeoutMs?: number }; args: Record<string, unknown> };
-const registerCustomAppBackgroundToolExecutor = (_fn: (payload: CustomAppToolExecutorPayload) => Promise<unknown>) => () => {};
-type CustomAppIconStyle = "global" | "app" | "custom";
-const CUSTOM_APPS_UPDATED_EVENT = "custom-apps-updated";
-const CUSTOM_APP_PLACE_DESKTOP_EVENT = "custom-app-place-desktop";
-const loadCustomAppIconStyles = (): Record<string, CustomAppIconStyle> => ({});
-const loadInstalledCustomApps = (): InstalledCustomApp[] => [];
-import { CustomAppGlyph, IconGlyph } from "@/components/icon-glyph";
+import { IconGlyph } from "@/components/icon-glyph";
+import {
+  DEFAULT_LAYOUT,
+  buildWidgetOccupancy,
+  cloneDesktopLayout,
+  computeIconPositions,
+  displaceIconsForWidgets,
+  ensureDesktopPage,
+  findNearestFreeCell,
+  getDesktopPageKeysForState,
+  getGridGeometry,
+  migratePageV1,
+  normalizeLayout,
+  placeIconOnAvailablePage,
+  pointerToGridCell,
+  sameWidgetOrder,
+  sanitizeDesktopFolders,
+  sanitizeWidgetsForLayout,
+  trimEmptyTrailingPages,
+  type DesktopLayout,
+} from "@/lib/desktop-grid-layout";
+import {
+  shouldBypassDesktopItemPointerCapture,
+  useAndroidCaretKeyboardLift,
+} from "@/lib/hooks/use-android-caret-keyboard-lift";
 import { Capacitor } from "@capacitor/core";
 import { App as CapacitorApp } from "@capacitor/app";
 import { applyPerfMode } from "@/lib/perf-mode";
@@ -102,7 +102,6 @@ import { loadCharacters } from "@/lib/character-storage";
 import { pullCloudMessagesOnce, startCloudRealtimeListener } from "@/lib/cloud-sync";
 import { CHAT_MESSAGE_NOTICE_EVENT, CHAT_OPEN_SESSION_EVENT, type ChatMessageNoticeDetail } from "@/lib/chat-notification-events";
 import { installChatSoundListener, playChatSoundOnce, setMiniChatSoundSessionId, startChatSoundLoop } from "@/lib/chat-sound";
-const setMascotContext = (_ctx: unknown) => {};
 const DESKTOP_WIDGETS_CHANGED_EVENT = "desktop-widgets-changed";
 import { sendBrowserNotification } from "@/lib/browser-notification";
 import type { ChatSharePayload } from "@/lib/chat-share";
@@ -117,12 +116,8 @@ const PhoneChatApp = lazy(() => import("@/components/chat/phone-chat-app").then(
 const MusicPlayer = lazy(() => import("@/components/music/music-player"));
 const MusicFloat = lazy(() => import("@/components/music/music-float"));
 const MiniAppWindow = lazy(() => import("@/components/ui/mini-app-window"));
-const MascotFloat = () => null;
-const MascotPreviewHost = () => null;
 const PhoneResourcesApp = lazy(() => import("@/components/phone-resources-app").then(m => ({ default: m.PhoneResourcesApp })));
 const PhoneRulesApp = lazy(() => import("@/components/phone-rules-app").then(m => ({ default: m.PhoneRulesApp })));
-const AppMarketApp = (_props: Record<string, unknown>) => null;
-const CustomAppRunner = (_props: Record<string, unknown>) => null;
 
 ensureBuiltinAppsRegistered();
 
@@ -188,100 +183,10 @@ const TEXT = {
     "\u8BE5\u5165\u53E3\u5DF2\u5728\u4EFF\u771F\u624B\u673A\u5185\u9884\u7559\uff0C\u540E\u7EED\u5F00\u53D1\u65F6\u4F1A\u5728\u624B\u673A\u754C\u9762\u5185\u5B8C\u6210\u529F\u80FD\u3002"
 };
 
-type DesktopLayout = DesktopIconLayout;
-
 type DesktopShellProps = {
   initialThemeProfile?: ThemeProfile | null;
   initialThemeAssets?: Record<string, string>;
 };
-
-type CustomAppReturnTarget = {
-  appId: "chat";
-  sessionId?: string;
-};
-
-type CustomAppLaunchState = {
-  appId: string;
-  context: Record<string, unknown>;
-  returnTo?: CustomAppReturnTarget | null;
-};
-
-type CustomAppBackgroundEventRun = {
-  id: string;
-  app: InstalledCustomApp;
-  eventName: string;
-  payload: Record<string, unknown>;
-  launchContext: Record<string, unknown>;
-  timeoutMs?: number;
-};
-
-type CustomAppBackgroundToolRun = {
-  id: string;
-  app: InstalledCustomApp;
-  payload: CustomAppToolExecutorPayload;
-  launchContext: Record<string, unknown>;
-  timeoutMs?: number;
-};
-
-type PendingCustomAppBackgroundTool = {
-  resolve: (value: unknown) => void;
-  reject: (error: Error) => void;
-  timeoutId: number;
-};
-
-
-const CHAT_CUSTOM_APP_RETURN_SOURCES = new Set(["chat_plus_action", "chat_card", "chat_directive"]);
-const CUSTOM_APP_BACKGROUND_RUNNER_TIMEOUT_MS = 5 * 60_000;
-
-type CustomAppEventRecord = {
-  event?: unknown;
-  entry?: unknown;
-  background?: unknown;
-  timeoutMs?: unknown;
-};
-
-type CustomAppBackgroundRunnerBoundaryProps = {
-  runId: string;
-  kind: "event" | "tool";
-  children: ReactNode;
-  onEventError?: (runId: string, result: { ok: boolean; reason: string; errors?: string[] }) => void;
-  onToolError?: (runId: string, result: { ok: boolean; reason: string; result?: unknown; error?: string }) => void;
-};
-
-type CustomAppBackgroundRunnerBoundaryState = {
-  failed: boolean;
-};
-
-class CustomAppBackgroundRunnerBoundary extends Component<CustomAppBackgroundRunnerBoundaryProps, CustomAppBackgroundRunnerBoundaryState> {
-  state: CustomAppBackgroundRunnerBoundaryState = { failed: false };
-
-  static getDerivedStateFromError(): CustomAppBackgroundRunnerBoundaryState {
-    return { failed: true };
-  }
-
-  componentDidCatch(error: unknown, info: ErrorInfo): void {
-    const message = error instanceof Error ? error.message : String(error);
-    console.warn(`[CustomAppBackground] ${this.props.runId} runner crashed: ${message}`, info.componentStack);
-    if (this.props.kind === "event") {
-      this.props.onEventError?.(this.props.runId, {
-        ok: false,
-        reason: "runner_crashed",
-        errors: [message],
-      });
-      return;
-    }
-    this.props.onToolError?.(this.props.runId, {
-      ok: false,
-      reason: "runner_crashed",
-      error: message,
-    });
-  }
-
-  render(): ReactNode {
-    if (this.state.failed) return null;
-    return this.props.children;
-  }
-}
 
 // ── App 页加载兜底 ──
 // App 组件全部走 React.lazy 分包；chunk 加载失败或渲染期崩溃若没有边界会整树白屏，
@@ -310,296 +215,6 @@ class AppChunkBoundary extends Component<{ onClose?: () => void; children: React
       </div>
     );
   }
-}
-
-function customAppReturnTargetFromLaunchContext(context: Record<string, unknown>): CustomAppReturnTarget | null {
-  const source = String(context.source ?? "");
-  if (!CHAT_CUSTOM_APP_RETURN_SOURCES.has(source)) return null;
-  const sessionId = typeof context.sessionId === "string" && context.sessionId.trim() ? context.sessionId.trim() : undefined;
-  return { appId: "chat", sessionId };
-}
-
-function isCustomAppEventRecord(value: unknown): value is CustomAppEventRecord {
-  return Boolean(value && typeof value === "object" && !Array.isArray(value));
-}
-
-function customAppBackgroundTimeoutMs(value: unknown): number {
-  const timeoutMs = Number(value);
-  return Number.isFinite(timeoutMs) && timeoutMs > 0
-    ? Math.min(timeoutMs, 30 * 60_000)
-    : CUSTOM_APP_BACKGROUND_RUNNER_TIMEOUT_MS;
-}
-
-function customAppEventSubscriptions(_app: InstalledCustomApp): CustomAppEventRecord[] {
-  return [];
-}
-
-function getBackgroundChatMessageSubscription(app: InstalledCustomApp) {
-  return customAppEventSubscriptions(app).find(event => (
-    event.background === true
-    && (event.event === "chat.message.created" || event.event === "*")
-  ));
-}
-
-function serializeCustomAppBackgroundMessage(message: ChatMessage): Record<string, unknown> {
-  return {
-    id: message.id,
-    sessionId: message.sessionId,
-    role: message.role,
-    content: String(message.content ?? ""),
-    createdAt: message.createdAt,
-    status: message.status,
-    senderName: message.senderName,
-    mediaType: message.mediaType,
-    mediaData: message.mediaData && typeof message.mediaData === "object" ? message.mediaData : undefined,
-    isRetracted: message.isRetracted === true,
-    origin: message.origin,
-  };
-}
-
-/** Convert an IconId array into absolute positions (flow left-to-right, top-to-bottom) */
-function flowIconsToPositions(icons: IconId[]): IconPosition[] {
-  const result: IconPosition[] = [];
-  let idx = 0;
-  for (let r = 0; r < GRID_ROWS && idx < icons.length; r++) {
-    for (let c = 0; c < GRID_COLS && idx < icons.length; c++) {
-      result.push({ id: icons[idx], row: r + 1, col: c + 1 });
-      idx++;
-    }
-  }
-  return result;
-}
-
-const DEFAULT_LAYOUT: DesktopLayout = createDefaultDesktopIconLayout(createDefaultWidgets());
-
-function getDesktopPageKeysForState(layout: DesktopLayout, widgets: WidgetInstance[] = []): DesktopPageKey[] {
-  const maxPage = Math.max(
-    2,
-    ...getDesktopPageKeys(layout).map(getDesktopPageNumber),
-    ...widgets.map((widget) => widget.page).filter((page) => Number.isInteger(page) && page >= 1)
-  );
-  return Array.from({ length: maxPage }, (_, index) => getDesktopPageKey(index + 1));
-}
-
-function cloneDesktopLayout(layout: DesktopLayout, widgets: WidgetInstance[] = []): DesktopLayout {
-  const next = {} as DesktopLayout;
-  for (const pageKey of getDesktopPageKeysForState(layout, widgets)) {
-    next[pageKey] = [...(layout[pageKey] ?? [])];
-  }
-  return next;
-}
-
-function ensureDesktopPage(layout: DesktopLayout, pageKey: DesktopPageKey): void {
-  if (!layout[pageKey]) layout[pageKey] = [];
-}
-
-function trimEmptyTrailingPages(layout: DesktopLayout, widgets: WidgetInstance[]): DesktopLayout {
-  const next = cloneDesktopLayout(layout, widgets);
-  let maxPage = Math.max(2, ...getDesktopPageKeysForState(next, widgets).map(getDesktopPageNumber));
-  while (maxPage > 2) {
-    const pageKey = getDesktopPageKey(maxPage);
-    const hasIcons = (next[pageKey] ?? []).length > 0;
-    const hasWidgets = widgets.some((widget) => widget.page === maxPage);
-    if (hasIcons || hasWidgets) break;
-    delete next[pageKey];
-    maxPage -= 1;
-  }
-  return next;
-}
-
-function getInstalledCustomIconIds(): Set<string> {
-  return new Set(loadInstalledCustomApps().map(app => toCustomAppIconId(app.id)));
-}
-
-function migrateLegacyDesktopIconId(id: string, customIconIds = getInstalledCustomIconIds()): DesktopIconId | null {
-  if (id === "weibo") return "game";
-  if (id === "forum") return "cocreate";
-  if (isCustomAppIconId(id) && customIconIds.has(id)) return id;
-  return id in ICONS ? id as IconId : null;
-}
-
-/** Validate an IconPosition[] page, dedup by id and position */
-function normalizePageV2(raw: unknown, pageWidgets: WidgetInstance[], folderIds: Set<string> = new Set()): IconPosition[] {
-  if (!Array.isArray(raw)) return [];
-
-  const allKnown = new Set<string>(Object.keys(ICONS));
-  const customIconIds = getInstalledCustomIconIds();
-  const seenIds = new Set<DesktopIconId>();
-  const seenCells = new Set<string>();
-  const widgetOcc = buildWidgetOccupancy(pageWidgets);
-  const result: IconPosition[] = [];
-
-  for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
-    const { id, row, col } = item as { id: string; row: number; col: number };
-    if (typeof id !== "string" || typeof row !== "number" || typeof col !== "number") continue;
-    // 文件夹 tile：只认内容表里真实存在的文件夹，防止幽灵 tile
-    const iconId = isFolderIconId(id)
-      ? (folderIds.has(id) ? id : null)
-      : migrateLegacyDesktopIconId(id, customIconIds);
-    if (!iconId || (!isFolderIconId(iconId) && !allKnown.has(iconId) && !customIconIds.has(iconId))) continue;
-    if (seenIds.has(iconId)) continue;
-    if (row < 1 || row > GRID_ROWS || col < 1 || col > GRID_COLS) continue;
-    const cellKey = `${row},${col}`;
-    if (seenCells.has(cellKey)) continue;
-    if (widgetOcc[row - 1][col - 1]) continue;
-    seenIds.add(iconId);
-    seenCells.add(cellKey);
-    result.push({ id: iconId, row, col });
-  }
-
-  return result;
-}
-
-/** Migrate v1 (array of IconId|null) to v2 (IconPosition[]) */
-function migratePageV1(raw: unknown, defaults: IconId[], pageWidgets: WidgetInstance[]): IconPosition[] {
-  const allowed = new Set<IconId>(defaults);
-  const seen = new Set<IconId>();
-  const ordered: (IconId | null)[] = [];
-
-  const rawItems = Array.isArray(raw) ? raw : [];
-  for (const item of rawItems) {
-    if (item === null) { ordered.push(null); continue; }
-    if (typeof item !== "string") continue;
-    const id = migrateLegacyDesktopIconId(item);
-    if (!id || !(id in ICONS)) continue;
-    const builtinId = id as IconId;
-    if (!allowed.has(builtinId) || seen.has(builtinId)) continue;
-    seen.add(builtinId);
-    ordered.push(builtinId);
-  }
-  for (const id of defaults) {
-    if (!seen.has(id)) ordered.push(id);
-  }
-
-  // Flow into absolute positions (same as old computeIconPositions)
-  const widgetOcc = buildWidgetOccupancy(pageWidgets);
-  const freeCells: { row: number; col: number }[] = [];
-  for (let r = 0; r < GRID_ROWS; r++) {
-    for (let c = 0; c < GRID_COLS; c++) {
-      if (!widgetOcc[r][c]) freeCells.push({ row: r + 1, col: c + 1 });
-    }
-  }
-  const result: IconPosition[] = [];
-  let fi = 0;
-  for (const slot of ordered) {
-    if (fi >= freeCells.length) break;
-    if (slot === null) { fi++; continue; }
-    result.push({ id: slot, ...freeCells[fi] });
-    fi++;
-  }
-  return result;
-}
-
-function normalizeLayout(raw: unknown, widgets: WidgetInstance[], dockIds: Set<DesktopIconId> = new Set(), folders: DesktopFolderMap = {}): DesktopLayout {
-  if (!raw || typeof raw !== "object") return createDefaultDesktopIconLayout(widgets);
-  const candidate = raw as Record<string, unknown>;
-  const folderIds = new Set(Object.keys(folders));
-  const maxPage = Math.max(
-    2,
-    ...Object.keys(candidate).map(getDesktopPageNumber),
-    ...widgets.map((widget) => widget.page).filter((page) => Number.isInteger(page) && page >= 1)
-  );
-  const layout = {} as DesktopLayout;
-  for (let page = 1; page <= maxPage; page += 1) {
-    const pageKey = getDesktopPageKey(page);
-    // Icons that live in the dock must never also appear on a page.
-    layout[pageKey] = normalizePageV2(candidate[pageKey], widgets.filter(w => w.page === page), folderIds)
-      .filter((ic) => !dockIds.has(ic.id));
-  }
-
-  // Ensure all default icons exist somewhere across desktop pages (but not ones
-  // the user has moved into the dock). DOCK_DEFAULT 也纳入兜底：若某默认 dock
-  // 图标（如设置）既不在任何页面也不在 dock（如恢复默认/导入主题后 dock 未含它），
-  // 就近放回页面，防止图标彻底丢失。
-  // 「已放置」包括藏在文件夹里的图标，否则重启后文件夹成员会被兜底复制一份铺回桌面。
-  const allPlaced = new Set<DesktopIconId>(getDesktopIconLayoutItems(layout).map(ic => ic.id));
-  for (const folder of Object.values(folders)) {
-    for (const memberId of folder.icons) allPlaced.add(memberId);
-  }
-  const allDefaults = [...PAGE_1_DEFAULT, ...PAGE_2_DEFAULT, ...PAGE_3_DEFAULT, ...DOCK_DEFAULT];
-
-  for (const id of allDefaults) {
-    if (allPlaced.has(id) || dockIds.has(id)) continue;
-    const primaryPage = PAGE_1_DEFAULT.includes(id) ? 1 : PAGE_2_DEFAULT.includes(id) ? 2 : PAGE_3_DEFAULT.includes(id) ? 3 : 1;
-    // placeIconOnAvailablePage 页满会顺延到下一页乃至新开一页——
-    // 曾经这里只在现有页里找空格，页面被图标和组件占满时就静默放弃，
-    // 图标（如外观）从此永久丢失且每次重启都救不回
-    placeIconOnAvailablePage(layout, widgets, { id, row: 1, col: 1 }, primaryPage);
-    allPlaced.add(id);
-  }
-
-  return trimEmptyTrailingPages(layout, widgets);
-}
-
-/**
- * 文件夹与布局的一致性收拾：
- * - 成员若已经出现在页面/dock 上（以摆出来的为准），从文件夹里摘除；
- * - 卸载掉的自定义 APP 成员摘除（normalizeDesktopFolders 已管，这里兜底运行时变化）；
- * - 只剩 ≤1 个成员的文件夹解散：剩下的图标顶回 tile 原来的格子；
- * - 布局里指向不存在文件夹的 tile 由 normalizeLayout 过滤，这里不重复。
- * 返回新对象；changed=false 时引用原样返回，调用方可以跳过持久化。
- */
-function sanitizeDesktopFolders(
-  folders: DesktopFolderMap,
-  layout: DesktopLayout,
-  dock: DesktopIconId[],
-  widgets: WidgetInstance[],
-): { folders: DesktopFolderMap; layout: DesktopLayout; changed: boolean } {
-  const placedOutside = new Set<DesktopIconId>([
-    ...getDesktopIconLayoutItems(layout).map(ic => ic.id),
-    ...dock,
-  ]);
-  const customIconIds = getInstalledCustomIconIds();
-  let changed = false;
-  const nextFolders: DesktopFolderMap = {};
-  let nextLayout = layout;
-
-  const removeTile = (folderId: string): { pageKey: DesktopPageKey; row: number; col: number } | null => {
-    for (const pageKey of getDesktopPageKeysForState(nextLayout, widgets)) {
-      const tile = (nextLayout[pageKey] ?? []).find(ic => ic.id === folderId);
-      if (!tile) continue;
-      if (nextLayout === layout) nextLayout = cloneDesktopLayout(layout, widgets);
-      nextLayout[pageKey] = nextLayout[pageKey].filter(ic => ic.id !== folderId);
-      return { pageKey, row: tile.row, col: tile.col };
-    }
-    return null;
-  };
-
-  for (const [folderId, folder] of Object.entries(folders)) {
-    const members = folder.icons.filter(id =>
-      !placedOutside.has(id)
-      && !isFolderIconId(id)
-      && (id in ICONS || customIconIds.has(id)));
-    if (members.length !== folder.icons.length) changed = true;
-    if (members.length <= 1) {
-      // 解散：tile 换成剩下的那个图标（若有）
-      changed = true;
-      const spot = removeTile(folderId);
-      const remaining = members[0];
-      if (remaining) {
-        if (nextLayout === layout) nextLayout = cloneDesktopLayout(layout, widgets);
-        if (spot) {
-          nextLayout[spot.pageKey] = [...(nextLayout[spot.pageKey] ?? []), { id: remaining, row: spot.row, col: spot.col }];
-        } else {
-          placeIconOnAvailablePage(nextLayout, widgets, { id: remaining, row: 1, col: 1 }, 1);
-        }
-      }
-      continue;
-    }
-    nextFolders[folderId] = members.length === folder.icons.length ? folder : { ...folder, icons: members };
-    // 崩溃等意外可能造成"文件夹记录在、格子却不在任何页面"：成员被文件夹托管着，
-    // 桌面上却什么都不渲染，默认图标兜底又把成员算作"已放置"——图标就永久隐身了
-    //（用户表现：某图标凭空消失，恢复默认布局才回来）。这里把格子就近放回页面自愈。
-    const tilePlaced = getDesktopIconLayoutItems(nextLayout).some(ic => ic.id === folderId);
-    if (!tilePlaced) {
-      if (nextLayout === layout) nextLayout = cloneDesktopLayout(layout, widgets);
-      placeIconOnAvailablePage(nextLayout, widgets, { id: folderId as DesktopIconId, row: 1, col: 1 }, 1);
-      changed = true;
-    }
-  }
-  if (!changed) return { folders, layout, changed: false };
-  return { folders: nextFolders, layout: trimEmptyTrailingPages(nextLayout, widgets), changed: true };
 }
 
 function StatusClock() {
@@ -635,385 +250,6 @@ function readInitialThemeProfile(): ThemeProfile {
     return normalizeThemeProfile(DEFAULT_THEME_PROFILE);
   }
   return readThemeProfile();
-}
-
-/** Build a boolean grid marking cells occupied by widgets on one page */
-function buildWidgetOccupancy(pageWidgets: WidgetInstance[]): boolean[][] {
-  const grid: boolean[][] = Array.from({ length: GRID_ROWS }, () =>
-    Array.from({ length: GRID_COLS }, () => false)
-  );
-  for (const w of pageWidgets) {
-    const [rows, cols] = WIDGET_SIZE_CELLS[w.size];
-    for (let dr = 0; dr < rows; dr++) {
-      for (let dc = 0; dc < cols; dc++) {
-        const r = w.row - 1 + dr;
-        const c = w.col - 1 + dc;
-        if (r >= 0 && r < GRID_ROWS && c >= 0 && c < GRID_COLS) {
-          grid[r][c] = true;
-        }
-      }
-    }
-  }
-  return grid;
-}
-
-/** Convert IconPosition[] to the Map the renderer consumes */
-function computeIconPositions(
-  pageIcons: IconPosition[],
-  _pageWidgets: WidgetInstance[]
-): Map<DesktopIconId, { row: number; col: number }> {
-  const positions = new Map<DesktopIconId, { row: number; col: number }>();
-  for (const icon of pageIcons) {
-    positions.set(icon.id, { row: icon.row, col: icon.col });
-  }
-  return positions;
-}
-
-/** Find nearest free cell to (fromRow, fromCol). Returns 1-based coords. */
-function findNearestFreeCell(
-  fromRow: number, fromCol: number,
-  widgetOcc: boolean[][],
-  usedCells: Set<string>,
-): { row: number; col: number } | null {
-  let bestDist = Infinity;
-  let best: { row: number; col: number } | null = null;
-  for (let r = 0; r < GRID_ROWS; r++) {
-    for (let c = 0; c < GRID_COLS; c++) {
-      if (widgetOcc[r][c]) continue;
-      const key = `${r + 1},${c + 1}`;
-      if (usedCells.has(key)) continue;
-      const dist = Math.abs(r + 1 - fromRow) * GRID_COLS + Math.abs(c + 1 - fromCol);
-      if (dist < bestDist) { bestDist = dist; best = { row: r + 1, col: c + 1 }; }
-    }
-  }
-  return best;
-}
-
-/** Displace only icons that overlap with widgets. Others stay put.
- *  Returns { placed, overflow } — overflow icons had no room on this page. */
-function displaceIconsForWidgets(
-  icons: IconPosition[],
-  pageWidgets: WidgetInstance[],
-): { placed: IconPosition[]; overflow: IconPosition[] } {
-  const widgetOcc = buildWidgetOccupancy(pageWidgets);
-  const placed: IconPosition[] = [];
-  const usedCells = new Set<string>();
-  const displaced: IconPosition[] = [];
-
-  for (const icon of icons) {
-    if (widgetOcc[icon.row - 1]?.[icon.col - 1]) {
-      displaced.push(icon);
-    } else {
-      placed.push(icon);
-      usedCells.add(`${icon.row},${icon.col}`);
-    }
-  }
-
-  const overflow: IconPosition[] = [];
-  for (const icon of displaced) {
-    const free = findNearestFreeCell(icon.row, icon.col, widgetOcc, usedCells);
-    if (free) {
-      placed.push({ id: icon.id, row: free.row, col: free.col });
-      usedCells.add(`${free.row},${free.col}`);
-    } else {
-      overflow.push(icon);
-    }
-  }
-
-  return { placed, overflow };
-}
-
-function placeIconOnAvailablePage(
-  layout: DesktopLayout,
-  widgets: WidgetInstance[],
-  icon: IconPosition,
-  startPage: number,
-): void {
-  const maxPage = Math.max(
-    2,
-    startPage,
-    ...getDesktopPageKeysForState(layout, widgets).map(getDesktopPageNumber)
-  );
-  for (let page = Math.max(1, startPage); page <= maxPage + 1; page += 1) {
-    const pageKey = getDesktopPageKey(page);
-    ensureDesktopPage(layout, pageKey);
-    const widgetOcc = buildWidgetOccupancy(widgets.filter(w => w.page === page));
-    const usedCells = new Set(layout[pageKey].map(ic => `${ic.row},${ic.col}`));
-    const free = findNearestFreeCell(icon.row, icon.col, widgetOcc, usedCells);
-    if (!free) continue;
-    layout[pageKey] = [...layout[pageKey], { id: icon.id, row: free.row, col: free.col }];
-    return;
-  }
-}
-
-/** 网格几何：格子原点/步距/内容尺寸（屏幕像素）。指针→格子换算和
- *  图标矩形碰撞检测共用同一份，保证两套判定不会各说各话。 */
-type GridGeometry = {
-  originX: number;
-  originY: number;
-  colStep: number;
-  rowStep: number;
-  colWidth: number;
-  rowHeight: number;
-};
-
-function getGridGeometry(gridEl: HTMLElement): GridGeometry {
-  const rect = gridEl.getBoundingClientRect();
-  const computed = getComputedStyle(gridEl);
-  const colWidths = computed.gridTemplateColumns.split(/\s+/).map(parseFloat);
-  const colWidth = colWidths[0] || 66;
-  const colGap = parseFloat(computed.columnGap) || 20;
-  const rowGap = parseFloat(computed.rowGap) || 0;
-  /* rect 高度是 border-box（含 padding），网格行轨道只占内容盒。 */
-  const padY = (parseFloat(computed.paddingTop) || 0) + (parseFloat(computed.paddingBottom) || 0);
-  const contentWidth = colWidths.length * colWidth + (colWidths.length - 1) * colGap;
-  const originX = rect.left + (rect.width - contentWidth) / 2;
-  const originY = rect.top + (parseFloat(computed.paddingTop) || 0);
-  const totalRowGap = (GRID_ROWS - 1) * rowGap;
-  const rowHeight = (rect.height - padY - totalRowGap) / GRID_ROWS;
-  return { originX, originY, colStep: colWidth + colGap, rowStep: rowHeight + rowGap, colWidth, rowHeight };
-}
-
-/** Convert pointer screen position to a grid cell (0-based) */
-function pointerToGridCell(
-  px: number,
-  py: number,
-  gridEl: HTMLElement
-): { row: number; col: number } | null {
-  const geom = getGridGeometry(gridEl);
-  const col = Math.floor((px - geom.originX) / geom.colStep);
-  const row = Math.floor((py - geom.originY) / geom.rowStep);
-  if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) return null;
-  return { row, col };
-}
-
-function sanitizeWidgetsForLayout(_layout: DesktopLayout, widgets: WidgetInstance[]): WidgetInstance[] {
-  const normalized: WidgetInstance[] = [];
-  const pageNumbers = getDesktopPageKeysForState(_layout, widgets).map(getDesktopPageNumber);
-
-  for (const page of pageNumbers) {
-    for (const w of widgets.filter((widget) => widget.page === page)) {
-      // Widget-only collision: pass empty icons so icons don't block widget placement
-      const grid = buildOccupancyGrid([], normalized, page);
-      if (canPlaceWidget(grid, w.size, w.row, w.col)) {
-        normalized.push(w);
-      }
-    }
-  }
-
-  return normalized;
-}
-
-function sameWidgetOrder(a: WidgetInstance[], b: WidgetInstance[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    const x = a[i];
-    const y = b[i];
-    if (
-      x.id !== y.id ||
-      x.page !== y.page ||
-      x.row !== y.row ||
-      x.col !== y.col ||
-      x.size !== y.size ||
-      x.type !== y.type
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
-type KeyboardTargetRect = {
-  top: number;
-  bottom: number;
-};
-
-function isKeyboardEditableElement(element: EventTarget | null): element is HTMLElement {
-  if (!(element instanceof HTMLElement)) return false;
-  if (element.isContentEditable) return true;
-  if (element instanceof HTMLTextAreaElement) return true;
-  if (element instanceof HTMLSelectElement) return true;
-  if (!(element instanceof HTMLInputElement)) return false;
-
-  const type = element.type.toLowerCase();
-  return !["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"].includes(type);
-}
-
-function shouldBypassDesktopItemPointerCapture(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.closest("[data-ui='modal'], .modal-overlay, .modal-dialog, .modal-sheet, .modal-expand")) return true;
-  return isKeyboardEditableElement(target);
-}
-
-function parseCssPixels(value: string, fallback: number) {
-  const parsed = Number.parseFloat(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
-function measureTextareaCaretRect(textarea: HTMLTextAreaElement): KeyboardTargetRect {
-  const selectionStart = textarea.selectionStart ?? textarea.value.length;
-  const computed = window.getComputedStyle(textarea);
-  const rect = textarea.getBoundingClientRect();
-  const mirror = document.createElement("div");
-  const marker = document.createElement("span");
-  const fontSize = parseCssPixels(computed.fontSize, 14);
-  const lineHeight = computed.lineHeight === "normal" ? fontSize * 1.2 : parseCssPixels(computed.lineHeight, fontSize * 1.2);
-  const mirrorProperties = [
-    "font-family",
-    "font-size",
-    "font-style",
-    "font-variant",
-    "font-weight",
-    "letter-spacing",
-    "text-align",
-    "text-indent",
-    "text-transform",
-    "word-spacing",
-    "tab-size",
-    "direction",
-    "padding-top",
-    "padding-right",
-    "padding-bottom",
-    "padding-left",
-  ];
-
-  for (const property of mirrorProperties) {
-    mirror.style.setProperty(property, computed.getPropertyValue(property));
-  }
-
-  mirror.style.position = "fixed";
-  mirror.style.visibility = "hidden";
-  mirror.style.pointerEvents = "none";
-  mirror.style.left = "-10000px";
-  mirror.style.top = "0";
-  mirror.style.width = `${textarea.clientWidth}px`;
-  mirror.style.boxSizing = "border-box";
-  mirror.style.whiteSpace = "pre-wrap";
-  mirror.style.overflowWrap = "break-word";
-  mirror.style.wordBreak = computed.getPropertyValue("word-break");
-  mirror.style.lineHeight = `${lineHeight}px`;
-  mirror.textContent = textarea.value.slice(0, selectionStart);
-  marker.textContent = "\u200b";
-  mirror.appendChild(marker);
-  document.body.appendChild(mirror);
-
-  const mirrorRect = mirror.getBoundingClientRect();
-  const markerRect = marker.getBoundingClientRect();
-  document.body.removeChild(mirror);
-
-  const top = rect.top + markerRect.top - mirrorRect.top - textarea.scrollTop;
-  return {
-    top,
-    bottom: top + lineHeight,
-  };
-}
-
-function getKeyboardTargetRect(element: HTMLElement): KeyboardTargetRect {
-  if (element instanceof HTMLTextAreaElement) {
-    return measureTextareaCaretRect(element);
-  }
-
-  const rect = element.getBoundingClientRect();
-  return {
-    top: rect.top,
-    bottom: rect.bottom,
-  };
-}
-
-function useAndroidCaretKeyboardLift() {
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof document === "undefined") return;
-
-    const root = document.documentElement;
-    if (!/Android/i.test(navigator.userAgent)) {
-      root.style.removeProperty("--mobile-keyboard-lift");
-      return;
-    }
-
-    const viewport = window.visualViewport;
-    let focusedElement: HTMLElement | null = null;
-    let raf = 0;
-    let currentLift = 0;
-
-    const applyLift = (nextLift: number) => {
-      const rounded = Math.max(0, Math.round(nextLift));
-      if (Math.abs(rounded - currentLift) < 2) return;
-      currentLift = rounded;
-      if (rounded > 0) {
-        root.style.setProperty("--mobile-keyboard-lift", `${rounded}px`);
-      } else {
-        root.style.removeProperty("--mobile-keyboard-lift");
-      }
-    };
-
-    const update = () => {
-      raf = 0;
-      const element = focusedElement;
-      if (!element || document.activeElement !== element || !isPhoneShellMobile() || !viewport) {
-        applyLift(0);
-        return;
-      }
-
-      const keyboardTop = viewport.offsetTop + viewport.height;
-      const keyboardInset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
-      const targetRect = getKeyboardTargetRect(element);
-      const gap = 36;
-
-      if (keyboardInset < 80) {
-        applyLift(0);
-        return;
-      }
-
-      const naturalBottom = targetRect.bottom + currentLift;
-      const neededLift = Math.max(0, naturalBottom + gap - keyboardTop);
-      applyLift(Math.min(keyboardInset, neededLift));
-    };
-
-    const requestUpdate = () => {
-      if (raf) window.cancelAnimationFrame(raf);
-      raf = window.requestAnimationFrame(update);
-    };
-
-    const handleFocusIn = (event: FocusEvent) => {
-      const target = event.target;
-      if (!isKeyboardEditableElement(target)) return;
-      focusedElement = target;
-      requestUpdate();
-    };
-
-    const handleFocusOut = () => {
-      focusedElement = null;
-      applyLift(0);
-    };
-
-    const handleCaretMove = () => {
-      if (focusedElement) requestUpdate();
-    };
-
-    const handleViewportChange = () => {
-      if (focusedElement) requestUpdate();
-    };
-
-    document.addEventListener("focusin", handleFocusIn);
-    document.addEventListener("focusout", handleFocusOut);
-    document.addEventListener("click", handleCaretMove, true);
-    document.addEventListener("keyup", handleCaretMove, true);
-    document.addEventListener("input", handleCaretMove, true);
-    viewport?.addEventListener("resize", handleViewportChange);
-    viewport?.addEventListener("scroll", handleViewportChange);
-
-    return () => {
-      if (raf) window.cancelAnimationFrame(raf);
-      document.removeEventListener("focusin", handleFocusIn);
-      document.removeEventListener("focusout", handleFocusOut);
-      document.removeEventListener("click", handleCaretMove, true);
-      document.removeEventListener("keyup", handleCaretMove, true);
-      document.removeEventListener("input", handleCaretMove, true);
-      viewport?.removeEventListener("resize", handleViewportChange);
-      viewport?.removeEventListener("scroll", handleViewportChange);
-      root.style.removeProperty("--mobile-keyboard-lift");
-    };
-  }, []);
 }
 
 type MusicOverlayController = {
@@ -1065,33 +301,13 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   const [glassPaintPass, setGlassPaintPass] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [activeApp, setActiveApp] = useState<DesktopIconId | null>(null);
-  const [customApps, setCustomApps] = useState<InstalledCustomApp[]>([]);
-  // 自定义 APP 桌面图标样式偏好（global = 忽略上传图标走全局效果）
-  const [customAppIconStyles, setCustomAppIconStyles] = useState<Record<string, CustomAppIconStyle>>({});
-  useEffect(() => {
-    const syncIconStyles = () => setCustomAppIconStyles(loadCustomAppIconStyles());
-    syncIconStyles();
-    window.addEventListener(CUSTOM_APPS_UPDATED_EVENT, syncIconStyles);
-    return () => window.removeEventListener(CUSTOM_APPS_UPDATED_EVENT, syncIconStyles);
-  }, []);
   const activeAppRef = useRef<DesktopIconId | null>(null);
-  const [customAppBadges, setCustomAppBadges] = useState<Record<string, number>>({});
-  const [customAppBackgroundRuns, setCustomAppBackgroundRuns] = useState<CustomAppBackgroundEventRun[]>([]);
-  const [customAppBackgroundToolRuns, setCustomAppBackgroundToolRuns] = useState<CustomAppBackgroundToolRun[]>([]);
-  const backgroundRunSeqRef = useRef(0);
-  const pendingCustomAppBackgroundToolsRef = useRef<Map<string, PendingCustomAppBackgroundTool>>(new Map());
   useEffect(() => {
     startCloudRealtimeListener();
     void pullCloudMessagesOnce();
   }, []);
 
   const [resourcesInitialPage, setResourcesInitialPage] = useState<ResourceSubPage>("main");
-  const [xiaohongshuMounted, setXiaohongshuMounted] = useState(false);
-  const [xiaohongshuBusy, setXiaohongshuBusy] = useState(false);
-  const [shoppingMounted, setShoppingMounted] = useState(false);
-  const [shoppingBusy, setShoppingBusy] = useState(false);
-  if (activeApp === "xiaohongshu" && !xiaohongshuMounted) setXiaohongshuMounted(true);
-  if (activeApp === "shopping" && !shoppingMounted) setShoppingMounted(true);
   const [widgets, setWidgets] = useState<WidgetInstance[]>([]);
   // 全局聊天提示音（新消息/发送消息）：监听消息落库事件，按各会话配置播放（角色专属优先于全局）
   useEffect(() => installChatSoundListener(), []);
@@ -1131,10 +347,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     void CapacitorApp.addListener("backButton", () => {
       const current = activeAppRef.current;
       if (current) {
-        const customAppId = customAppIdFromIconId(current);
-        const customApp = customAppId ? getFreshInstalledCustomApp(customAppId) : null;
-        if (customApp) closeCustomAppRunner(customApp);
-        else setActiveApp(null);
+        setActiveApp(null);
         return;
       }
       if (openFolderIdRef.current) {
@@ -1519,7 +732,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       const stored = readThemeProfile();
       setSavedTheme(stored);
       setDraftTheme(stored);
-      setCustomApps(loadInstalledCustomApps());
 
       // Reload widgets + layout after hydration
       const hydratedWidgets = loadWidgets();
@@ -1564,53 +776,8 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     });
   }, []);
 
-  useEffect(() => {
-    const refreshCustomApps = () => {
-      const installed = loadInstalledCustomApps();
-      setCustomApps(installed);
-      // Drop any dock icons whose custom app was uninstalled, then keep the
-      // paged layout disjoint from whatever remains in the dock.
-      const nextDock = normalizeDock(dockRef.current);
-      if (nextDock.length !== dockRef.current.length || nextDock.some((id, i) => id !== dockRef.current[i])) {
-        dockRef.current = nextDock;
-        setDock(nextDock);
-        writeDockLayout(nextDock);
-      }
-      const dockIds = new Set<DesktopIconId>(nextDock);
-      setLayout(prev => {
-        const normalized = normalizeLayout(prev, widgetsRef.current, dockIds, foldersRef.current);
-        // 成员被卸载的文件夹要摘人/解散（sanitize 内会连带调整布局）
-        const sane = sanitizeDesktopFolders(foldersRef.current, normalized, nextDock, widgetsRef.current);
-        if (sane.changed) {
-          setFolders(sane.folders);
-          writeDesktopFolders(sane.folders);
-        }
-        kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(sane.layout));
-        return sane.layout;
-      });
-      setActiveApp(prev => {
-        const appId = prev ? customAppIdFromIconId(prev) : null;
-        return appId && !installed.some(app => app.id === appId) ? null : prev;
-      });
-    };
-    window.addEventListener(CUSTOM_APPS_UPDATED_EVENT, refreshCustomApps);
-    return () => window.removeEventListener(CUSTOM_APPS_UPDATED_EVENT, refreshCustomApps);
-  }, []);
-
-  // 其他模块（如工坊 agent 装应用）请求把已安装应用的图标摆上桌面
-  const handleInstallCustomAppToDesktopRef = useRef<((app: InstalledCustomApp) => void) | null>(null);
   const handleThemeDesktopChangeRef = useRef<((next: { widgets: WidgetInstance[]; iconLayout: DesktopLayout; dock?: DesktopIconId[]; folders?: DesktopFolderMap }) => void) | null>(null);
   const applyThemeRef = useRef<((next: ThemeProfile) => Promise<void>) | null>(null);
-  useEffect(() => {
-    const placeHandler = (e: Event) => {
-      const appId = (e as CustomEvent).detail?.appId;
-      if (typeof appId !== "string" || !appId) return;
-      const app = loadInstalledCustomApps().find(item => item.id === appId);
-      if (app) handleInstallCustomAppToDesktopRef.current?.(app);
-    };
-    window.addEventListener(CUSTOM_APP_PLACE_DESKTOP_EVENT, placeHandler);
-    return () => window.removeEventListener(CUSTOM_APP_PLACE_DESKTOP_EVENT, placeHandler);
-  }, []);
 
   // 资源集市在 lib 里装完主题包后请桌面刷新。走的落地路径与外观页导入完全一致
   // （handleThemeDesktopChange + applyTheme），只是入口从 React 回调换成了事件。
@@ -1625,77 +792,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     };
     window.addEventListener(THEME_PACKAGE_INSTALLED_EVENT, onThemePackage);
     return () => window.removeEventListener(THEME_PACKAGE_INSTALLED_EVENT, onThemePackage);
-  }, []);
-
-  // custom-app host and background tool runner removed
-
-  useEffect(() => {
-    const handleCustomAppBackgroundChatEvent = (event: Event) => {
-      try {
-        const message = (event as CustomEvent<{ message?: ChatMessage }>).detail?.message;
-        if (!message || message.origin === "custom_app_background" || !message.sessionId) return;
-        const session = peekChatSessions().find(item => item.id === message.sessionId);
-        const payload = {
-          sessionId: message.sessionId,
-          characterId: session?.contactId ?? "",
-          isGroup: session?.isGroup === true,
-          message: serializeCustomAppBackgroundMessage(message),
-        };
-        const nextRuns = customApps
-          .map(app => ({ app, subscription: getBackgroundChatMessageSubscription(app) }))
-          .filter((item): item is { app: InstalledCustomApp; subscription: CustomAppEventRecord } => Boolean(item.subscription))
-          .filter(({ app }) => (
-            Array.isArray(app.permissions)
-            && (app.permissions.includes("chat.read.background" as never) || app.permissions.includes("chat.read" as never))
-          ))
-          .filter(({ app }) => activeApp !== toCustomAppIconId(app.id))
-          .map(({ app, subscription }) => {
-            const id = `bg_${Date.now()}_${++backgroundRunSeqRef.current}_${app.id}`;
-            const entry = typeof subscription.entry === "string" ? subscription.entry : undefined;
-            const timeoutMs = customAppBackgroundTimeoutMs(subscription.timeoutMs);
-            return {
-              id,
-              app,
-              eventName: "chat.message.created",
-              payload,
-              timeoutMs,
-              launchContext: {
-                source: "background_event",
-                background: true,
-                eventName: "chat.message.created",
-                entry,
-                runId: id,
-                origin: "custom_app_background",
-                ...payload,
-              },
-            } satisfies CustomAppBackgroundEventRun;
-          });
-        if (nextRuns.length > 0) {
-          setCustomAppBackgroundRuns(prev => [...prev, ...nextRuns].slice(-12));
-        }
-      } catch (err) {
-        console.warn("[CustomAppBackground] failed to queue chat.message.created event", err);
-      }
-    };
-    window.addEventListener(CHAT_MESSAGE_PUSHED_EVENT, handleCustomAppBackgroundChatEvent);
-    return () => window.removeEventListener(CHAT_MESSAGE_PUSHED_EVENT, handleCustomAppBackgroundChatEvent);
-  }, [activeApp, customApps]);
-
-
-  useEffect(() => {
-    let canceled = false;
-    const runTasks = () => {
-      if (canceled) return;
-      // custom-app scheduled tasks removed
-    };
-    runTasks();
-    const timer = window.setInterval(runTasks, 30_000);
-    window.addEventListener("focus", runTasks);
-    return () => {
-      canceled = true;
-      window.clearInterval(timer);
-      window.removeEventListener("focus", runTasks);
-    };
   }, []);
 
   // Listen for music custom CSS changes from music app
@@ -1719,7 +815,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
           hydrateKvDb(),
           hydrateChatStorage(),
           hydrateSettingsDb(),
-          hydrateMomentsStorage(),
           hydrateRegisteredApps(),
         ]);
       } catch (err) {
@@ -1776,35 +871,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       bgTimerCleanup();
     };
   }, []);
-
-  // Listen for mascot navigation events
-  useEffect(() => {
-    const onMascotNav = (e: Event) => {
-      const { app, mode } = (e as CustomEvent).detail ?? {};
-      if (app === "desktop") setActiveApp(null);
-      else if (app) {
-        setActiveApp(app as DesktopIconId);
-        // Forward mode (e.g. "worldbook") so the target app can jump to the right sub-page
-        if (mode) {
-          // Store mode for settings page to read on mount (event might miss if component hasn't mounted yet)
-          sessionStorage.setItem("mascot-settings-mode", mode);
-          setTimeout(() => window.dispatchEvent(new CustomEvent("mascot-navigate-mode", { detail: { mode } })), 100);
-        }
-      }
-    };
-    window.addEventListener("mascot-navigate", onMascotNav);
-    return () => window.removeEventListener("mascot-navigate", onMascotNav);
-  }, []);
-
-  // Update mascot context when activeApp changes
-  useEffect(() => {
-    if (!activeApp) {
-      setMascotContext({ page: "desktop", mode: "idle", label: "桌面", fields: {} });
-    }
-    // Specific pages update their own precise context via notifyMascotPageContext
-  }, [activeApp]);
-
-  // Legacy simulated call overlay & offline ring listeners removed.
 
   useEffect(() => {
     const ids = collectThemeAssetIds(draftTheme);
@@ -2028,51 +1094,23 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     [currentIcons, currentPageWidgets]
   );
 
-  const customAppMap = useMemo(() => {
-    const map = new Map<string, InstalledCustomApp>();
-    for (const app of customApps) map.set(app.id, app);
-    return map;
-  }, [customApps]);
-
-  const getCustomAppForIcon = useCallback((iconId: DesktopIconId): InstalledCustomApp | null => {
-    const appId = customAppIdFromIconId(iconId);
-    return appId ? customAppMap.get(appId) ?? null : null;
-  }, [customAppMap]);
-
   const getDesktopIconMeta = useCallback((iconId: DesktopIconId) => {
-    const customApp = getCustomAppForIcon(iconId);
-    if (customApp) {
-      return {
-        id: iconId,
-        label: customApp.name,
-        tone: "var(--c-icon-teal)",
-        placeholder: false,
-        iconDataUrl: customApp.iconDataUrl,
-        customApp,
-      };
-    }
-    return iconId in ICONS ? { ...ICONS[iconId as IconId], customApp: null as InstalledCustomApp | null } : null;
-  }, [getCustomAppForIcon]);
+    return iconId in ICONS ? ICONS[iconId as IconId] : null;
+  }, []);
 
   const activeIcon = activeApp ? getDesktopIconMeta(activeApp) : null;
 
-  // 文件夹 tile 里的迷你图标：皮肤/自定义图标优先，否则画小号 glyph。
+  // 文件夹 tile 里的迷你图标：皮肤优先，否则画小号 glyph。
   // 底板样式全靠 CSS 变量，跟随图标材质调节。
   const renderFolderMini = (memberId: DesktopIconId) => {
     const meta = getDesktopIconMeta(memberId);
     if (!meta) return null;
     const skinId = activeIconSkins[memberId];
     const skinUrl = skinId ? themeAssets[skinId] ?? null : null;
-    const customUrl = meta.customApp && customAppIconStyles[meta.customApp.id] !== "global"
-      ? meta.customApp.iconDataUrl ?? null
-      : null;
-    const imageUrl = skinUrl || customUrl;
     return (
       <span key={memberId} className="folder-mini" aria-hidden>
-        {imageUrl ? (
-          <span className="icon-skin-layer" style={{ backgroundImage: `url("${imageUrl}")` }} />
-        ) : meta.customApp ? (
-          <CustomAppGlyph seed={meta.customApp.name} className="folder-mini-glyph" />
+        {skinUrl ? (
+          <span className="icon-skin-layer" style={{ backgroundImage: `url("${skinUrl}")` }} />
         ) : (
           <IconGlyph id={meta.id as IconId} className="folder-mini-glyph" />
         )}
@@ -2080,112 +1118,22 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     );
   };
 
-  function getFreshInstalledCustomApp(appId: string): InstalledCustomApp | null {
-    const installed = loadInstalledCustomApps();
-    if (installed.length !== customApps.length || installed.some((app, index) => app.id !== customApps[index]?.id || app.version !== customApps[index]?.version)) {
-      setCustomApps(installed);
-    }
-    return installed.find(app => app.id === appId) ?? customAppMap.get(appId) ?? null;
-  }
-
-  function activateCustomApp(appId: string, launchContext: Record<string, unknown> = {}): void {
-    const iconId = toCustomAppIconId(appId);
-    activeAppRef.current = iconId;
-    setCustomAppLaunchContext({
-      appId,
-      context: launchContext,
-      returnTo: customAppReturnTargetFromLaunchContext(launchContext),
-    });
-    setActiveApp(iconId);
-  }
-
-  function openCustomApp(iconId: DesktopIconId, launchContext: Record<string, unknown> = {}): void {
-    const appId = customAppIdFromIconId(iconId);
-    if (!appId) return;
-    const app = getFreshInstalledCustomApp(appId);
-    if (!app) {
-      setNotice("这个 APP 已被卸载或不存在。");
-      return;
-    }
-    activateCustomApp(app.id, launchContext);
-  }
-
   function openApp(iconId: DesktopIconId): void {
     if (isFolderIconId(iconId)) return; // 文件夹 tile 由点击处打开面板，不走这里
-    if (customAppIdFromIconId(iconId)) {
-      openCustomApp(iconId);
-      return;
-    }
     const builtinIconId = iconId as IconId;
     if (builtinIconId === "resources") setResourcesInitialPage("main");
     if (builtinIconId === "chat") setChatInitSessionId(null);
     setActiveApp(builtinIconId);
   }
 
-  const handleInstallCustomAppToDesktop = useCallback((app: InstalledCustomApp) => {
-    const iconId = toCustomAppIconId(app.id);
-    setCustomApps(loadInstalledCustomApps());
-    let placedPageNumber: number | null = null;
-    setLayout(prev => {
-      const widgets = widgetsRef.current;
-      const next = cloneDesktopLayout(prev, widgets);
-      if (getDesktopIconLayoutItems(next).some(icon => icon.id === iconId)
-        || dockRef.current.includes(iconId)
-        || Object.values(foldersRef.current).some(folder => folder.icons.includes(iconId))) {
-        return next;
-      }
-      const pageNumbers = getDesktopPageKeysForState(next, widgets).map(getDesktopPageNumber);
-      const maxPage = Math.max(2, ...pageNumbers);
-      for (let page = 1; page <= maxPage + 1; page += 1) {
-        const pageKey = getDesktopPageKey(page);
-        ensureDesktopPage(next, pageKey);
-        const widgetOcc = buildWidgetOccupancy(widgets.filter(w => w.page === page));
-        const usedCells = new Set(next[pageKey].map(icon => `${icon.row},${icon.col}`));
-        const free = findNearestFreeCell(1, 1, widgetOcc, usedCells);
-        if (!free) continue;
-        next[pageKey] = [...next[pageKey], { id: iconId, row: free.row, col: free.col }];
-        placedPageNumber = page;
-        break;
-      }
-      const trimmed = trimEmptyTrailingPages(next, widgets);
-      kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(trimmed));
-      return trimmed;
-    });
-    if (placedPageNumber) {
-      window.setTimeout(() => setCurrentPageIndex(Math.max(0, (placedPageNumber ?? 1) - 1)), 0);
-    }
-  }, []);
-  handleInstallCustomAppToDesktopRef.current = handleInstallCustomAppToDesktop;
-
   // Allow other components to switch apps via custom event
   const [chatInitSessionId, setChatInitSessionId] = useState<string | null>(null);
   const [activeChatSession, setActiveChatSession] = useState<ChatSession | null>(null);
-  const [customAppLaunchContext, setCustomAppLaunchContext] = useState<CustomAppLaunchState | null>(null);
-  const [appMarketLaunchContext, setAppMarketLaunchContext] = useState<Record<string, unknown> | null>(null);
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent).detail;
       if (detail?.appId) {
         const nextAppId = String(detail.appId);
-        const customAppId = customAppIdFromIconId(nextAppId);
-        const rawLaunchContext = detail.launchContext;
-        const launchContextRecord = rawLaunchContext && typeof rawLaunchContext === "object" && !Array.isArray(rawLaunchContext)
-          ? rawLaunchContext as Record<string, unknown>
-          : {};
-        if (customAppId) {
-          openCustomApp(toCustomAppIconId(customAppId), launchContextRecord);
-          if (detail.sessionId) setChatInitSessionId(detail.sessionId);
-          else setChatInitSessionId(null);
-          return;
-        }
-        setCustomAppLaunchContext(customAppId
-          ? {
-            appId: customAppId,
-            context: launchContextRecord,
-            returnTo: customAppReturnTargetFromLaunchContext(launchContextRecord),
-          }
-          : null);
-        setAppMarketLaunchContext(nextAppId === "appmarket" ? launchContextRecord : null);
         if (detail.appId === "resources") {
           setResourcesInitialPage(detail.resourcePage === "vn_assets" || detail.resourcePage === "memory" ? detail.resourcePage : "main");
         }
@@ -3335,7 +2283,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     // 文件夹一致性收拾（空夹解散、成员与页面/dock 去重、无 tile 的夹补 tile）
     const sane = sanitizeDesktopFolders(nextFolders, normalizedLayout, nextDock, normalizedWidgets);
     // 损失对账：导入前拥有、导入后哪儿都不在的已知图标，就近铺回页面
-    const customIconIds = getInstalledCustomIconIds();
     const placedAfter = new Set<DesktopIconId>([
       ...getDesktopIconLayoutItems(sane.layout).map(ic => ic.id),
       ...nextDock,
@@ -3343,7 +2290,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     ]);
     for (const id of ownedBefore) {
       if (placedAfter.has(id)) continue;
-      if (!(id in ICONS) && !customIconIds.has(id)) continue;
+      if (!(id in ICONS)) continue;
       placeIconOnAvailablePage(sane.layout, normalizedWidgets, { id, row: 1, col: 1 }, 1);
     }
     dockRef.current = nextDock;
@@ -3691,90 +2638,9 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     if (targetPageIndex !== page) setCurrentPageIndex(targetPageIndex);
   }, [editMode, getSwipePageWidth, pageCount, setSwipeDrag]);
 
-  const handleCloseXiaohongshu = useCallback((isBusy?: boolean) => {
-    const shouldKeepMounted = isBusy ?? xiaohongshuBusy;
-    setActiveApp(null);
-    if (shouldKeepMounted) {
-      setNotice("小红书正在后台生成，完成后会自动更新。");
-      return;
-    }
-    setXiaohongshuBusy(false);
-    setXiaohongshuMounted(false);
-  }, [xiaohongshuBusy]);
-
-  const handleCloseShopping = useCallback((isBusy?: boolean) => {
-    const shouldKeepMounted = isBusy ?? shoppingBusy;
-    setActiveApp(null);
-    if (shouldKeepMounted) {
-      setNotice("购物正在后台生成，完成后会自动更新。");
-      return;
-    }
-    setShoppingBusy(false);
-    setShoppingMounted(false);
-  }, [shoppingBusy]);
-
-  function closeCustomAppRunner(app: InstalledCustomApp): void {
-    const launchState = customAppLaunchContext?.appId === app.id ? customAppLaunchContext : null;
-    setCustomAppLaunchContext(null);
-    if (launchState?.returnTo?.appId === "chat") {
-      const sessionId = launchState.returnTo.sessionId;
-      setActiveApp("chat" as IconId);
-      setChatInitSessionId(sessionId ?? null);
-      if (sessionId) {
-        window.setTimeout(() => {
-          window.dispatchEvent(new CustomEvent(CHAT_OPEN_SESSION_EVENT, { detail: { sessionId } }));
-        }, 0);
-      }
-      return;
-    }
-    setActiveApp(null);
-  }
-
-  const handleCustomAppBackgroundComplete = useCallback((runId: string, result: { ok: boolean; reason: string; errors?: string[] }) => {
-    setCustomAppBackgroundRuns(prev => prev.filter(run => run.id !== runId));
-    if (!result.ok && result.reason !== "not_subscribed") {
-      const message = result.errors?.[0] || result.reason;
-      console.warn(`[CustomAppBackground] ${runId} failed: ${message}`);
-    }
-  }, []);
-
-  const handleCustomAppBackgroundToolComplete = useCallback((runId: string, result: { ok: boolean; reason: string; result?: unknown; error?: string }) => {
-    setCustomAppBackgroundToolRuns(prev => prev.filter(run => run.id !== runId));
-    const pending = pendingCustomAppBackgroundToolsRef.current.get(runId);
-    if (!pending) return;
-    pendingCustomAppBackgroundToolsRef.current.delete(runId);
-    window.clearTimeout(pending.timeoutId);
-    if (result.ok) {
-      pending.resolve(result.result);
-    } else {
-      pending.reject(new Error(result.error || result.reason));
-    }
-  }, []);
-
   function renderAppBody() {
     if (!activeApp || !activeIcon) {
       return null;
-    }
-
-    const customApp = getCustomAppForIcon(activeApp);
-    if (customApp) {
-      return (
-        <CustomAppForegroundBoundary
-          key={customApp.id}
-          appName={customApp.name}
-          appId={customApp.id}
-          appVersion={customApp.version}
-          manifestId={customApp.manifest?.id}
-          onClose={() => closeCustomAppRunner(customApp)}
-        >
-          <CustomAppRunner
-            app={customApp}
-            launchContext={customAppLaunchContext?.appId === customApp.id ? customAppLaunchContext.context : null}
-            onClose={() => closeCustomAppRunner(customApp)}
-            onNotice={setNotice}
-          />
-        </CustomAppForegroundBoundary>
-      );
     }
 
     if (activeApp === "chat") {
@@ -3838,24 +2704,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
 
     if (activeApp === "regex_app") {
       return <PhoneRulesApp fixedTab="regex" onClose={() => setActiveApp(null)} />;
-    }
-
-    if (activeApp === "appmarket") {
-      return (
-        <AppMarketApp
-          onClose={() => {
-            setAppMarketLaunchContext(null);
-            setActiveApp(null);
-          }}
-          onOpenCustomApp={(appId: string) => {
-            setAppMarketLaunchContext(null);
-            openCustomApp(toCustomAppIconId(appId));
-          }}
-          onInstallToDesktop={handleInstallCustomAppToDesktop}
-          onNotice={setNotice}
-          launchContext={appMarketLaunchContext}
-        />
-      );
     }
 
     const registeredApp = getRegisteredApp(activeApp);
@@ -3978,78 +2826,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                       {achievementToast.desc}
                     </div>
                   ) : null}
-                </div>
-              ) : null}
-
-
-
-              {customAppBackgroundRuns.length > 0 || customAppBackgroundToolRuns.length > 0 ? (
-                <div
-                  aria-hidden
-                  style={{
-                    position: "fixed",
-                    left: "-10000px",
-                    top: 0,
-                    width: 1,
-                    height: 1,
-                    overflow: "hidden",
-                    opacity: 0,
-                    pointerEvents: "none",
-                  }}
-                >
-                  {customAppBackgroundRuns.map(run => (
-                    <CustomAppBackgroundRunnerBoundary
-                      key={run.id}
-                      runId={run.id}
-                      kind="event"
-                      onEventError={handleCustomAppBackgroundComplete}
-                    >
-                      <Suspense fallback={null}>
-                      <CustomAppRunner
-                        app={run.app}
-                        launchContext={run.launchContext}
-                        embedded
-                        backgroundEvent={{
-                          runId: run.id,
-                          eventName: run.eventName,
-                          payload: run.payload,
-                          timeoutMs: run.timeoutMs,
-                        }}
-                        onClose={() => handleCustomAppBackgroundComplete(run.id, { ok: true, reason: "closed" })}
-                        onNotice={setNotice}
-                        onBackgroundEventComplete={handleCustomAppBackgroundComplete}
-                      />
-                      </Suspense>
-                    </CustomAppBackgroundRunnerBoundary>
-                  ))}
-                  {customAppBackgroundToolRuns.map(run => (
-                    <CustomAppBackgroundRunnerBoundary
-                      key={run.id}
-                      runId={run.id}
-                      kind="tool"
-                      onToolError={handleCustomAppBackgroundToolComplete}
-                    >
-                      <Suspense fallback={null}>
-                      <CustomAppRunner
-                        app={run.app}
-                        launchContext={run.launchContext}
-                        embedded
-                        backgroundTool={{
-                          runId: run.id,
-                          payload: run.payload,
-                          timeoutMs: run.timeoutMs,
-                        }}
-                        onClose={() => handleCustomAppBackgroundToolComplete(run.id, {
-                          ok: false,
-                          reason: "closed",
-                          error: "APP handler 在工具执行完成前关闭。",
-                        })}
-                        onNotice={setNotice}
-                        onBackgroundToolComplete={handleCustomAppBackgroundToolComplete}
-                      />
-                      </Suspense>
-                    </CustomAppBackgroundRunnerBoundary>
-                  ))}
                 </div>
               ) : null}
 
@@ -4267,12 +3043,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                               if (isFolderIconId(iconId)) {
                                 const folder = folders[iconId];
                                 if (!folder) return null;
-                                // 聊天图标不再聚合未读红点：未读提醒只保留在聊天会话列表内
-                                const folderBadge = folder.icons.reduce((sum, memberId) => {
-                                  const appId = customAppIdFromIconId(memberId);
-                                  if (appId) return sum + (customAppBadges[appId] ?? 0);
-                                  return sum;
-                                }, 0);
                                 return (
                                   <button
                                     key={iconId}
@@ -4286,11 +3056,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                                       <span className="folder-mini-grid">
                                         {folder.icons.slice(0, 4).map(memberId => renderFolderMini(memberId))}
                                       </span>
-                                      {folderBadge > 0 ? (
-                                        <span className="desktop-icon-badge" aria-label={`${folderBadge} 条未读`}>
-                                          {folderBadge > 99 ? "99+" : folderBadge}
-                                        </span>
-                                      ) : null}
                                     </span>
                                     <span className="icon-label">{folder.name}</span>
                                   </button>
@@ -4298,17 +3063,10 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                               }
                               const icon = getDesktopIconMeta(iconId);
                               if (!icon) return null;
-                              const customApp = icon.customApp;
-                              const builtinIconId = customApp ? null : icon.id as IconId;
+                              const builtinIconId = icon.id as IconId;
                               const iconSkinId = activeIconSkins[iconId];
                               const iconSkinUrl = iconSkinId ? themeAssets[iconSkinId] ?? null : null;
-                              const customIconUrl = customApp && customAppIconStyles[customApp.id] !== "global"
-                                ? customApp.iconDataUrl ?? null
-                                : null;
-                              const iconImageUrl = iconSkinUrl || customIconUrl;
-                              const hasImageIcon = Boolean(iconImageUrl);
-                              // 聊天图标右上角不显示未读红点（用户偏好）：未读只在聊天会话列表内以红点展示
-                              const badgeCount = customApp ? customAppBadges[customApp.id] ?? 0 : 0;
+                              const hasImageIcon = Boolean(iconSkinUrl);
                               return (
                                 <button
                                   key={iconId}
@@ -4323,33 +3081,24 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                                     style={hasImageIcon ? undefined : { "--icon-tone": icon.tone } as React.CSSProperties}
                                     aria-hidden
                                   >
-                                    {iconImageUrl ? (
+                                    {iconSkinUrl ? (
                                       <span
                                         className="icon-skin-layer"
-                                        style={{ backgroundImage: `url("${iconImageUrl}")` }}
+                                        style={{ backgroundImage: `url("${iconSkinUrl}")` }}
                                       />
                                     ) : null}
-                                    {builtinIconId ? (
-                                      <IconGlyph
-                                        id={builtinIconId}
-                                        className={
-                                          builtinIconId === "music"
-                                            ? iconSkinUrl
-                                              ? "icon-glyph icon-glyph-music icon-glyph-hidden"
-                                              : "icon-glyph icon-glyph-music"
-                                            : iconSkinUrl
-                                              ? "icon-glyph icon-glyph-hidden"
-                                              : "icon-glyph"
-                                        }
-                                      />
-                                    ) : customIconUrl ? null : (
-                                      <CustomAppGlyph seed={customApp?.name || icon.label} className="icon-glyph" />
-                                    )}
-                                    {badgeCount > 0 ? (
-                                      <span className="desktop-icon-badge" aria-label={`${badgeCount} 条未读`}>
-                                        {badgeCount > 99 ? "99+" : badgeCount}
-                                      </span>
-                                    ) : null}
+                                    <IconGlyph
+                                      id={builtinIconId}
+                                      className={
+                                        builtinIconId === "music"
+                                          ? iconSkinUrl
+                                            ? "icon-glyph icon-glyph-music icon-glyph-hidden"
+                                            : "icon-glyph icon-glyph-music"
+                                          : iconSkinUrl
+                                            ? "icon-glyph icon-glyph-hidden"
+                                            : "icon-glyph"
+                                      }
+                                    />
                                   </span>
                                   <span className="icon-label">{icon.label}</span>
                                 </button>
@@ -4399,15 +3148,10 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                   {dock.map((iconId) => {
                     const icon = getDesktopIconMeta(iconId);
                     if (!icon) return null;
-                    const customApp = icon.customApp;
-                    const builtinIconId = customApp ? null : (icon.id as IconId);
+                    const builtinIconId = icon.id as IconId;
                     const iconSkinId = activeIconSkins[iconId];
                     const iconSkinUrl = iconSkinId ? themeAssets[iconSkinId] ?? null : null;
-                    const customIconUrl = customApp && customAppIconStyles[customApp.id] !== "global"
-                      ? customApp.iconDataUrl ?? null
-                      : null;
-                    const iconImageUrl = iconSkinUrl || customIconUrl;
-                    const hasImageIcon = Boolean(iconImageUrl);
+                    const hasImageIcon = Boolean(iconSkinUrl);
                     const isDragging = dragItem?.type === "icon" && dragItem.id === iconId;
                     return (
                       <button
@@ -4427,25 +3171,21 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                           style={hasImageIcon ? undefined : { "--icon-tone": icon.tone } as React.CSSProperties}
                           aria-hidden
                         >
-                          {iconImageUrl ? (
-                            <span className="icon-skin-layer" style={{ backgroundImage: `url("${iconImageUrl}")` }} />
+                          {iconSkinUrl ? (
+                            <span className="icon-skin-layer" style={{ backgroundImage: `url("${iconSkinUrl}")` }} />
                           ) : null}
-                          {builtinIconId ? (
-                            <IconGlyph
-                              id={builtinIconId}
-                              className={
-                                builtinIconId === "music"
-                                  ? iconSkinUrl
-                                    ? "icon-glyph icon-glyph-music icon-glyph-hidden"
-                                    : "icon-glyph icon-glyph-music"
-                                  : iconSkinUrl
-                                    ? "icon-glyph icon-glyph-hidden"
-                                    : "icon-glyph"
-                              }
-                            />
-                          ) : customIconUrl ? null : (
-                            <CustomAppGlyph seed={customApp?.name || icon.label} className="icon-glyph" />
-                          )}
+                          <IconGlyph
+                            id={builtinIconId}
+                            className={
+                              builtinIconId === "music"
+                                ? iconSkinUrl
+                                  ? "icon-glyph icon-glyph-music icon-glyph-hidden"
+                                  : "icon-glyph icon-glyph-music"
+                                : iconSkinUrl
+                                  ? "icon-glyph icon-glyph-hidden"
+                                  : "icon-glyph"
+                            }
+                          />
                         </span>
                         <span className="icon-label">{icon.label}</span>
                       </button>
@@ -4454,9 +3194,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                 </footer>
               <DebugPromptGate />
               <QuickActionFloat />
-              <Suspense fallback={null}><MascotFloat /></Suspense>
-              {/* 预览弹窗宿主：独立于桌宠的展开/收起状态，否则桌宠收成小球时弹不出来 */}
-              <Suspense fallback={null}><MascotPreviewHost /></Suspense>
 
               {/* Widget Picker Bottom Sheet */}
               {showWidgetPicker && (
@@ -4606,15 +3343,9 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                             {members.map((memberId) => {
                               const meta = getDesktopIconMeta(memberId);
                               if (!meta) return null;
-                              const memberCustomApp = meta.customApp;
-                              const memberBuiltinId = memberCustomApp ? null : meta.id as IconId;
+                              const memberBuiltinId = meta.id as IconId;
                               const memberSkinId = activeIconSkins[memberId];
                               const memberSkinUrl = memberSkinId ? themeAssets[memberSkinId] ?? null : null;
-                              const memberCustomUrl = memberCustomApp && customAppIconStyles[memberCustomApp.id] !== "global"
-                                ? memberCustomApp.iconDataUrl ?? null
-                                : null;
-                              const memberImageUrl = memberSkinUrl || memberCustomUrl;
-                              const memberBadge = memberCustomApp ? customAppBadges[memberCustomApp.id] ?? 0 : 0;
                               return (
                                 <button
                                   key={memberId}
@@ -4627,26 +3358,17 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                                   onPointerCancel={cancelFolderIconPress}
                                 >
                                   <span
-                                    className={memberImageUrl ? "icon-glyph-box icon-glyph-box-skin" : "icon-glyph-box"}
-                                    style={memberImageUrl ? undefined : { "--icon-tone": meta.tone } as CSSProperties}
+                                    className={memberSkinUrl ? "icon-glyph-box icon-glyph-box-skin" : "icon-glyph-box"}
+                                    style={memberSkinUrl ? undefined : { "--icon-tone": meta.tone } as CSSProperties}
                                     aria-hidden
                                   >
-                                    {memberImageUrl ? (
-                                      <span className="icon-skin-layer" style={{ backgroundImage: `url("${memberImageUrl}")` }} />
+                                    {memberSkinUrl ? (
+                                      <span className="icon-skin-layer" style={{ backgroundImage: `url("${memberSkinUrl}")` }} />
                                     ) : null}
-                                    {memberBuiltinId ? (
-                                      <IconGlyph
-                                        id={memberBuiltinId}
-                                        className={memberSkinUrl ? "icon-glyph icon-glyph-hidden" : "icon-glyph"}
-                                      />
-                                    ) : memberCustomUrl ? null : (
-                                      <CustomAppGlyph seed={memberCustomApp?.name || ""} className="icon-glyph" />
-                                    )}
-                                    {memberBadge > 0 ? (
-                                      <span className="desktop-icon-badge" aria-label={`${memberBadge} 条未读`}>
-                                        {memberBadge > 99 ? "99+" : memberBadge}
-                                      </span>
-                                    ) : null}
+                                    <IconGlyph
+                                      id={memberBuiltinId}
+                                      className={memberSkinUrl ? "icon-glyph icon-glyph-hidden" : "icon-glyph"}
+                                    />
                                   </span>
                                   <span className="icon-label">{meta.label}</span>
                                 </button>
