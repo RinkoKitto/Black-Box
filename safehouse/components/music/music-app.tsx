@@ -25,7 +25,7 @@ import {
     type NeteasePlaylistDetail, type NeteaseUserDetail, type NeteasePlayRecord,
     type NeteaseDjRadio, type NeteaseDjProgram, type NeteaseAlbumSub, type NeteaseUserEvent,
 } from "@/lib/music-service";
-import { clearMusicCloudSyncData } from "@/lib/chat-engine";
+import { clearMusicCloudSyncData } from "@/lib/music-sync";
 import MusicCommentsPage from "./music-comments";
 import { getMusicWidgetStyle, setMusicWidgetStyle, type MusicWidgetStyle } from "@/lib/listen-together";
 import {

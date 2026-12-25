@@ -85,10 +85,8 @@ import { formatToolsForPrompt, formatToolSchema } from "./tool-prompt";
 import { parseToolCalls, parseToolFetches, executeToolCalls, formatToolResults } from "./tool-executor";
 import type { ToolCall, ToolResult } from "./tool-executor";
 import { getCustomStickerNames, getCustomStickerExample } from "./custom-sticker-storage";
-import { loadAllTracks } from "./music-storage";
 import { getActiveAppTags } from "./content-tag-utils";
-import { isNeteaseConfigured, getUserPlaylists, getPlaylistTracks, checkLoginStatus, loadMusicApiConfig } from "./music-service";
-import { buildListenTogetherPromptHint } from "./listen-together";
+import { collectAppChatMacros } from "./core/app-chat-context";
 import { buildCalendarScheduleMarker, clockForCalendarOwner, getCurrentCalendarScheduleForPrompt } from "./calendar-storage";
 import { formatPresenceForPrompt, resolveCharacterPresence } from "./presence-engine";
 
@@ -1418,106 +1416,6 @@ export async function sendLLMToolRequest(
     }
 }
 
-// ── Persisted music sync data (localStorage, updated by user via sync button) ──
-const MUSIC_SYNC_KEY = "ai_phone_music_sync_v1";
-registerKvMigration(MUSIC_SYNC_KEY);
-
-type MusicSyncData = {
-    loggedIn: boolean;
-    playlistSummary: string;
-    localSummary: string;
-    syncedAt: string; // ISO date
-};
-
-function loadMusicSyncData(): MusicSyncData | null {
-    try {
-        const raw = typeof window !== "undefined" ? kvGet(MUSIC_SYNC_KEY) : null;
-        return raw ? JSON.parse(raw) : null;
-    } catch { return null; }
-}
-
-function saveMusicSyncData(data: MusicSyncData): void {
-    try { kvSet(MUSIC_SYNC_KEY, JSON.stringify(data)); } catch { }
-}
-
-export function clearMusicCloudSyncData(): void {
-    const prev = loadMusicSyncData();
-    saveMusicSyncData({
-        loggedIn: false,
-        playlistSummary: "",
-        localSummary: prev?.localSummary ?? "",
-        syncedAt: new Date().toISOString(),
-    });
-}
-
-/** Read-only: check persisted login status (no network) */
-export async function isNeteaseLoggedIn(): Promise<boolean> {
-    if (!isNeteaseConfigured()) return false;
-    return loadMusicSyncData()?.loggedIn ?? false;
-}
-
-/** Read-only: build local music list from persisted sync data (no network/IndexedDB) */
-export async function buildMusicLocalMacro(): Promise<string> {
-    return loadMusicSyncData()?.localSummary ?? "";
-}
-
-/** Read-only: build netease playlist summary from persisted sync data (no network) */
-export async function buildMusicCloudMacro(): Promise<string> {
-    return loadMusicSyncData()?.playlistSummary ?? "";
-}
-
-/**
- * Sync music data from all sources (local IndexedDB + Netease API).
- * Called by user via sync button. Persists results to localStorage.
- */
-export async function syncMusicData(): Promise<MusicSyncData> {
-    // 1. Check login status
-    let loggedIn = false;
-    if (isNeteaseConfigured()) {
-        try {
-            const cfg = loadMusicApiConfig();
-            const status = await checkLoginStatus(cfg.baseUrl);
-            loggedIn = status.loggedIn;
-        } catch { }
-    }
-
-    // 2. Build playlist summary (only if logged in)
-    let playlistSummary = "";
-    if (loggedIn) {
-        try {
-            const playlists = await getUserPlaylists();
-            const lines: string[] = [];
-            const top = playlists.slice(0, 2);
-            const trackResults = await Promise.all(top.map(pl => getPlaylistTracks(pl.id)));
-            for (let i = 0; i < top.length; i++) {
-                const songs = trackResults[i];
-                if (songs.length > 0) {
-                    lines.push(`歌单「${top[i].name}」：${songs.slice(0, 10).map(s => s.name).join("、")}`);
-                }
-            }
-            playlistSummary = lines.join("\n");
-        } catch { }
-    }
-
-    // 3. Build local music summary
-    let localSummary = "";
-    try {
-        const tracks = await loadAllTracks();
-        if (tracks.length > 0) {
-            localSummary = tracks.slice(0, 30).map(t => t.title).join("、");
-        }
-    } catch { }
-
-    const data: MusicSyncData = {
-        loggedIn,
-        playlistSummary,
-        localSummary,
-        syncedAt: new Date().toISOString(),
-    };
-    saveMusicSyncData(data);
-    return data;
-}
-
 export type ChatCompletionPart = {
     text: string;
     toolNotice?: string;
@@ -1939,7 +1837,7 @@ export async function buildChatPromptMessages(
         }
     }
 
-    const [memResults, coreResults, musicLocal, musicCloud] = await Promise.all([
+    const [memResults, coreResults] = await Promise.all([
         // 召回主线用"当前用户消息 + 最近几轮对话"，世界书命中只当背景——
         // 以前整轮只喂 wbActivationContext，日历/今日世界里的无关事件会主导检索。
         retrieveMemoriesForPrompt(
@@ -1948,9 +1846,17 @@ export async function buildChatPromptMessages(
             memConfig,
         ).catch(() => null),
         retrieveCoreMemoriesForPrompt(character.id, memConfig).catch(() => null),
-        buildMusicLocalMacro(),
-        buildMusicCloudMacro(),
     ]);
+
+    // Read-only snapshots from registered Apps (e.g. Music, future Apps) via lib/core/app-chat-context.
+    const appMacros = collectAppChatMacros({
+        characterId: character.id,
+        sessionId: session.id,
+        isGroup: !!session.isGroup,
+    });
+    const musicLocal = appMacros.musicLocal ?? "";
+    const musicCloud = appMacros.musicCloud ?? "";
+    const musicOnlineHint = appMacros.musicOnlineHint ?? "\n";
 
     const longTermMemories = memResults ? formatLongTermMemories(memResults) : "";
     const coreMemories = coreResults ? formatCoreMemories(coreResults) : "";
@@ -1965,7 +1871,6 @@ export async function buildChatPromptMessages(
         dailyWorld,
     ].filter(Boolean).join("\n");
     const currentSchedule = getCurrentCalendarScheduleForPrompt("character", character.id, now);
-    const musicOnlineHint = isNeteaseConfigured() ? "- 你可以推荐任何歌曲，系统会在线搜索并播放。不局限于用户本地音乐库。\n" : "\n";
     const pluginPrompt = await runChatPluginTransform("prompt.system", {
         sessionId: session.id,
         isGroup: !!session.isGroup,
@@ -2058,11 +1963,8 @@ export async function buildChatPromptMessages(
             content: `【你的过往经历目录（聊起过去时请按这些事实讲述，不要乱编）】\n${pastLines.join("\n")}`,
         });
     }
-    // 正在一起听歌状态：让角色实时知道当前播放的歌名、歌手、进度与歌词
-    const listenTogetherHint = buildListenTogetherPromptHint(character.id);
-    if (listenTogetherHint) {
-        llmMessages.push({ role: "system", content: listenTogetherHint });
-    }
+    // 注：一起听歌等外部 App 的实时只读状态已通过 lib/core/app-chat-context
+    // 自动经由 prompt-pipeline 注入，chat-engine 不再直接导入任何具体 App。
     // 时间锚点：尾部压一条高显著度"现在"。隔夜续聊时模型容易把"昨晚晚安"当"今天"——
     // 历史里的逐条时间戳不够醒目，末位注入让它在生成时把注意力锚在当前时刻。
     if (resolvePromptTimeAware(loadChatAppSettings().timeAware)) {

@@ -4,6 +4,7 @@
 
 import { lazy } from "react";
 import { registerApp, type SafehouseAppHostProps } from "./app-registry";
+import { registerMusicFeature } from "@/features/music";
 
 let registered = false;
 
@@ -11,11 +12,8 @@ export function ensureBuiltinAppsRegistered(): void {
   if (registered) return;
   registered = true;
 
-  registerApp({
-    id: "music",
-    label: "音乐",
-    Component: lazy(() => import("@/components/music/music-app")) as React.ComponentType<SafehouseAppHostProps>,
-  });
+  // Pluggable feature modules (UI + read-only Chat Context)
+  registerMusicFeature();
 
   registerApp({
     id: "calendar",

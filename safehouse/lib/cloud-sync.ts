@@ -11,7 +11,7 @@ import { loadApiConfigs } from "./settings-storage";
 import { httpFetch } from "./native-http";
 import { createKvStore } from "./core/kv-store";
 import { loadNotifyCloudConfig } from "./cloud-config";
-import { loadBgActivityConfig } from "@/components/settings/background-activity-settings";
+import { loadBgActivityConfig } from "./background-activity-config";
 
 export type CloudEmittedMessage = {
     id: string;

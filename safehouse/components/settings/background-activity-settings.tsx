@@ -5,54 +5,20 @@ import { Activity, Clock, Moon, MessageCircle, Plus, X, Zap } from "lucide-react
 import { Toggle } from "@/components/ui/form";
 import { loadCharacters } from "@/lib/character-storage";
 import { loadApiConfigs } from "@/lib/settings-storage";
-import { kvGet, kvSet, registerKvMigration } from "@/lib/kv-db";
+import {
+    BG_ACTIVITY_STORAGE_KEY,
+    loadBgActivityConfig,
+    saveBgActivityConfig,
+    type BgActivityConfig,
+    type BgCharacterRule,
+} from "@/lib/background-activity-config";
 
-export const BG_ACTIVITY_STORAGE_KEY = "safehouse_bg_activity_v1";
-registerKvMigration(BG_ACTIVITY_STORAGE_KEY);
-
-export type BgCharacterRule = {
-    characterId: string;
-    frequency: "low" | "medium" | "high";
-    realisticMode: boolean;
-    restraint: "low" | "normal" | "warm";
-    proactivityOffset: -40 | -20 | 0 | 20 | 40;
-    limitCountEnabled: boolean;
-    maxProactiveCount: number;
+export {
+    BG_ACTIVITY_STORAGE_KEY,
+    loadBgActivityConfig,
+    type BgActivityConfig,
+    type BgCharacterRule,
 };
-
-export type BgActivityConfig = {
-    enabled: boolean;
-    intervalValue: number;
-    intervalUnit: "minutes" | "hours";
-    dedicatedApiId: string;
-    dndEnabled: boolean;
-    dndStart: string;
-    dndEnd: string;
-    showActivityBubble: boolean;
-    characters: BgCharacterRule[];
-};
-
-const DEFAULT_BG: BgActivityConfig = {
-    enabled: false,
-    intervalValue: 5,
-    intervalUnit: "hours",
-    dedicatedApiId: "",
-    dndEnabled: false,
-    dndStart: "23:30",
-    dndEnd: "07:30",
-    showActivityBubble: true,
-    characters: [],
-};
-
-export function loadBgActivityConfig(): BgActivityConfig {
-    const raw = kvGet(BG_ACTIVITY_STORAGE_KEY);
-    if (!raw) return DEFAULT_BG;
-    try {
-        return { ...DEFAULT_BG, ...(JSON.parse(raw) as Partial<BgActivityConfig>) };
-    } catch {
-        return DEFAULT_BG;
-    }
-}
 
 export function BackgroundActivitySettings({ onNotice }: { onNotice?: (msg: string) => void }) {
     const [cfg, setCfg] = useState<BgActivityConfig>(() => loadBgActivityConfig());
@@ -61,7 +27,7 @@ export function BackgroundActivitySettings({ onNotice }: { onNotice?: (msg: stri
 
     const save = (next: BgActivityConfig, msg?: string) => {
         setCfg(next);
-        kvSet(BG_ACTIVITY_STORAGE_KEY, JSON.stringify(next));
+        saveBgActivityConfig(next);
         if (msg) onNotice?.(msg);
     };
 

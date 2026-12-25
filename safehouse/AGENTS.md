@@ -3,9 +3,11 @@
 Instructions for coding agents working in `safehouse/`.
 
 > **强制架构规范**：在 `safehouse/` 内新增、修改或删除任何功能前，必须先阅读仓库根目录 [`../AGENTS.md`](../AGENTS.md) 与 [`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md)。
-> - 桌面 App 一律通过 `lib/core/builtin-apps.ts` 注册，不改 `desktop-shell.tsx` 路由；
+> - 桌面 App 一律通过 `lib/core/builtin-apps.ts`（或 `features/<app>/index.ts`）注册，不改 `desktop-shell.tsx` 路由；
+> - 独立 App 想让聊天读取数据时，一律通过 `lib/core/app-chat-context.ts` 注册**只读**快照（参考 `features/music/index.ts`），聊天引擎严禁直接 `import` 具体 App 的内部文件；
 > - 拍一拍/改昵称/双向拉黑/火花/成就等互动一律通过 `lib/core/interaction-engine.ts` 注册，不硬塞进 `chat-room.tsx`；
 > - 新工具走 `lib/core/tool-registry.ts`，新上下文走 `lib/core/prompt-pipeline.ts`，新存储走 `lib/core/kv-store.ts`，跨模块事件走 `lib/core/event-bus.ts`；
+> - `lib/` 层禁止反向导入 `components/`（配置与数据存储一律放在 `lib/`）；
 > - **新旧绝不并存**：新版落地当场删旧版，禁止留 `Legacy*` 死代码。
 
 ## Code style
