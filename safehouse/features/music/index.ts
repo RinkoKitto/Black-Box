@@ -15,6 +15,7 @@ import { registerApp, type SafehouseAppHostProps } from "@/lib/core/app-registry
 import { registerAppChatContext } from "@/lib/core/app-chat-context";
 import { buildListenTogetherPromptHint, loadListenTogetherSession, loadNowPlayingSnapshot } from "@/lib/listen-together";
 import { getMusicCloudSummary, getMusicLocalSummary, getMusicOnlineHint } from "@/lib/music-sync";
+import { registerMusicTools } from "./tools";
 
 let musicRegistered = false;
 
@@ -27,6 +28,8 @@ export function registerMusicFeature(): void {
         label: "音乐",
         Component: lazy(() => import("@/components/music/music-app")) as React.ComponentType<SafehouseAppHostProps>,
     });
+
+    registerMusicTools();
 
     registerAppChatContext({
         appId: "music",
