@@ -1076,8 +1076,7 @@ export async function parseAndSaveResponse(
         senderCharacterId: sess?.isGroup ? options?.senderCharacterId : sess?.contactId,
     }).parts;
 
-    // Detect call triggers and AI media actions, filter them out (not stored as messages)
-    let triggerCall: "voice" | "video" | undefined;
+    // Detect AI media actions and filter deprecated live call markers (historical cards stay readable)
     const charName = resolveFollowUpSenderName(sessionId);
 
     // 快捷动作配对消息：tool_call 存标记原文（组装器不跳过，历史上下文与模型当初
@@ -1100,8 +1099,7 @@ export async function parseAndSaveResponse(
 
     const filteredParts: ParsedMessagePart[] = [];
     for (const p of parts) {
-        if (p.mediaType === "voice_call") { triggerCall = "voice"; continue; }
-        if (p.mediaType === "video_call") { triggerCall = "video"; continue; }
+        if (p.mediaType === "voice_call" || p.mediaType === "video_call") { continue; }
         // 「丢弃角色输出的无效表情包」开关（主动消息路径）
         if (p.mediaType === "sticker" && sess?.discardInvalidStickers === true) {
             const senderIds = sess.isGroup ? (sess.participantIds ?? []) : [sess.contactId];
@@ -1124,19 +1122,6 @@ export async function parseAndSaveResponse(
             continue;
         }
         filteredParts.push(p);
-    }
-
-    // Save call trigger as system message (persists even when user is not in chat room)
-    if (triggerCall) {
-        const callLabel = triggerCall === "voice" ? "语音通话" : "视频通话";
-        pushChatMessage({
-            sessionId,
-            role: "system",
-            content: `[我发起了${callLabel}]`,
-            createdAt: options?.createdAt,
-            responseBatchId: createResponseBatchId(),
-            rawResponseText: `[我发起了${callLabel}]`,
-        });
     }
 
     if (filteredParts.length === 0) {
@@ -1175,10 +1160,6 @@ export async function parseAndSaveResponse(
                 createdAt: Number.isFinite(baseMs) ? new Date(baseMs + 2).toISOString() : undefined,
                 mediaType: "tool_notice",
             });
-        }
-        // Emit call trigger event for chat-room to pick up
-        if (triggerCall && typeof window !== "undefined") {
-            window.dispatchEvent(new CustomEvent("ai-call-trigger", { detail: { sessionId, type: triggerCall } }));
         }
         return { hasVisible: false, newCount: MAX_FOLLOW_UPS, stateValues };
     }
@@ -1285,11 +1266,6 @@ export async function parseAndSaveResponse(
                 sendBrowserNotification(charName, { body: partBody(part).slice(0, 60), icon: avatar || undefined });
             }, index * BACKGROUND_MESSAGE_STAGGER_MS);
         });
-    }
-
-    // Emit call trigger event for chat-room to pick up
-    if (triggerCall && typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("ai-call-trigger", { detail: { sessionId, type: triggerCall } }));
     }
 
     // 双语兜底:模型掉格式(没输出 原文|译文)的文本气泡自动补译。离线回端合并的

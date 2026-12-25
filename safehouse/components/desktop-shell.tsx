@@ -101,7 +101,6 @@ import { ensureGlobalBindingDefaults, resolveUserIdentity } from "@/lib/settings
 import { loadCharacters } from "@/lib/character-storage";
 import { pullCloudMessagesOnce, startCloudRealtimeListener } from "@/lib/cloud-sync";
 import { CHAT_MESSAGE_NOTICE_EVENT, CHAT_OPEN_SESSION_EVENT, type ChatMessageNoticeDetail } from "@/lib/chat-notification-events";
-const startIncomingCallVibration = () => () => {};
 import { installChatSoundListener, playChatSoundOnce, setMiniChatSoundSessionId, startChatSoundLoop } from "@/lib/chat-sound";
 const setMascotContext = (_ctx: unknown) => {};
 const DESKTOP_WIDGETS_CHANGED_EVENT = "desktop-widgets-changed";
@@ -1094,17 +1093,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   if (activeApp === "xiaohongshu" && !xiaohongshuMounted) setXiaohongshuMounted(true);
   if (activeApp === "shopping" && !shoppingMounted) setShoppingMounted(true);
   const [widgets, setWidgets] = useState<WidgetInstance[]>([]);
-  const [incomingCall, setIncomingCall] = useState<{
-    sessionId: string; type: "voice" | "video"; charName: string; charAvatar: string | null; isGroup?: boolean;
-  } | null>(null);
-  // 桌面来电横幅显示期间循环振动（开关在聊天主页"语音/视频来电振动"）
-  // + 循环来电铃声（角色专属提示音优先，其余在"全局聊天信息 → 提示音"）
-  useEffect(() => {
-    if (!incomingCall) return;
-    const stopRingtone = startChatSoundLoop("incomingCall", findChatSessionById(incomingCall.sessionId));
-    const stopVibration = startIncomingCallVibration();
-    return () => { stopRingtone(); stopVibration(); };
-  }, [incomingCall]);
   // 全局聊天提示音（新消息/发送消息）：监听消息落库事件，按各会话配置播放（角色专属优先于全局）
   useEffect(() => installChatSoundListener(), []);
   const [chatMessageNotice, setChatMessageNotice] = useState<{
@@ -1172,13 +1160,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
           setActiveApp(e.data.appId as DesktopIconId);
         } else if (e.data.action === "show_notice" && typeof e.data.message === "string") {
           setNotice(e.data.message);
-        } else if (e.data.action === "simulate_call" && typeof e.data.charName === "string") {
-          setIncomingCall({
-            sessionId: `diy-${Date.now()}`,
-            type: "voice",
-            charName: e.data.charName,
-            charAvatar: e.data.charAvatar || null,
-          });
         }
       }
     };
@@ -1823,124 +1804,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     // Specific pages update their own precise context via notifyMascotPageContext
   }, [activeApp]);
 
-  // Listen for AI-initiated call triggers globally (incoming call bar)
-  useEffect(() => {
-    const onTrigger = (e: Event) => {
-      const detail = (e as CustomEvent).detail;
-      if (!detail?.sessionId || !detail?.type) return;
-      if (detail.__fromBar) return;
-      const sessions = loadChatSessions();
-      const session = sessions.find(s => s.id === detail.sessionId);
-      if (!session) return;
-      const chars = loadCharacters();
-      const isGroup = !!session.isGroup;
-      // Group chat: use characterName from event detail; 1:1: use session.contactId
-      const char = isGroup
-        ? (detail.characterName ? chars.find(c => c.name === detail.characterName) : null)
-        : chars.find(c => c.id === session.contactId);
-      const charName = isGroup
-        ? (detail.characterName || session.groupName || "群聊")
-        : (session.alias || char?.name || "未知");
-      // Write call initiation system message
-      const callLabel = detail.type === "voice" ? "语音通话" : "视频通话";
-      if (isGroup) {
-        pushChatMessage({
-          sessionId: detail.sessionId,
-          role: "assistant",
-          content: `[我向群聊发起了${callLabel}]`,
-          ...(char ? { senderCharacterId: char.id, senderName: detail.characterName || charName } : {}),
-        });
-      } else {
-        const userName = resolveUserIdentity(session.contactId, "chat")?.name || "你";
-        pushChatMessage({
-          sessionId: detail.sessionId,
-          role: "assistant",
-          content: `[我向${userName}发起了${callLabel}]`,
-        });
-      }
-      setIncomingCall({
-        sessionId: detail.sessionId,
-        type: detail.type,
-        charName,
-        charAvatar: char?.avatar || null,
-        isGroup,
-      });
-      sendBrowserNotification("来电", {
-        body: `${charName} ${isGroup ? "群" : ""}${detail.type === "voice" ? "语音通话" : "视频通话"}`,
-        icon: char?.avatar || undefined,
-      });
-    };
-    // Chat-room dispatches this when it handles the call directly
-    const onDismiss = () => setIncomingCall(null);
-    window.addEventListener("ai-call-trigger", onTrigger);
-    window.addEventListener("incoming-call-dismiss", onDismiss);
-    return () => {
-      window.removeEventListener("ai-call-trigger", onTrigger);
-      window.removeEventListener("incoming-call-dismiss", onDismiss);
-    };
-  }, []);
-
-  // ── 离线来电（AI 在离线消息里输出【拨打电话】）──
-  // 三个入口汇到同一处：SW 转发的来电推送、通知点击冷启动的 ?ring= 参数、
-  // 安卓壳全屏来电接听后的 #incoming-call=（answered=1 直接进通话）。
-  // 超过有效期视为未接：不振铃，正文已照常合并进聊天。
-  useEffect(() => {
-    if (!desktopReady) return;
-    const CALL_VALID_MS = 120_000;
-    const trigger = (sessionId: string, callTs: number, answered: boolean) => {
-      if (!sessionId) return;
-      if (callTs > 0 && Date.now() - callTs > CALL_VALID_MS) return;
-      if (answered) {
-        // 壳上已经按过接听：跳过横幅，直接开聊天进通话屏（同横幅接听键的路径）
-        setActiveApp("chat" as IconId);
-        setChatInitSessionId(sessionId);
-        window.setTimeout(() => {
-          window.dispatchEvent(new CustomEvent("ai-call-trigger", {
-            detail: { sessionId, type: "voice", __fromBar: true },
-          }));
-        }, 600);
-        return;
-      }
-      window.dispatchEvent(new CustomEvent("ai-call-trigger", { detail: { sessionId, type: "voice" } }));
-    };
-    const onSwMessage = (event: MessageEvent) => {
-      const data = event.data as { type?: string; sessionId?: string; callTs?: number } | null;
-      if (!data || data.type !== "incoming_call_push") return;
-      trigger(String(data.sessionId || ""), Number(data.callTs) || 0, false);
-    };
-    try { navigator.serviceWorker?.addEventListener("message", onSwMessage); } catch { /* 无 SW 环境 */ }
-    const consumeCallHash = () => {
-      const hashMatch = window.location.hash.match(/incoming-call=([^&]+)(?:&rt=(\d+))?(?:&answered=(1))?/);
-      if (!hashMatch) return;
-      const url = new URL(window.location.href);
-      window.history.replaceState(null, "", url.pathname + url.search);
-      trigger(decodeURIComponent(hashMatch[1]), Number(hashMatch[2]) || 0, hashMatch[3] === "1");
-    };
-    // 冷启动参数：等聊天数据水合后再触发（找不到会话时 onTrigger 自会静默放弃）
-    const bootTimer = window.setTimeout(() => {
-      try {
-        const url = new URL(window.location.href);
-        const ring = url.searchParams.get("ring");
-        const rt = Number(url.searchParams.get("rt")) || 0;
-        if (ring) {
-          url.searchParams.delete("ring");
-          url.searchParams.delete("rt");
-          window.history.replaceState(null, "", url.pathname + url.search + url.hash);
-          trigger(decodeURIComponent(ring), rt, false);
-        } else {
-          consumeCallHash();
-        }
-      } catch { /* 参数解析失败按无来电处理 */ }
-    }, 1200);
-    // 热启动：壳 App 已在运行时接听 → loadUrl 只改 hash，走 hashchange
-    const onHashChange = () => { try { consumeCallHash(); } catch { /* ignore */ } };
-    window.addEventListener("hashchange", onHashChange);
-    return () => {
-      try { navigator.serviceWorker?.removeEventListener("message", onSwMessage); } catch { /* ignore */ }
-      window.clearTimeout(bootTimer);
-      window.removeEventListener("hashchange", onHashChange);
-    };
-  }, [desktopReady]);
+  // Legacy simulated call overlay & offline ring listeners removed.
 
   useEffect(() => {
     const ids = collectThemeAssetIds(draftTheme);
@@ -4189,71 +4053,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                 </div>
               ) : null}
 
-              {/* Incoming call bar — global overlay */}
-              {incomingCall && (
-                <div className="incoming-call-bar">
-                  <div className="incoming-call-bar-info">
-                    {incomingCall.charAvatar ? (
-                      <img src={incomingCall.charAvatar} alt="" className="incoming-call-bar-avatar" />
-                    ) : (
-                      <span className="incoming-call-bar-avatar incoming-call-bar-avatar-fallback">
-                        {incomingCall.charName[0] || "?"}
-                      </span>
-                    )}
-                    <div className="incoming-call-bar-text">
-                      <span className="incoming-call-bar-name">{incomingCall.charName}</span>
-                      <span className="incoming-call-bar-type">
-                        {incomingCall.isGroup ? "群" : ""}{incomingCall.type === "voice" ? "语音通话" : "视频通话"}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="incoming-call-bar-actions">
-                    <button
-                      className="incoming-call-bar-btn incoming-call-bar-decline"
-                      onClick={() => {
-                        const call = incomingCall;
-                        const callLabel = call.type === "voice" ? "语音通话" : "视频通话";
-                        playChatSoundOnce("hangup", findChatSessionById(call.sessionId)); // 拒接也是结束通话：播挂断音
-                        pushChatMessage({
-                          sessionId: call.sessionId,
-                          role: "user",
-                          content: `[我拒绝了${callLabel}]`,
-                        });
-                        setIncomingCall(null);
-                        // 拒接后让角色回应：聊天室开着时由房间接手，否则桌面兜底走后台回复（带生成锁与失败提示）
-                        window.dispatchEvent(new CustomEvent(CHAT_REQUEST_REPLY_EVENT, { detail: { sessionId: call.sessionId } }));
-                      }}
-                    >
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91" />
-                        <line x1="23" y1="1" x2="1" y2="23" />
-                      </svg>
-                    </button>
-                    <button
-                      className="incoming-call-bar-btn incoming-call-bar-accept"
-                      onClick={() => {
-                        const call = incomingCall;
-                        setIncomingCall(null);
-                        setActiveApp("chat" as IconId);
-                        setChatInitSessionId(call.sessionId);
-                        // Wait for chat-room to mount, then trigger the call screen
-                        // __fromBar prevents desktop-shell handler from re-showing the bar
-                        setTimeout(() => {
-                          window.dispatchEvent(new CustomEvent("ai-call-trigger", {
-                            detail: { sessionId: call.sessionId, type: call.type, __fromBar: true },
-                          }));
-                        }, 600);
-                      }}
-                    >
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
-                      </svg>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {chatMessageNotice && !incomingCall ? (
+              {chatMessageNotice ? (
                 <button
                   type="button"
                   className="chat-message-notice-bar"
