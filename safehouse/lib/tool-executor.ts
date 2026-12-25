@@ -34,7 +34,7 @@ import { characterWorkspace, agentComputerRequest, isAgentComputerConfigured } f
 import { AGENT_COMPUTER_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, MEMORY_MANAGE_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, SEND_FILE_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability } from "./internal-capability-storage";
 import { loadMemoryEntriesByType, saveMemoryEntry, loadMemoryConfig } from "./memory-storage";
 import { retrieveMemoriesForPrompt } from "./memory-service";
-import { executeRegisteredTool } from "./core/tool-registry";
+import { executeRegisteredTool, registerToolHandler } from "./core/tool-registry";
 import type { MemoryEntry } from "./memory-types";
 import { loadCharacters } from "./character-storage";
 import {
@@ -523,6 +523,7 @@ async function executeSingleToolCall(
     hint: ToolExecutionHint,
 ): Promise<ToolResult> {
     throwIfAborted(context?.signal);
+    ensureMusicToolsRegistered();
     const registeredResult = await executeRegisteredTool(
         { id: call.name, name: call.name, arguments: call.args ?? {} },
         {
@@ -1742,6 +1743,49 @@ async function executeMusicControlTool(call: ToolCall, context?: ToolExecutionCo
         persistToHistory: false,
         userNotice: "未知网易云音乐动作",
     };
+}
+
+// Register music tools through the pluggable core ToolRegistry (validating real feature dispatch).
+const MUSIC_REGISTERED_TOOL_NAMES = [
+    "查看音乐状态",
+    "查看音乐库概览",
+    "查看歌单歌曲",
+    "搜索音乐",
+    "播放音乐",
+    "加入播放列表",
+    "切换音乐",
+] as const;
+
+let musicToolsRegistered = false;
+function ensureMusicToolsRegistered(): void {
+    if (musicToolsRegistered) return;
+    musicToolsRegistered = true;
+    for (const toolName of MUSIC_REGISTERED_TOOL_NAMES) {
+        registerToolHandler({
+            name: toolName,
+            ownerFeature: "music",
+            handler: async (call, ctx) => {
+                const res = await executeMusicControlTool(
+                    { name: call.name, args: call.arguments },
+                    {
+                        appId: "chat",
+                        characterId: ctx.characterId,
+                        sessionId: ctx.sessionId,
+                        sourceEngine: ctx.isGroup ? "group_chat" : "chat",
+                    },
+                );
+                return {
+                    name: res.name,
+                    success: res.success,
+                    data: res.data,
+                    error: res.error,
+                    continueConversation: res.continueConversation,
+                    persistToHistory: res.persistToHistory,
+                    userNotice: res.userNotice,
+                };
+            },
+        });
+    }
 }
 
 async function executeCalendarTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {

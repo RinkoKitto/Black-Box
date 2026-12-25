@@ -176,10 +176,7 @@ class Organizer:
         self._cooldown_until = {}
 
     def _within_budget(self, tenant, character, day):
-        calls, tokens = self.store.db.execute(
-            'SELECT count(*), coalesce(sum(prompt_tokens + completion_tokens), 0) '
-            'FROM organizer_runs WHERE tenant=? AND character=? AND day=? AND status IN ("ok", "error")',
-            (tenant, character, day)).fetchone()
+        calls, tokens = self.store.organizer_daily_usage(tenant, character, day)
         return calls < self.daily_max_calls and tokens < self.daily_max_tokens
 
     def run_once(self, tenant, character, *, now_ms=None):
@@ -192,54 +189,17 @@ class Organizer:
         with self.store_lock:
             if not self._within_budget(tenant, character, day):
                 return {'status': 'budget_exhausted', 'created': 0, 'updated': 0}
-            prog = self.store.db.execute(
-                'SELECT last_message_id FROM organizer_progress WHERE tenant=? AND character=?',
-                scope).fetchone()
-            cursor = prog[0] if prog else 0
-            rows = self.store.db.execute(
-                'SELECT m.id, m.role, m.content, m.timestamp_ms, '
-                'm.source || ":" || coalesce(b.conversation_digest, "batch:" || m.batch_id), '
-                'b.external_id_digest '
-                'FROM messages m '
-                'LEFT JOIN batch_items b ON b.batch_id = m.batch_id '
-                'AND b.ordinal = m.ordinal AND b.message_id = m.id '
-                'WHERE m.tenant=? AND m.character=? AND m.id>? '
-                'ORDER BY m.id ASC LIMIT ?',
-                (tenant, character, cursor, self.batch_size)).fetchall()
+            rows, edited_mids = self.store.fetch_organizer_batch(
+                tenant, character, batch_size=self.batch_size)
             if not rows:
                 return {'status': 'idle', 'created': 0, 'updated': 0}
             last_id = rows[-1][0]
             turns = group_turns(rows, merge_window_ms=self.merge_window_ms)
             if not turns:
-                with self.store.db:
-                    self.store.db.execute(
-                        'INSERT INTO organizer_progress(tenant,character,last_message_id,updated_ms) '
-                        'VALUES(?,?,?,?) ON CONFLICT(tenant,character) DO UPDATE SET '
-                        'last_message_id=excluded.last_message_id, updated_ms=excluded.updated_ms',
-                        (tenant, character, last_id, now))
+                self.store.advance_organizer_progress(tenant, character, last_id, now)
                 return {'status': 'skipped_empty', 'created': 0, 'updated': 0}
-            # Detect cross-batch message edits (same external_id_digest seen earlier <= cursor).
-            batch_ext_ids = {r[5] for r in rows if r[5] is not None}
-            prior_ext_ids = set()
-            if batch_ext_ids and cursor > 0:
-                ph = ','.join('?' for _ in batch_ext_ids)
-                prior_ext_ids = {
-                    r[0] for r in self.store.db.execute(
-                        f'SELECT DISTINCT b.external_id_digest FROM messages m '
-                        f'JOIN batch_items b ON b.batch_id=m.batch_id AND b.ordinal=m.ordinal AND b.message_id=m.id '
-                        f'WHERE m.tenant=? AND m.character=? AND m.id<=? AND b.external_id_digest IN ({ph})',
-                        (tenant, character, cursor, *batch_ext_ids)).fetchall()
-                }
-            edited_mids = {r[0] for r in rows if r[5] in prior_ext_ids}
-            existing = self.store.db.execute(
-                'SELECT id, text, status FROM memories WHERE tenant=? AND character=? '
-                'AND status IN ("active", "locked") ORDER BY id DESC LIMIT 20',
-                scope).fetchall()
-            run_id = self.store.db.execute(
-                'INSERT INTO organizer_runs(tenant,character,day,started_ms,status,input_messages) '
-                'VALUES(?,?,?,?,?,?)',
-                (tenant, character, day, now, 'running', len(rows))).lastrowid
-            self.store.db.commit()
+            existing = self.store.list_active_memories_for_organizer(tenant, character, limit=20)
+            run_id = self.store.begin_organizer_run(tenant, character, day, now, len(rows))
 
         valid_ids = {mid for turn in turns for mid in turn['ids']}
         user_lines = ['【已有活跃记忆】']
@@ -280,75 +240,19 @@ class Organizer:
             self._record_failure(scope, run_id, now)
             return {'status': 'error', 'created': 0, 'updated': 0}
 
-        created_items = []
-        updated_items = []
         try:
             with self.store_lock:
-                with self.store.db:
-                    self.store.db.execute('BEGIN IMMEDIATE')
-                    for item in memories[:10]:
-                        if not isinstance(item, dict):
-                            raise TypeError('invalid memory item')
-                        raw_text = item.get('text')
-                        if raw_text is not None and not isinstance(raw_text, str):
-                            raise TypeError('invalid memory text type')
-                        text = (raw_text or '').strip()
-                        src_id = item.get('source_message_id')
-                        status = item.get('status', 'active')
-                        if not text or type(src_id) is not int or src_id not in valid_ids:
-                            continue
-                        if status not in ('active', 'finished_cold'):
-                            status = 'active'
-                        req_id = f'org:{run_id}:{src_id}:{len(created_items)}'
-                        mid = self.store._record_in_tx(
-                            tenant, character, text, source_message_id=src_id,
-                            request_id=req_id, status=status)
-                        created_items.append((mid, text, 1))
-
-                    for item in updates[:10]:
-                        if not isinstance(item, dict):
-                            raise TypeError('invalid update item')
-                        mem_id = item.get('memory_id')
-                        raw_text = item.get('text')
-                        if raw_text is not None and not isinstance(raw_text, str):
-                            raise TypeError('invalid update text type')
-                        text = (raw_text or '').strip()
-                        src_id = item.get('source_message_id')
-                        status = item.get('status')
-                        if not isinstance(mem_id, str) or type(src_id) is not int or src_id not in valid_ids:
-                            continue
-                        try:
-                            cur_status = self.store.get_status(tenant, character, mem_id)
-                        except (ValueError, LookupError):
-                            continue
-                        if cur_status == 'locked':
-                            continue
-                        if text:
-                            try:
-                                new_ver = self.store._update_memory_in_tx(
-                                    tenant, character, mem_id, text,
-                                    source_message_id=src_id, allow_locked=False)
-                                updated_items.append((mem_id, text, new_ver))
-                            except (PermissionError, ValueError, LookupError):
-                                continue
-                        if status in ('active', 'finished_cold') and status != cur_status:
-                            try:
-                                self.store._set_status_in_tx(tenant, character, mem_id, status)
-                            except (ValueError, LookupError):
-                                pass
-
-                    done_ms = int(time.time() * 1000)
-                    self.store.db.execute(
-                        'INSERT INTO organizer_progress(tenant,character,last_message_id,updated_ms) '
-                        'VALUES(?,?,?,?) ON CONFLICT(tenant,character) DO UPDATE SET '
-                        'last_message_id=excluded.last_message_id, updated_ms=excluded.updated_ms',
-                        (tenant, character, last_id, done_ms))
-                    self.store.db.execute(
-                        'UPDATE organizer_runs SET finished_ms=?, status="ok", '
-                        'memories_created=?, memories_updated=?, prompt_tokens=?, completion_tokens=? '
-                        'WHERE id=?',
-                        (done_ms, len(created_items), len(updated_items),
-                         prompt_tok, comp_tok, run_id))
+                created_items, updated_items = self.store.commit_organizer_run(
+                    tenant,
+                    character,
+                    run_id=run_id,
+                    last_message_id=last_id,
+                    valid_ids=valid_ids,
+                    memories=memories,
+                    updates=updates,
+                    prompt_tokens=prompt_tok,
+                    completion_tokens=comp_tok,
+                )
         except Exception:
             self._record_failure(scope, run_id, now)
             return {'status': 'error', 'created': 0, 'updated': 0}
@@ -382,10 +286,7 @@ class Organizer:
         backoff_ms = min(60_000 * (2 ** (fails - 1)), 3_600_000)
         self._cooldown_until[scope] = now + backoff_ms
         with self.store_lock:
-            with self.store.db:
-                self.store.db.execute(
-                    'UPDATE organizer_runs SET finished_ms=?, status="error" WHERE id=?',
-                    (int(time.time() * 1000), run_id))
+            self.store.fail_organizer_run(run_id, int(time.time() * 1000))
 
 
 class OrganizerLoop:

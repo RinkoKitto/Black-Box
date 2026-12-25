@@ -9,6 +9,7 @@ import { createOrGetSession, loadChatMessages, pushChatMessage } from "./chat-st
 import { determineBaseUrl } from "./api-helpers";
 import { loadApiConfigs } from "./settings-storage";
 import { httpFetch } from "./native-http";
+import { createKvStore } from "./core/kv-store";
 import { loadBgActivityConfig } from "@/components/settings/background-activity-settings";
 import { loadNotifyCloudConfig } from "@/components/settings/notification-cloud-settings";
 
@@ -21,7 +22,9 @@ export type CloudEmittedMessage = {
     createdAtMs: number;
 };
 
-const deliveredIds = new Set<string>();
+const MAX_PERSISTED_DELIVERED_IDS = 500;
+const deliveredIdsStore = createKvStore<string[]>("safehouse_cloud_delivered_ids_v1", []);
+const deliveredIds = new Set<string>(deliveredIdsStore.load());
 let activeEventSource: EventSource | null = null;
 let activeEventKey = "";
 let autoSyncListenerAttached = false;
@@ -32,10 +35,34 @@ function cleanBase(url: string): string {
     return (url || "").trim().replace(/\/+$/, "");
 }
 
-function deliverToLocalChat(msg: CloudEmittedMessage): boolean {
-    if (!msg?.id || !msg.characterId || !msg.content) return false;
-    if (deliveredIds.has(msg.id)) return false;
-    deliveredIds.add(msg.id);
+function recordDeliveredId(id: string): void {
+    deliveredIds.add(id);
+    const list = Array.from(deliveredIds).slice(-MAX_PERSISTED_DELIVERED_IDS);
+    deliveredIdsStore.save(list);
+}
+
+async function ackCloudMessages(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    const notifyCfg = loadNotifyCloudConfig();
+    const base = cleanBase(notifyCfg.relayUrl);
+    if (!base) return;
+    try {
+        await httpFetch(`${base}/sync/ack`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                ...(notifyCfg.relayToken ? { Authorization: `Bearer ${notifyCfg.relayToken}` } : {}),
+            },
+            body: JSON.stringify({ ids }),
+        });
+    } catch {
+        // Ignore transient network errors; server retains unacked messages and client dedups by ID.
+    }
+}
+
+function deliverToLocalChat(msg: CloudEmittedMessage): { delivered: boolean; ackable: boolean } {
+    if (!msg?.id || !msg.characterId || !msg.content) return { delivered: false, ackable: false };
+    if (deliveredIds.has(msg.id)) return { delivered: false, ackable: true };
 
     const session = createOrGetSession(msg.characterId);
     suppressAutoSyncUntil = Date.now() + 2000;
@@ -45,6 +72,7 @@ function deliverToLocalChat(msg: CloudEmittedMessage): boolean {
         content: msg.content,
         createdAt: msg.createdAt,
     });
+    recordDeliveredId(msg.id);
     window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId: session.id } }));
 
     // 若已开启通知权限，立即弹出系统通知
@@ -57,7 +85,7 @@ function deliverToLocalChat(msg: CloudEmittedMessage): boolean {
             });
         } catch { /* ignore notification errors */ }
     }
-    return true;
+    return { delivered: true, ackable: true };
 }
 
 export async function testCloudHealth(relayUrl?: string): Promise<{ ok: boolean; version?: string; error?: string }> {
@@ -142,8 +170,14 @@ export async function pullCloudMessagesOnce(): Promise<number> {
         if (!res.ok) return 0;
         const data = (await res.json()) as { messages?: CloudEmittedMessage[] };
         let count = 0;
+        const ackIds: string[] = [];
         for (const msg of data.messages ?? []) {
-            if (deliverToLocalChat(msg)) count += 1;
+            const res = deliverToLocalChat(msg);
+            if (res.delivered) count += 1;
+            if (res.ackable) ackIds.push(msg.id);
+        }
+        if (ackIds.length > 0) {
+            await ackCloudMessages(ackIds);
         }
         return count;
     } catch {
@@ -178,10 +212,14 @@ export async function triggerCloudTickOnce(): Promise<{
             ok?: boolean;
             results?: Array<{ characterName: string; status: string; messages?: CloudEmittedMessage[]; error?: string }>;
         };
+        const ackIds: string[] = [];
         for (const r of data.results ?? []) {
             for (const m of r.messages ?? []) {
-                deliverToLocalChat(m);
+                if (deliverToLocalChat(m).ackable) ackIds.push(m.id);
             }
+        }
+        if (ackIds.length > 0) {
+            await ackCloudMessages(ackIds);
         }
         return { ok: true, results: data.results ?? [] };
     } catch (err) {
@@ -216,7 +254,9 @@ export function startCloudRealtimeListener(): void {
     es.addEventListener("message", (evt: MessageEvent) => {
         try {
             const msg = JSON.parse(String(evt.data)) as CloudEmittedMessage;
-            deliverToLocalChat(msg);
+            if (deliverToLocalChat(msg).ackable) {
+                void ackCloudMessages([msg.id]);
+            }
         } catch { /* ignore malformed SSE payload */ }
     });
 

@@ -8,7 +8,6 @@ import { useMusicPlayerOptional } from "@/lib/music-context";
 import { resolveUserIdentity } from "@/lib/settings-storage";
 import { ContentDialog } from "@/components/ui/modal";
 import { loadDIYTemplates } from "@/lib/widget-storage";
-import { DIYWidgetRenderer } from "@/components/widgets/diy-widget-renderer";
 import { AnniversaryWidget } from "@/components/widgets/anniversary-widget";
 
 const DEFAULT_WHITE_IMAGE =
@@ -81,7 +80,7 @@ function WidgetContent({
   if (type.startsWith("diy-")) {
      const templates = loadDIYTemplates();
      const t = templates.find(temp => temp.id === type);
-     if (t) return <DIYWidgetRenderer widget={widget} preview={preview} template={t} onConfigChange={onConfigChange} />;
+     if (t) return null;
      return <div className="text-gray-400 text-xs p-2 text-center h-full flex items-center">找不到此 DIY 组件</div>;
   }
 

@@ -38,6 +38,26 @@ export function unregisterFeaturePromptContributors(ownerFeature: string): void 
   }
 }
 
+export function collectPromptContributionsSync(
+  ctx: PromptContributionContext,
+): PromptContribution[] {
+  const ordered = Array.from(contributors.values()).sort(
+    (a, b) => (a.priority ?? 100) - (b.priority ?? 100),
+  );
+  const results: PromptContribution[] = [];
+  for (const contributor of ordered) {
+    try {
+      const item = contributor.build(ctx);
+      if (item && !(item instanceof Promise) && item.content.trim()) {
+        results.push(item);
+      }
+    } catch (err) {
+      console.warn(`[PromptPipeline] sync contributor "${contributor.id}" failed:`, err);
+    }
+  }
+  return results;
+}
+
 export async function collectPromptContributions(
   ctx: PromptContributionContext,
 ): Promise<PromptContribution[]> {

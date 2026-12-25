@@ -12,8 +12,6 @@ import { loadMemoryConfig } from "./memory-storage";
 import type { MemoryConfig } from "./memory-types";
 import { estimateTokens } from "./token-counter";
 import { buildTwoLevelMomentThreads } from "./moments-comment-threading";
-import { loadDiaryEntries } from "./diary-entry-storage";
-import type { DiaryEntry, DiaryEntryBlock } from "./diary-entry-types";
 import { formatXiaohongshuShareForPrompt } from "./chat-share";
 import { stripStateAndInnerForPrompt } from "./prompt-sanitizer";
 import { renderUserNameMacro } from "./user-macro";
@@ -119,30 +117,6 @@ function renderCharacterMacro(text: string, charName?: string | null): string {
 function clipTimelineText(value: string, maxLength: number): string {
     const normalized = value.replace(/\s+/g, " ").trim();
     return normalized.length > maxLength ? `${normalized.slice(0, maxLength)}...` : normalized;
-}
-
-function formatDiaryBlockForTimeline(block: DiaryEntryBlock): string {
-    if (block.type === "paragraph" || block.type === "quote") return block.text;
-    if (block.type === "correction") return block.replacement || block.text;
-    if (block.type === "image") return block.caption || block.description;
-    if (block.type === "todo") return [
-        block.title,
-        block.items.map(item => `${item.done ? "完成" : "待办"}:${item.text}`).join(" / "),
-    ].filter(Boolean).join(" ");
-    return "";
-}
-
-function formatDiaryEntryForTimeline(entry: DiaryEntry, timeAware: boolean, timestampOptions?: PromptTimestampOptions): string {
-    const body = entry.blocks.map(formatDiaryBlockForTimeline).filter(Boolean).join(" ") || entry.body;
-    const markers = Array.from(new Set([
-        entry.mood,
-        entry.weather,
-        ...entry.tags,
-    ].map(item => item.trim()).filter(Boolean))).slice(0, 4);
-    const markerText = markers.length > 0 ? `（${markers.join(" / ")}）` : "";
-    const title = entry.title.trim() || "未命名日记";
-    const text = clipTimelineText(body || title, 900);
-    return `${formatPromptEventLabel("日记", entry.createdAt, timeAware, timestampOptions)} ${entry.characterName}写了一篇日记《${title}》${markerText}：${text}`;
 }
 
 /**
@@ -601,22 +575,6 @@ export function loadNativeTimeline(
                 timeAware,
                 timestampOptions,
             }),
-        });
-    }
-
-    // ── Diary entries ──
-    const diaryEntries = loadDiaryEntries().filter(entry =>
-        entry.characterId === characterId
-        && (!options?.afterTimestamp || entry.createdAt > options.afterTimestamp)
-    );
-    for (const diaryEntry of diaryEntries) {
-        entries.push({
-            id: diaryEntry.id,
-            sourceApp: "diary",
-            sourceDetail: "diary_entry",
-            authorType: "character",
-            timestamp: diaryEntry.createdAt,
-            content: formatDiaryEntryForTimeline(diaryEntry, timeAware, timestampOptions),
         });
     }
 

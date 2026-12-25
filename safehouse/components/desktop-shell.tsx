@@ -117,7 +117,7 @@ const PhoneSettingsApp = lazy(() => import("@/components/phone-settings-app").th
 const PhoneChatApp = lazy(() => import("@/components/chat/phone-chat-app").then(m => ({ default: m.PhoneChatApp })));
 const MusicPlayer = lazy(() => import("@/components/music/music-player"));
 const MusicFloat = lazy(() => import("@/components/music/music-float"));
-const MiniAppWindow = lazy(() => import("@/components/music/mini-app-window"));
+const MiniAppWindow = lazy(() => import("@/components/ui/mini-app-window"));
 const MascotFloat = () => null;
 const MascotPreviewHost = () => null;
 const PhoneResourcesApp = lazy(() => import("@/components/phone-resources-app").then(m => ({ default: m.PhoneResourcesApp })));
@@ -1774,16 +1774,14 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       // 这三个引擎经 chat-engine / tool-executor 串起约 600KB 代码，
       // 首帧并不需要，等存储水合完成后再按需加载。
       try {
-        const [followUp, moments, diary] = await Promise.all([
+        const [followUp, moments] = await Promise.all([
           import("@/lib/follow-up-service"),
           import("@/lib/moments-engine"),
-          import("@/lib/diary-entry-timer-service"),
         ]);
         if (cancelled) return;
         followUp.startFollowUpService();
         moments.startMomentsService();
-        diary.startDiaryEntryTimerService();
-        stops = [followUp.stopFollowUpService, moments.stopMomentsService, diary.stopDiaryEntryTimerService];
+        stops = [followUp.stopFollowUpService, moments.stopMomentsService];
         servicesStarted = true;
       } catch (error) {
         console.warn("[Desktop] background services failed to start:", error);

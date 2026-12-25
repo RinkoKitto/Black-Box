@@ -16,6 +16,8 @@ import { buildPersonaDriftOverlay } from "./persona-state";
 import { loadMemoryConfig } from "./memory-storage";
 import { buildCharacterTimeContext, buildGroupTimeContext, type CharacterTimeContext } from "./character-time";
 import { buildGroupAdminBracketText } from "./group-admin";
+import { collectPromptContributionsSync } from "./core/prompt-pipeline";
+import "./core/interaction-engine";
 
 export type LLMMessageRole = "system" | "user" | "assistant" | "tool";
 export type LLMToolCallPayload = { id: string; name: string; args: Record<string, unknown>; thoughtSignature?: string };
@@ -1263,6 +1265,18 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
             m.cacheBreakpoint = true;
             break;
         }
+    }
+
+    const contributions = collectPromptContributionsSync({
+        characterId: character.id,
+        isGroup: appId === "group_chat",
+    });
+    for (const item of contributions) {
+        finalPayload.push({
+            role: "system",
+            content: item.content,
+            _debugMeta: { marker: `core_contributor:${item.id}` },
+        });
     }
 
     return finalPayload;

@@ -21,12 +21,12 @@ import { getWeekStartIso } from "@/lib/calendar-utils";
 import { loadChatOfflineTurns } from "@/lib/chat-offline-storage";
 import { buildOfflinePromptHistory } from "@/lib/offline-prompt-builder";
 import { EXTRA_PROMPT_APPS, type ExtraPromptAppId } from "@/components/debug-prompt-registry";
-import { hydrateReadingStorage, loadBooks, loadChapters, loadAnnotations } from "@/lib/reading-storage";
-import { previewReadingAnnotationPrompt, previewReadingDiscussPrompt } from "@/lib/reading-engine";
-import { loadDiaryEntries } from "@/lib/diary-entry-storage";
-import { previewDiaryEntryPromptPayload } from "@/lib/diary-entry-engine";
+const hydrateReadingStorage = async () => {}; const loadBooks = (): any[] => []; const loadChapters = async (_id: string): Promise<any[]> => []; const loadAnnotations = async (_b: string, _c: number): Promise<any[]> => [];
+const previewReadingAnnotationPrompt = async (..._args: any[]): Promise<any> => ({ messages: [], totalChars: 0, estimatedTokens: 0 }); const previewReadingDiscussPrompt = previewReadingAnnotationPrompt;
+const loadDiaryEntries = (): any[] => [];
+const previewDiaryEntryPromptPayload = async (..._args: any[]): Promise<any> => ({ messages: [], totalChars: 0, estimatedTokens: 0 });
 import { resolveUserIdentity } from "@/lib/settings-storage";
-import type { BookChapter } from "@/lib/reading-types";
+type BookChapter = { id: string; index: number; title: string; content?: string };
 
 
 type CoreDebugMode = "chat" | "moments" | "calendar" | "story" | "vn";
@@ -125,7 +125,7 @@ export function DebugPromptPanel() {
 
     // Extra app state
     const [extraResult, setExtraResult] = useState<PromptPreviewResult | null>(null);
-    const [extraAppId, setExtraAppId] = useState<ExtraPromptAppId>("reading");
+    const [extraAppId, setExtraAppId] = useState<string>("");
     const [extraCharacterId, setExtraCharacterId] = useState<string>("");
     const [readingBookId, setReadingBookId] = useState<string>("");
     const [readingChapterIndex, setReadingChapterIndex] = useState<string>("");
@@ -390,47 +390,8 @@ export function DebugPromptPanel() {
     }
 
     async function handleExtraPreview() {
-        if (!extraCharacterId) return;
-        setError(null);
-        setLoading(true);
-        try {
-            let result: PromptPreviewResult;
-            if (extraAppId === "reading") {
-                const book = loadBooks().find(item => item.id === readingBookId);
-                const chapter = readingChapters.find(item => String(item.index) === readingChapterIndex);
-                if (!book || !chapter) throw new Error("请先选择书籍与章节");
-                const annotations = await loadAnnotations(book.id, chapter.index);
-                if (readingMode === "discuss") {
-                    const session = chatSessionOptions.find(option => !option.session.isGroup && option.session.contactId === extraCharacterId)?.session;
-                    if (!session) throw new Error("没有找到这个角色的聊天会话，无法预览阅读对话");
-                    result = await previewReadingDiscussPrompt(session, book, {
-                        chapterTitle: chapter.title,
-                        chapterContent: [
-                            "当前阅读中心：整章",
-                            "本次上下文范围：整章",
-                            "",
-                            chapter.paragraphs.map((paragraph, index) => `[${index + 1}] ${paragraph}`).join("\n\n"),
-                        ].join("\n"),
-                        annotations,
-                    }, extraCharacterId);
-                } else {
-                    result = await previewReadingAnnotationPrompt(book, chapter, annotations, extraCharacterId);
-                }
-            } else if (extraAppId === "diary") {
-                const entries = loadDiaryEntries().filter(entry => entry.characterId === extraCharacterId);
-                result = await previewDiaryEntryPromptPayload(extraCharacterId, entries);
-            } else {
-                throw new Error("该应用的提示词预览已移除");
-            }
-            setExtraResult(result);
-            setExpandedIdx(new Set());
-            requestAnimationFrame(() => { scrollRef.current?.scrollTo(0, 0); });
-        } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
-            setExtraResult(null);
-        } finally {
-            setLoading(false);
-        }
+        setError("该应用的提示词预览已移除");
+        setExtraResult(null);
     }
 
     // ── Expand/Collapse ──
@@ -646,7 +607,7 @@ export function DebugPromptPanel() {
     );
 
     const getExtraPreviewWarning = () => {
-        if (extraAppId === "reading") {
+        if (false) {
             return "实际上下文以阅读实际场景注入，不按章节注入，此处仅为模拟";
         }
         return null;
@@ -660,7 +621,7 @@ export function DebugPromptPanel() {
     const renderExtraControls = () => (
         <>
             {renderCharSelect(extraCharacterId, setExtraCharacterId)}
-            {extraAppId === "reading" && (
+            {false && (
                 <>
                     <select value={readingMode} onChange={e => setReadingMode(e.target.value as "annotate" | "discuss")} className="pv-select">
                         <option value="annotate">批注</option>

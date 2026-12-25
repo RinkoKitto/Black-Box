@@ -651,6 +651,150 @@ class Store:
     def backup(self, target):
         copy_database(self.db, target)
 
+    # ── Public organizer storage boundary (keeps organizer.py decoupled from SQLite internals) ──
+
+    def organizer_daily_usage(self, tenant, character, day):
+        self.scope(tenant, character)
+        return self.db.execute(
+            'SELECT count(*), coalesce(sum(prompt_tokens + completion_tokens), 0) '
+            'FROM organizer_runs WHERE tenant=? AND character=? AND day=? AND status IN ("ok", "error")',
+            (tenant, character, day)).fetchone()
+
+    def fetch_organizer_batch(self, tenant, character, *, batch_size):
+        self.scope(tenant, character)
+        prog = self.db.execute(
+            'SELECT last_message_id FROM organizer_progress WHERE tenant=? AND character=?',
+            (tenant, character)).fetchone()
+        cursor = prog[0] if prog else 0
+        rows = self.db.execute(
+            'SELECT m.id, m.role, m.content, m.timestamp_ms, '
+            'm.source || ":" || coalesce(b.conversation_digest, "batch:" || m.batch_id), '
+            'b.external_id_digest '
+            'FROM messages m '
+            'LEFT JOIN batch_items b ON b.batch_id = m.batch_id '
+            'AND b.ordinal = m.ordinal AND b.message_id = m.id '
+            'WHERE m.tenant=? AND m.character=? AND m.id>? '
+            'ORDER BY m.id ASC LIMIT ?',
+            (tenant, character, cursor, int(batch_size))).fetchall()
+        edited_mids = set()
+        if rows and cursor > 0:
+            batch_ext_ids = {r[5] for r in rows if r[5] is not None}
+            if batch_ext_ids:
+                ph = ','.join('?' for _ in batch_ext_ids)
+                prior_ext_ids = {
+                    r[0] for r in self.db.execute(
+                        f'SELECT DISTINCT b.external_id_digest FROM messages m '
+                        f'JOIN batch_items b ON b.batch_id=m.batch_id AND b.ordinal=m.ordinal AND b.message_id=m.id '
+                        f'WHERE m.tenant=? AND m.character=? AND m.id<=? AND b.external_id_digest IN ({ph})',
+                        (tenant, character, cursor, *batch_ext_ids)).fetchall()
+                }
+                edited_mids = {r[0] for r in rows if r[5] in prior_ext_ids}
+        return rows, edited_mids
+
+    def advance_organizer_progress(self, tenant, character, last_message_id, now_ms):
+        self.scope(tenant, character)
+        with self.db:
+            self.db.execute(
+                'INSERT INTO organizer_progress(tenant,character,last_message_id,updated_ms) '
+                'VALUES(?,?,?,?) ON CONFLICT(tenant,character) DO UPDATE SET '
+                'last_message_id=excluded.last_message_id, updated_ms=excluded.updated_ms',
+                (tenant, character, int(last_message_id), int(now_ms)))
+
+    def list_active_memories_for_organizer(self, tenant, character, *, limit=20):
+        self.scope(tenant, character)
+        return self.db.execute(
+            'SELECT id, text, status FROM memories WHERE tenant=? AND character=? '
+            'AND status IN ("active", "locked") ORDER BY id DESC LIMIT ?',
+            (tenant, character, int(limit))).fetchall()
+
+    def begin_organizer_run(self, tenant, character, day, started_ms, input_messages):
+        self.scope(tenant, character)
+        with self.db:
+            return self.db.execute(
+                'INSERT INTO organizer_runs(tenant,character,day,started_ms,status,input_messages) '
+                'VALUES(?,?,?,?,?,?)',
+                (tenant, character, day, int(started_ms), 'running', int(input_messages))).lastrowid
+
+    def commit_organizer_run(
+        self, tenant, character, *, run_id, last_message_id, valid_ids,
+        memories, updates, prompt_tokens, completion_tokens,
+    ):
+        self.scope(tenant, character)
+        created_items = []
+        updated_items = []
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            for item in memories[:10]:
+                if not isinstance(item, dict):
+                    raise TypeError('invalid memory item')
+                raw_text = item.get('text')
+                if raw_text is not None and not isinstance(raw_text, str):
+                    raise TypeError('invalid memory text type')
+                text = (raw_text or '').strip()
+                src_id = item.get('source_message_id')
+                status = item.get('status', 'active')
+                if not text or type(src_id) is not int or src_id not in valid_ids:
+                    continue
+                if status not in ('active', 'finished_cold'):
+                    status = 'active'
+                req_id = f'org:{run_id}:{src_id}:{len(created_items)}'
+                mid = self._record_in_tx(
+                    tenant, character, text, source_message_id=src_id,
+                    request_id=req_id, status=status)
+                created_items.append((mid, text, 1))
+
+            for item in updates[:10]:
+                if not isinstance(item, dict):
+                    raise TypeError('invalid update item')
+                mem_id = item.get('memory_id')
+                raw_text = item.get('text')
+                if raw_text is not None and not isinstance(raw_text, str):
+                    raise TypeError('invalid update text type')
+                text = (raw_text or '').strip()
+                src_id = item.get('source_message_id')
+                status = item.get('status')
+                if not isinstance(mem_id, str) or type(src_id) is not int or src_id not in valid_ids:
+                    continue
+                try:
+                    cur_status = self.get_status(tenant, character, mem_id)
+                except (ValueError, LookupError):
+                    continue
+                if cur_status == 'locked':
+                    continue
+                if text:
+                    try:
+                        new_ver = self._update_memory_in_tx(
+                            tenant, character, mem_id, text,
+                            source_message_id=src_id, allow_locked=False)
+                        updated_items.append((mem_id, text, new_ver))
+                    except (PermissionError, ValueError, LookupError):
+                        continue
+                if status in ('active', 'finished_cold') and status != cur_status:
+                    try:
+                        self._set_status_in_tx(tenant, character, mem_id, status)
+                    except (ValueError, LookupError):
+                        pass
+
+            done_ms = int(time.time() * 1000)
+            self.db.execute(
+                'INSERT INTO organizer_progress(tenant,character,last_message_id,updated_ms) '
+                'VALUES(?,?,?,?) ON CONFLICT(tenant,character) DO UPDATE SET '
+                'last_message_id=excluded.last_message_id, updated_ms=excluded.updated_ms',
+                (tenant, character, int(last_message_id), done_ms))
+            self.db.execute(
+                'UPDATE organizer_runs SET finished_ms=?, status="ok", '
+                'memories_created=?, memories_updated=?, prompt_tokens=?, completion_tokens=? '
+                'WHERE id=?',
+                (done_ms, len(created_items), len(updated_items),
+                 int(prompt_tokens), int(completion_tokens), int(run_id)))
+        return created_items, updated_items
+
+    def fail_organizer_run(self, run_id, finished_ms):
+        with self.db:
+            self.db.execute(
+                'UPDATE organizer_runs SET finished_ms=?, status="error" WHERE id=?',
+                (int(finished_ms), int(run_id)))
+
 
 def copy_database(source, target):
     """Take a complete SQLite snapshot, including committed WAL pages."""

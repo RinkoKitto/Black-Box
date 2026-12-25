@@ -26,7 +26,6 @@ import {
 import { momentsDb } from "./moments-db";
 import { hydrateMomentsStorage, updateMomentPost } from "./moments-storage";
 import { deleteTrack, getAudioBlob, loadAllTracks } from "./music-storage";
-import { deleteRawFile, hydrateReadingStorage, listRawFileSummaries, loadBooks } from "./reading-storage";
 
 /**
  * 「存储空间」引擎：把本机占用按用户能看懂的内容类别统计出来，并支持
@@ -449,29 +448,11 @@ async function clearLocalMusic(keepDays?: number): Promise<StorageClearResult> {
 /** 可删除的原始文件 = 非 PDF 书的原件（TXT/EPUB 章节已入库）+ 书已删除的孤儿原件。
  *  PDF 的正文渲染和章节懒解析都要现读原文件，删了书就打不开了，必须保留。 */
 async function listDeletableRawFiles(): Promise<Array<{ bookId: string; bytes: number }>> {
-  const [summaries] = await Promise.all([
-    listRawFileSummaries(),
-    hydrateReadingStorage().catch(() => undefined),
-  ]);
-  if (summaries.length === 0) return [];
-  const pdfBookIds = new Set(loadBooks().filter((book) => book.format === "pdf").map((book) => book.id));
-  return summaries.filter((item) => !pdfBookIds.has(item.bookId));
+  return [];
 }
 
 async function clearReadingRawFiles(): Promise<StorageClearResult> {
-  const deletable = await listDeletableRawFiles();
-  let cleared = 0;
-  let freedBytes = 0;
-  for (const item of deletable) {
-    try {
-      await deleteRawFile(item.bookId);
-    } catch {
-      continue;
-    }
-    cleared += 1;
-    freedBytes += item.bytes;
-  }
-  return { cleared, freedBytes };
+  return { cleared: 0, freedBytes: 0 };
 }
 
 async function clearOrphanMedia(): Promise<StorageClearResult> {

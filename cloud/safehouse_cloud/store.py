@@ -150,7 +150,7 @@ class CloudStore:
             "createdAtMs": int(created_at_ms),
         }
 
-    def pull_undelivered(self, *, mark_delivered: bool = True, limit: int = 50) -> list[dict[str, Any]]:
+    def pull_undelivered(self, *, mark_delivered: bool = False, limit: int = 50) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 """
@@ -183,3 +183,15 @@ class CloudStore:
     def mark_delivered(self, msg_id: str) -> None:
         with self._lock, self._connect() as conn:
             conn.execute("UPDATE outbox_messages SET delivered = 1 WHERE id = ?", (msg_id,))
+
+    def ack_messages(self, msg_ids: list[str]) -> int:
+        clean_ids = [str(i).strip() for i in msg_ids if isinstance(i, str) and i.strip()]
+        if not clean_ids:
+            return 0
+        with self._lock, self._connect() as conn:
+            placeholders = ",".join("?" for _ in clean_ids)
+            cur = conn.execute(
+                f"UPDATE outbox_messages SET delivered = 1 WHERE delivered = 0 AND id IN ({placeholders})",
+                clean_ids,
+            )
+            return int(cur.rowcount or 0)

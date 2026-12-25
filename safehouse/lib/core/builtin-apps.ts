@@ -28,20 +28,6 @@ export function ensureBuiltinAppsRegistered(): void {
   });
 
   registerApp({
-    id: "diary",
-    label: "手记",
-    Component: lazy(() =>
-      import("@/components/diary/diary-app").then((m) => ({ default: m.DiaryApp })),
-    ) as React.ComponentType<SafehouseAppHostProps>,
-  });
-
-  registerApp({
-    id: "reading",
-    label: "阅读",
-    Component: lazy(() => import("@/components/reading/reading-app")) as React.ComponentType<SafehouseAppHostProps>,
-  });
-
-  registerApp({
     id: "cinema",
     label: "放映厅",
     Component: lazy(() =>

@@ -58,9 +58,7 @@ export type IconMeta = {
 export const PAGE_1_DEFAULT: IconId[] = ["chat", "worldbook_app", "presets_app", "regex_app", "mcp_tools", "health_app", "cinema", "calendar"];
 
 export const PAGE_2_DEFAULT: IconId[] = [
-  "diary",
   "music",
-  "reading",
 ];
 
 // 第三页默认图标：留白给自定义小组件与拓展应用

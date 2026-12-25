@@ -5,6 +5,7 @@
 
 import { emitAppEvent } from "./event-bus";
 import { createKvStore } from "./kv-store";
+import { registerPromptContributor } from "./prompt-pipeline";
 
 export interface InteractionContext {
   characterId: string;
@@ -98,6 +99,21 @@ export function buildInteractionPromptSummary(characterId: string): string {
   if (state.blockedByCharacter) notes.push("状态：你当前已拉黑用户");
   return notes.join("；");
 }
+
+registerPromptContributor({
+  id: "core_interaction_state",
+  ownerFeature: "core",
+  priority: 50,
+  build: (ctx) => {
+    const summary = buildInteractionPromptSummary(ctx.characterId);
+    if (!summary) return null;
+    return {
+      id: "core_interaction_state",
+      content: `<interaction_state>${summary}</interaction_state>`,
+      position: "system_tail",
+    };
+  },
+});
 
 // ── Built-in declarative interactions (each ~15 lines, zero UI/engine coupling) ──
 

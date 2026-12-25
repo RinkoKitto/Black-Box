@@ -112,14 +112,36 @@ class CloudHTTPTests(unittest.TestCase):
                 self.assertEqual(resp.status, 200)
                 self.assertTrue(json.loads(resp.read())["ok"])
 
-                # 入队一条消息后拉取
-                store.enqueue_message("c1", "Keith", "早安", created_at_iso="2026-12-24T00:00:00Z", created_at_ms=1_798_070_400_000)
+                # 入队一条消息后拉取（未 ACK 前模拟断网重拉，消息不会丢失）
+                msg = store.enqueue_message("c1", "Keith", "早安", created_at_iso="2026-12-24T00:00:00Z", created_at_ms=1_798_070_400_000)
                 conn.request("GET", "/sync/pull", headers=headers)
                 resp = conn.getresponse()
                 self.assertEqual(resp.status, 200)
                 data = json.loads(resp.read())
                 self.assertEqual(len(data["messages"]), 1)
                 self.assertEqual(data["messages"][0]["content"], "早安")
+
+                # 模拟手机落盘前断网，未发 ACK，再次拉取仍可收到同一条消息
+                conn.request("GET", "/sync/pull", headers=headers)
+                resp = conn.getresponse()
+                self.assertEqual(resp.status, 200)
+                retry_data = json.loads(resp.read())
+                self.assertEqual(len(retry_data["messages"]), 1)
+                self.assertEqual(retry_data["messages"][0]["id"], msg["id"])
+
+                # 手机落盘成功后发送 POST /sync/ack，确认送达
+                conn.request("POST", "/sync/ack", body=json.dumps({"ids": [msg["id"]]}), headers=headers)
+                resp = conn.getresponse()
+                self.assertEqual(resp.status, 200)
+                ack_data = json.loads(resp.read())
+                self.assertTrue(ack_data["ok"])
+                self.assertEqual(ack_data["acked"], 1)
+
+                # ACK 之后再次拉取应返回空列表
+                conn.request("GET", "/sync/pull", headers=headers)
+                resp = conn.getresponse()
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(json.loads(resp.read())["messages"], [])
                 conn.close()
             finally:
                 server.shutdown()

@@ -111,7 +111,8 @@ def create_server(
                 return
 
             if path == "/sync/pull":
-                items = store.pull_undelivered(mark_delivered=True)
+                # At-least-once delivery: do NOT mark delivered until client persists and calls POST /sync/ack.
+                items = store.pull_undelivered(mark_delivered=False)
                 self._send_json(200, {"messages": items})
                 return
 
@@ -124,15 +125,14 @@ def create_server(
                 self.end_headers()
                 q = broker.subscribe()
                 try:
-                    # 刚连上时立刻补推未送达消息
-                    for item in store.pull_undelivered(mark_delivered=True):
+                    # 刚连上时立刻补推未确认消息（等客户端落盘后调用 /sync/ack 再标记已送达）
+                    for item in store.pull_undelivered(mark_delivered=False):
                         line = f"event: message\ndata: {json.dumps(item, ensure_ascii=False)}\n\n".encode("utf-8")
                         self.wfile.write(line)
                     self.wfile.flush()
                     while True:
                         try:
                             event = q.get(timeout=25)
-                            store.mark_delivered(event["id"])
                             line = f"event: message\ndata: {json.dumps(event, ensure_ascii=False)}\n\n".encode("utf-8")
                             self.wfile.write(line)
                             self.wfile.flush()
@@ -167,6 +167,15 @@ def create_server(
             if path == "/sync/state":
                 updated_ms = store.save_state(body)
                 self._send_json(200, {"ok": True, "updatedAtMs": updated_ms})
+                return
+
+            if path == "/sync/ack":
+                raw_ids = body.get("ids") if isinstance(body, dict) else None
+                if not isinstance(raw_ids, list):
+                    self._send_json(400, {"error": "ids_must_be_list"})
+                    return
+                acked = store.ack_messages(raw_ids)
+                self._send_json(200, {"ok": True, "acked": acked})
                 return
 
             if path == "/trigger/once":
