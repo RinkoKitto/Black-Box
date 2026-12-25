@@ -5,6 +5,7 @@
   "license": "AGPL-3.0-only",
   "scripts": {
     "dev": "vite --port 3001",
+    "test": "node --test tests/*.test.mjs",
     "build": "vite build && node scripts/restore-backdrop-filter.mjs --dir out/assets",
     "build:apk": "npm run build && cap sync android",
     "start": "vite preview --port 3001",

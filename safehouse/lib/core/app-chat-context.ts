@@ -108,10 +108,18 @@ export function collectAppChatSnapshots(
  */
 export function collectAppChatMacros(ctx: AppChatReadContext): Record<string, string> {
   const merged: Record<string, string> = {};
-  for (const { snapshot } of collectAppChatSnapshots(ctx)) {
+  const owners = new Map<string, string>();
+  for (const { appId, snapshot } of collectAppChatSnapshots(ctx)) {
     if (!snapshot.macros) continue;
     for (const [key, value] of Object.entries(snapshot.macros)) {
       if (typeof value === "string") {
+        const prevOwner = owners.get(key);
+        if (prevOwner && prevOwner !== appId) {
+          console.warn(
+            `[AppChatContext] macro key "${key}" collision: "${appId}" overwrote "${prevOwner}". Consider prefixing macro keys with the appId.`,
+          );
+        }
+        owners.set(key, appId);
         merged[key] = value;
       }
     }

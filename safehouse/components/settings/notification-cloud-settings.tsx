@@ -8,7 +8,12 @@ import {
     saveNotifyCloudConfig,
     type NotifyCloudConfig,
 } from "@/lib/cloud-config";
-import { syncStateToCloud, testCloudHealth, triggerCloudTickOnce } from "@/lib/cloud-sync";
+import {
+    syncCloudLifecycle,
+    syncStateToCloud,
+    testCloudHealth,
+    triggerCloudTickOnce,
+} from "@/lib/cloud-sync";
 
 export { loadNotifyCloudConfig, type NotifyCloudConfig };
 
@@ -20,6 +25,7 @@ export function NotificationCloudSettings({ onNotice }: { onNotice?: (msg: strin
     const save = (next: NotifyCloudConfig, msg?: string) => {
         setCfg(next);
         saveNotifyCloudConfig(next);
+        syncCloudLifecycle();
         if (msg) onNotice?.(msg);
     };
 
@@ -114,7 +120,7 @@ export function NotificationCloudSettings({ onNotice }: { onNotice?: (msg: strin
                         disabled={busy !== null}
                         onClick={async () => {
                             setBusy("sync");
-                            const res = await syncStateToCloud();
+                            const res = await syncStateToCloud({ includeApiKey: true, manual: true });
                             setBusy(null);
                             const msg = res.ok ? `已同步 ${res.charCount} 个角色的后台规则与上下文` : `同步失败：${res.error}`;
                             setStatusNote(msg);

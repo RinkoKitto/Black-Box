@@ -8,12 +8,21 @@ export interface RegisteredToolCall {
   arguments: Record<string, unknown>;
 }
 
+export type MemoryScope = "main" | "isolated" | "readonly";
+
 export interface RegisteredToolContext {
   characterId: string;
   sessionId?: string;
   isGroup?: boolean;
+  /** Explicit memory write scope: "isolated" (IF-line) and "readonly" block mainline writes. */
+  memoryScope?: MemoryScope;
   /** Hard isolation flag: when true (e.g. IF-line), tools must NOT write to mainline memory. */
   isIsolatedBranch?: boolean;
+}
+
+export function isMainlineMemoryWriteBlocked(ctx?: Pick<RegisteredToolContext, "isIsolatedBranch" | "memoryScope">): boolean {
+  if (!ctx) return false;
+  return Boolean(ctx.isIsolatedBranch || ctx.memoryScope === "isolated" || ctx.memoryScope === "readonly");
 }
 
 export interface RegisteredToolResult {
@@ -68,12 +77,12 @@ export async function executeRegisteredTool(
   const entry = toolRegistry.get(call.name);
   if (!entry) return null;
 
-  // Program-level hard boundary: isolated branches (e.g. IF-line) can never write mainline memory.
-  if (ctx.isIsolatedBranch && entry.writesMainlineMemory) {
+  // Program-level hard boundary: isolated branches (IF-line) and readonly scopes can never write mainline memory.
+  if (entry.writesMainlineMemory && isMainlineMemoryWriteBlocked(ctx)) {
     return {
       name: call.name,
       success: false,
-      error: "当前处于独立分支（IF 线）隔离模式，程序已拦截写入主线记忆。",
+      error: "当前处于隔离/只读记忆作用域（如 IF 线），程序已拦截写入主线记忆。",
       continueConversation: true,
       persistToHistory: false,
     };

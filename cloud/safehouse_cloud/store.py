@@ -65,8 +65,23 @@ class CloudStore:
 
     def save_state(self, payload: dict[str, Any]) -> int:
         now_ms = int(time.time() * 1000)
-        encoded = json.dumps(payload, ensure_ascii=False)
         with self._lock, self._connect() as conn:
+            # If the client omits apiKey during routine sync, preserve the previously
+            # stored API credentials on the box instead of wiping them.
+            merged = dict(payload)
+            incoming_api = merged.get("api")
+            has_incoming_key = isinstance(incoming_api, dict) and bool(incoming_api.get("apiKey"))
+            if not has_incoming_key and not merged.get("clearApi"):
+                row = conn.execute("SELECT payload_json FROM sync_state WHERE id = 1").fetchone()
+                if row:
+                    try:
+                        prev = json.loads(row["payload_json"])
+                        prev_api = prev.get("api") if isinstance(prev, dict) else None
+                        if isinstance(prev_api, dict) and prev_api.get("apiKey"):
+                            merged["api"] = prev_api
+                    except Exception:
+                        pass
+            encoded = json.dumps(merged, ensure_ascii=False)
             conn.execute(
                 """
                 INSERT INTO sync_state (id, payload_json, updated_at_ms)

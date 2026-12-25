@@ -33,7 +33,7 @@ import {
 } from "./internal-capability-storage";
 import { loadMemoryEntriesByType, saveMemoryEntry, loadMemoryConfig } from "./memory-storage";
 import { retrieveMemoriesForPrompt } from "./memory-service";
-import { executeRegisteredTool } from "./core/tool-registry";
+import { executeRegisteredTool, isMainlineMemoryWriteBlocked } from "./core/tool-registry";
 import type { MemoryEntry } from "./memory-types";
 import { loadCharacters } from "./character-storage";
 import {
@@ -323,6 +323,8 @@ async function executeSingleToolCall(
             characterId: context?.characterId ?? "",
             sessionId: context?.sessionId,
             isGroup: context?.sourceEngine === "group_chat",
+            memoryScope: context?.memoryScope,
+            isIsolatedBranch: isMainlineMemoryWriteBlocked(context),
         },
     );
     if (registeredResult) {
@@ -1375,6 +1377,16 @@ async function executeMemoryWriteTool(
     capability: InternalCapabilityConfig,
     context?: ToolExecutionContext,
 ): Promise<ToolResult> {
+    if (isMainlineMemoryWriteBlocked(context)) {
+        return {
+            name: "写入记忆",
+            success: false,
+            error: "当前处于隔离/只读记忆作用域（如 IF 线），程序已拦截写入主线记忆。",
+            continueConversation: true,
+            persistToHistory: false,
+            userNotice: "当前处于隔离模式，已拦截写入主线记忆",
+        };
+    }
     if (!isSupportedChatToolContext(context) || !context.sessionId) {
         return {
             name: "写入记忆",

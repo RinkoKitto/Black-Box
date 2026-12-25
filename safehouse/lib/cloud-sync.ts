@@ -5,7 +5,7 @@
 // - 自动写入对应聊天窗口并触发浏览器/系统通知
 
 import { loadCharacters } from "./character-storage";
-import { createOrGetSession, loadChatMessages, persistCloudChatMessage } from "./chat-storage";
+import { createOrGetSession, hydrateChatStorage, loadChatMessages, persistCloudChatMessage } from "./chat-storage";
 import { determineBaseUrl } from "./api-helpers";
 import { loadApiConfigs } from "./settings-storage";
 import { httpFetch } from "./native-http";
@@ -36,12 +36,56 @@ type DeliveryResult = { delivered: boolean; ackable: boolean };
 
 let activeEventSource: EventSource | null = null;
 let activeEventKey = "";
-let autoSyncListenerAttached = false;
+let connectionEpoch = 0;
 let autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let suppressAutoSyncUntil = 0;
 
 function cleanBase(url: string): string {
     return (url || "").trim().replace(/\/+$/, "");
+}
+
+function isCloudSyncActiveConfig(): { enabled: boolean; base: string; token: string } {
+    const cfg = loadNotifyCloudConfig();
+    const base = cleanBase(cfg.relayUrl);
+    return {
+        enabled: Boolean(cfg.syncEnabled && base),
+        base,
+        token: cfg.relayToken || "",
+    };
+}
+
+/**
+ * Fully stop Cloud realtime SSE connection, cancel pending timers,
+ * and invalidate any stale callbacks from previous connections.
+ */
+export function stopCloudRealtimeListener(): void {
+    connectionEpoch += 1;
+    if (autoSyncTimer) {
+        clearTimeout(autoSyncTimer);
+        autoSyncTimer = null;
+    }
+    if (activeEventSource) {
+        try {
+            activeEventSource.close();
+        } catch { /* ignore */ }
+        activeEventSource = null;
+    }
+    activeEventKey = "";
+}
+
+/**
+ * Reconcile Cloud Sync lifecycle with the current saved configuration.
+ * - Enabled + valid URL: ensure SSE listener is connected and pull any backlog.
+ * - Disabled or empty URL: immediately close SSE connection & cancel timers.
+ */
+export function syncCloudLifecycle(): void {
+    const state = isCloudSyncActiveConfig();
+    if (!state.enabled) {
+        stopCloudRealtimeListener();
+        return;
+    }
+    startCloudRealtimeListener();
+    void pullCloudMessagesOnce();
 }
 
 function recordDeliveredId(id: string): void {
@@ -87,6 +131,9 @@ async function deliverCloudMessage(msg: CloudEmittedMessage): Promise<DeliveryRe
 
     const task: Promise<DeliveryResult> = (async () => {
         try {
+            // Ensure IndexedDB chat storage is hydrated before persisting cloud messages
+            // so cold-boot arrivals never race initial hydration.
+            await hydrateChatStorage();
             const session = createOrGetSession(msg.characterId);
             const persisted = await persistCloudChatMessage({
                 sessionId: session.id,
@@ -158,10 +205,17 @@ export async function testCloudHealth(relayUrl?: string): Promise<{ ok: boolean;
     }
 }
 
-export async function syncStateToCloud(): Promise<{ ok: boolean; charCount: number; error?: string }> {
+export async function syncStateToCloud(options?: {
+    /** Only transmit model API key when explicitly syncing config (manual sync / trigger). */
+    includeApiKey?: boolean;
+    manual?: boolean;
+}): Promise<{ ok: boolean; charCount: number; error?: string }> {
     const notifyCfg = loadNotifyCloudConfig();
     const base = cleanBase(notifyCfg.relayUrl);
     if (!base) return { ok: false, charCount: 0, error: "请先填写云端/盒子服务地址" };
+    if (!options?.manual && !notifyCfg.syncEnabled) {
+        return { ok: false, charCount: 0, error: "云端同步已关闭" };
+    }
 
     const bgConfig = loadBgActivityConfig();
     const allChars = loadCharacters();
@@ -186,7 +240,10 @@ export async function syncStateToCloud(): Promise<{ ok: boolean; charCount: numb
         };
     });
 
-    const apiPayload = chosenApi
+    // Only include API credentials when explicitly requested (e.g. manual config sync).
+    // Routine sync omits apiKey and the box preserves its stored credentials.
+    const includeApiKey = options?.includeApiKey === true;
+    const apiPayload = includeApiKey && chosenApi
         ? {
             baseUrl: determineBaseUrl(chosenApi),
             apiKey: chosenApi.apiKey,
@@ -208,17 +265,20 @@ export async function syncStateToCloud(): Promise<{ ok: boolean; charCount: numb
             }),
         });
         if (!res.ok) return { ok: false, charCount: 0, error: `同步失败 (HTTP ${res.status})` };
-        startCloudRealtimeListener();
+        if (notifyCfg.syncEnabled) {
+            startCloudRealtimeListener();
+        }
         return { ok: true, charCount: charactersPayload.length };
     } catch (err) {
         return { ok: false, charCount: 0, error: err instanceof Error ? err.message : String(err) };
     }
 }
 
-export async function pullCloudMessagesOnce(): Promise<number> {
+export async function pullCloudMessagesOnce(options?: { manual?: boolean }): Promise<number> {
     const notifyCfg = loadNotifyCloudConfig();
     const base = cleanBase(notifyCfg.relayUrl);
     if (!base) return 0;
+    if (!options?.manual && !notifyCfg.syncEnabled) return 0;
 
     let totalDelivered = 0;
     try {
@@ -255,8 +315,8 @@ export async function triggerCloudTickOnce(): Promise<{
     const base = cleanBase(notifyCfg.relayUrl);
     if (!base) return { ok: false, error: "请先填写云端/盒子服务地址" };
 
-    // 触发前先同步最新上下文和规则
-    const syncRes = await syncStateToCloud();
+    // 触发前先同步最新上下文和规则（手动触发允许携带 API 配置）
+    const syncRes = await syncStateToCloud({ includeApiKey: true, manual: true });
     if (!syncRes.ok) return { ok: false, error: syncRes.error };
 
     try {
@@ -290,47 +350,39 @@ export async function triggerCloudTickOnce(): Promise<{
 
 /**
  * 启动 SSE 实时推送长连接：角色想发消息的瞬间立即推送到聊天窗并弹通知。
+ * 若同步开关已关闭或地址为空，立即关闭已有连接并清理定时器。
  */
 export function startCloudRealtimeListener(): void {
     if (typeof window === "undefined" || typeof EventSource === "undefined") return;
-    const notifyCfg = loadNotifyCloudConfig();
-    const base = cleanBase(notifyCfg.relayUrl);
-    if (!base) return;
+    const state = isCloudSyncActiveConfig();
+    if (!state.enabled) {
+        stopCloudRealtimeListener();
+        return;
+    }
 
-    const key = `${base}|${notifyCfg.relayToken || ""}`;
+    const key = `${state.base}|${state.token}`;
     if (activeEventSource && activeEventKey === key && activeEventSource.readyState !== EventSource.CLOSED) {
         return;
     }
 
-    if (activeEventSource) {
-        activeEventSource.close();
-        activeEventSource = null;
-    }
+    // Close any previous connection and bump epoch so stale callbacks are ignored.
+    stopCloudRealtimeListener();
+    const epoch = connectionEpoch;
 
-    const qs = notifyCfg.relayToken ? `?token=${encodeURIComponent(notifyCfg.relayToken)}` : "";
-    const es = new EventSource(`${base}/events${qs}`);
+    const qs = state.token ? `?token=${encodeURIComponent(state.token)}` : "";
+    const es = new EventSource(`${state.base}/events${qs}`);
     activeEventSource = es;
     activeEventKey = key;
 
     es.addEventListener("message", (evt: MessageEvent) => {
+        if (epoch !== connectionEpoch) return;
+        if (!isCloudSyncActiveConfig().enabled) {
+            stopCloudRealtimeListener();
+            return;
+        }
         try {
             const msg = JSON.parse(String(evt.data)) as CloudEmittedMessage;
             void deliverAndAckCloudMessages([msg]);
         } catch { /* ignore malformed SSE payload */ }
     });
-
-    // 聊完自动静默同步最新上下文给小盒子（3 秒防抖，绝不打断打字或重复触发）
-    if (!autoSyncListenerAttached) {
-        autoSyncListenerAttached = true;
-        window.addEventListener("chat-messages-updated", () => {
-            if (Date.now() < suppressAutoSyncUntil) return;
-            const cfg = loadNotifyCloudConfig();
-            if (!cfg.syncEnabled || !cleanBase(cfg.relayUrl)) return;
-            if (autoSyncTimer) clearTimeout(autoSyncTimer);
-            autoSyncTimer = setTimeout(() => {
-                autoSyncTimer = null;
-                void syncStateToCloud();
-            }, 3000);
-        });
-    }
 }

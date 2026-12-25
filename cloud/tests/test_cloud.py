@@ -147,6 +147,25 @@ class CloudHTTPTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
+    def test_save_state_preserves_api_key_when_omitted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = CloudStore(Path(tmp) / "cloud.db")
+            store.save_state({
+                "bgConfig": {"enabled": True},
+                "api": {"baseUrl": "https://api.example.com", "apiKey": "sk-keep-me", "model": "gpt-4o"},
+                "characters": [{"characterId": "simon"}],
+            })
+            # Subsequent sync omitting apiKey must preserve existing stored api credentials
+            store.save_state({
+                "bgConfig": {"enabled": True},
+                "api": {},
+                "characters": [{"characterId": "simon", "recentMessages": [{"role": "user", "content": "hi"}]}],
+            })
+            loaded = store.load_state()
+            self.assertIsNotNone(loaded)
+            self.assertEqual(loaded["api"]["apiKey"], "sk-keep-me")
+            self.assertEqual(len(loaded["characters"][0]["recentMessages"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

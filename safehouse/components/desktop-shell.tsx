@@ -99,7 +99,7 @@ import { QuickActionFloat } from "@/components/quick-action-float";
 import { CHAT_MESSAGE_PUSHED_EVENT, CHAT_REQUEST_REPLY_EVENT, findChatSessionById, hydrateChatStorage, loadChatSessions, peekChatSessions, pushChatMessage, type ChatMessage, type ChatSession } from "@/lib/chat-storage";
 import { ensureGlobalBindingDefaults, resolveUserIdentity } from "@/lib/settings-storage";
 import { loadCharacters } from "@/lib/character-storage";
-import { pullCloudMessagesOnce, startCloudRealtimeListener } from "@/lib/cloud-sync";
+import { stopCloudRealtimeListener, syncCloudLifecycle } from "@/lib/cloud-sync";
 import { CHAT_MESSAGE_NOTICE_EVENT, CHAT_OPEN_SESSION_EVENT, type ChatMessageNoticeDetail } from "@/lib/chat-notification-events";
 import { installChatSoundListener, playChatSoundOnce, setMiniChatSoundSessionId, startChatSoundLoop } from "@/lib/chat-sound";
 const DESKTOP_WIDGETS_CHANGED_EVENT = "desktop-widgets-changed";
@@ -303,8 +303,10 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   const [activeApp, setActiveApp] = useState<DesktopIconId | null>(null);
   const activeAppRef = useRef<DesktopIconId | null>(null);
   useEffect(() => {
-    startCloudRealtimeListener();
-    void pullCloudMessagesOnce();
+    syncCloudLifecycle();
+    return () => {
+      stopCloudRealtimeListener();
+    };
   }, []);
 
   const [resourcesInitialPage, setResourcesInitialPage] = useState<ResourceSubPage>("main");

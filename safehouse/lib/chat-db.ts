@@ -200,24 +200,33 @@ export function dbPutMessage(msg: ChatMessage): void {
     trackWrite(chatDb.messages.put(msg)).catch(err => console.warn("[ChatDB] put message failed:", err));
 }
 
+export type CloudSessionPatch = {
+    lastMessagePreview?: string;
+    incrementUnread: boolean;
+    fallbackSession?: ChatSession;
+};
+
 /**
  * Atomically persist an incoming cloud message together with its delivery receipt
- * (and optional updated session preview) in a single IndexedDB read-write transaction.
+ * and session preview/unread update in a single IndexedDB read-write transaction.
  *
+ * - Computes `order` and `unreadCount` INSIDE the transaction from live committed DB
+ *   state so concurrent arrivals for the same session never lose unread counts or
+ *   collide on message order.
  * - Rejects if IndexedDB fails so callers will NOT ACK the server or notify the user.
- * - Returns `{ inserted: false }` if the cloudId or deterministic messageId already exists,
- *   guaranteeing idempotent redelivery without duplicating chat messages.
+ * - Returns `{ inserted: false }` if the cloudId or deterministic messageId already exists.
  */
 export async function dbPutCloudMessageAtomic(
     msg: ChatMessage,
     cloudId: string,
-    sessionToUpdate?: ChatSession,
-): Promise<{ inserted: boolean }> {
+    sessionPatch?: CloudSessionPatch,
+): Promise<{ inserted: boolean; message: ChatMessage; updatedSession?: ChatSession }> {
     return trackWrite(
         chatDb.transaction("rw", chatDb.messages, chatDb.cloudDelivered, chatDb.sessions, async () => {
             const existingDelivered = await chatDb.cloudDelivered.get(cloudId);
             if (existingDelivered) {
-                return { inserted: false };
+                const existing = await chatDb.messages.get(existingDelivered.messageId);
+                return { inserted: false, message: existing ?? msg };
             }
             const existingMsg = await chatDb.messages.get(msg.id);
             if (existingMsg) {
@@ -227,19 +236,49 @@ export async function dbPutCloudMessageAtomic(
                     sessionId: existingMsg.sessionId,
                     deliveredAt: Date.now(),
                 });
-                return { inserted: false };
+                return { inserted: false, message: existingMsg };
             }
-            await chatDb.messages.put(msg);
+
+            // Compute next order atomically inside the transaction from live DB rows.
+            const sessionMessages = await chatDb.messages.where("sessionId").equals(msg.sessionId).toArray();
+            let dbMaxOrder = -1;
+            for (const item of sessionMessages) {
+                if (typeof item.order === "number" && Number.isFinite(item.order) && item.order > dbMaxOrder) {
+                    dbMaxOrder = item.order;
+                }
+            }
+            const requestedOrder = typeof msg.order === "number" && Number.isFinite(msg.order) ? msg.order : 0;
+            const committedMsg: ChatMessage = {
+                ...msg,
+                order: Math.max(dbMaxOrder + 1, requestedOrder),
+            };
+
+            await chatDb.messages.put(committedMsg);
             await chatDb.cloudDelivered.put({
                 id: cloudId,
-                messageId: msg.id,
-                sessionId: msg.sessionId,
+                messageId: committedMsg.id,
+                sessionId: committedMsg.sessionId,
                 deliveredAt: Date.now(),
             });
-            if (sessionToUpdate) {
-                await chatDb.sessions.put(sessionToUpdate);
+
+            let updatedSession: ChatSession | undefined;
+            if (sessionPatch) {
+                const liveSession = (await chatDb.sessions.get(committedMsg.sessionId)) ?? sessionPatch.fallbackSession;
+                if (liveSession) {
+                    updatedSession = {
+                        ...liveSession,
+                        lastMessageId: committedMsg.id,
+                        lastMessagePreview: sessionPatch.lastMessagePreview || liveSession.lastMessagePreview,
+                        updatedAt: committedMsg.createdAt,
+                        unreadCount: sessionPatch.incrementUnread
+                            ? Math.max(0, liveSession.unreadCount || 0) + 1
+                            : (liveSession.unreadCount || 0),
+                    };
+                    await chatDb.sessions.put(updatedSession);
+                }
             }
-            return { inserted: true };
+
+            return { inserted: true, message: committedMsg, updatedSession };
         }),
     );
 }

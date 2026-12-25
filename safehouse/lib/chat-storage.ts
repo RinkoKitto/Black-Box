@@ -1534,14 +1534,39 @@ export function pushChatMessage(msg: Omit<ChatMessage, "id" | "createdAt" | "sta
     return newMsg;
 }
 
+// Per-session async write queue so concurrent cloud arrivals for the same session
+// serialize cleanly and never race on order or unreadCount.
+const _cloudSessionWriteQueues = new Map<string, Promise<unknown>>();
+
+function enqueueSessionCloudWrite<T>(sessionId: string, task: () => Promise<T>): Promise<T> {
+    const prev = _cloudSessionWriteQueues.get(sessionId) ?? Promise.resolve();
+    const next = prev.catch(() => undefined).then(task);
+    _cloudSessionWriteQueues.set(sessionId, next);
+    const cleanup = () => {
+        if (_cloudSessionWriteQueues.get(sessionId) === next) {
+            _cloudSessionWriteQueues.delete(sessionId);
+        }
+    };
+    next.then(cleanup, cleanup);
+    return next;
+}
+
+function shouldIncrementSessionUnread(msg: ChatMessage): boolean {
+    if (msg.role !== "assistant") return false;
+    return (
+        _activeChatSessionId !== msg.sessionId
+        || (typeof document !== "undefined" && document.visibilityState !== "visible")
+    );
+}
+
 /**
  * Durable, idempotent persistence for Cloud proactive messages.
  *
- * Unlike `pushChatMessage` (which is synchronous + fire-and-forget), this function
- * awaits a single atomic IndexedDB transaction writing both the message and its
- * `cloudDelivered` receipt BEFORE mutating in-memory caches or dispatching UI events.
- * If IndexedDB fails, nothing in memory is mutated and the error propagates so the
- * caller skips ACK and retries on the next pull/reconnect.
+ * - Serializes concurrent arrivals per session via `enqueueSessionCloudWrite`.
+ * - Awaits a single atomic IndexedDB transaction writing message + `cloudDelivered`
+ *   receipt + live `unreadCount` / `order` BEFORE mutating in-memory caches or firing UI events.
+ * - If IndexedDB fails, nothing in memory is mutated and the error propagates so the
+ *   caller skips ACK and retries on the next pull/reconnect.
  */
 export async function persistCloudChatMessage(input: {
     sessionId: string;
@@ -1549,88 +1574,83 @@ export async function persistCloudChatMessage(input: {
     createdAt?: string;
     cloudMessageId: string;
 }): Promise<{ inserted: boolean; message?: ChatMessage }> {
-    const deterministicId = `cloud_${input.cloudMessageId}`;
-    let newMsg: ChatMessage = {
-        id: deterministicId,
-        sessionId: input.sessionId,
-        role: "assistant",
-        content: input.content,
-        createdAt: input.createdAt || new Date().toISOString(),
-        order: getNextMessageOrder(input.sessionId),
-        status: "sent",
-    };
-
-    const pluginResult = runChatPluginTransformSync("message.beforePersist", { message: newMsg });
-    if (pluginResult.message && typeof pluginResult.message === "object" && pluginResult.message.id === newMsg.id) {
-        newMsg = pluginResult.message;
-    }
-
-    const sessionForBlock = _sessionsCache.find(s => s.id === newMsg.sessionId);
-    if (sessionForBlock && !sessionForBlock.isGroup && sessionForBlock.isBlacklisted) {
-        newMsg.status = "rejected";
-    }
-
-    const preview = getChatMessagePreview(newMsg);
-    const sessIdx = _sessionsCache.findIndex(s => s.id === input.sessionId);
-    let candidateSession: ChatSession | undefined;
-    if (sessIdx !== -1 && isSessionPreviewCandidate(newMsg)) {
-        const current = _sessionsCache[sessIdx];
-        const shouldBumpUnread =
-            _activeChatSessionId !== newMsg.sessionId
-            || (typeof document !== "undefined" && document.visibilityState !== "visible");
-        candidateSession = {
-            ...current,
-            lastMessageId: newMsg.id,
-            lastMessagePreview: preview || current.lastMessagePreview,
-            updatedAt: newMsg.createdAt,
-            unreadCount: shouldBumpUnread
-                ? Math.max(0, current.unreadCount || 0) + 1
-                : current.unreadCount,
+    return enqueueSessionCloudWrite(input.sessionId, async () => {
+        const deterministicId = `cloud_${input.cloudMessageId}`;
+        let newMsg: ChatMessage = {
+            id: deterministicId,
+            sessionId: input.sessionId,
+            role: "assistant",
+            content: input.content,
+            createdAt: input.createdAt || new Date().toISOString(),
+            order: getNextMessageOrder(input.sessionId),
+            status: "sent",
         };
-    }
 
-    const { inserted } = await dbPutCloudMessageAtomic(newMsg, input.cloudMessageId, candidateSession);
-    if (!inserted) {
-        return {
-            inserted: false,
-            message: _messagesCache.find(m => m.id === deterministicId),
-        };
-    }
-
-    if (!_messagesCache.some(m => m.id === newMsg.id)) {
-        _messagesCache.push(newMsg);
-        touchMessages();
-    }
-    resolvePendingAvatarRecommendation(newMsg);
-
-    if (candidateSession) {
-        const liveIdx = _sessionsCache.findIndex(s => s.id === input.sessionId);
-        if (liveIdx !== -1) {
-            _sessionsCache[liveIdx] = candidateSession;
+        const pluginResult = runChatPluginTransformSync("message.beforePersist", { message: newMsg });
+        if (pluginResult.message && typeof pluginResult.message === "object" && pluginResult.message.id === newMsg.id) {
+            newMsg = pluginResult.message;
         }
-    } else if (sessIdx === -1 && isSessionPreviewCandidate(newMsg)) {
-        const sessions = loadChatSessions();
-        const idx2 = sessions.findIndex(s => s.id === input.sessionId);
-        if (idx2 !== -1) {
-            sessions[idx2].lastMessageId = newMsg.id;
-            if (preview) sessions[idx2].lastMessagePreview = preview;
-            sessions[idx2].updatedAt = newMsg.createdAt;
-            if (
-                _activeChatSessionId !== newMsg.sessionId
-                || (typeof document !== "undefined" && document.visibilityState !== "visible")
-            ) {
-                sessions[idx2].unreadCount = Math.max(0, sessions[idx2].unreadCount || 0) + 1;
+
+        const sessionForBlock = _sessionsCache.find(s => s.id === newMsg.sessionId);
+        if (sessionForBlock && !sessionForBlock.isGroup && sessionForBlock.isBlacklisted) {
+            newMsg.status = "rejected";
+        }
+
+        const preview = getChatMessagePreview(newMsg);
+        const sessIdx = _sessionsCache.findIndex(s => s.id === input.sessionId);
+        const isPreviewCandidate = isSessionPreviewCandidate(newMsg);
+        const sessionPatch = isPreviewCandidate
+            ? {
+                lastMessagePreview: preview || undefined,
+                incrementUnread: shouldIncrementSessionUnread(newMsg),
+                fallbackSession: sessIdx !== -1 ? _sessionsCache[sessIdx] : undefined,
             }
-            saveChatSessions(sessions);
+            : undefined;
+
+        const { inserted, message: committedMsg, updatedSession } = await dbPutCloudMessageAtomic(
+            newMsg,
+            input.cloudMessageId,
+            sessionPatch,
+        );
+        if (!inserted) {
+            return {
+                inserted: false,
+                message: _messagesCache.find(m => m.id === deterministicId) ?? committedMsg,
+            };
         }
-    }
 
-    if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent(CHAT_MESSAGE_PUSHED_EVENT, { detail: { message: newMsg } }));
-    }
-    emitChatPluginEvent("message.persisted", { message: newMsg });
+        if (!_messagesCache.some(m => m.id === committedMsg.id)) {
+            _messagesCache.push(committedMsg);
+            touchMessages();
+        }
+        resolvePendingAvatarRecommendation(committedMsg);
 
-    return { inserted: true, message: newMsg };
+        if (updatedSession) {
+            const liveIdx = _sessionsCache.findIndex(s => s.id === input.sessionId);
+            if (liveIdx !== -1) {
+                _sessionsCache[liveIdx] = updatedSession;
+            }
+        } else if (sessIdx === -1 && isPreviewCandidate) {
+            const sessions = loadChatSessions();
+            const idx2 = sessions.findIndex(s => s.id === input.sessionId);
+            if (idx2 !== -1) {
+                sessions[idx2].lastMessageId = committedMsg.id;
+                if (preview) sessions[idx2].lastMessagePreview = preview;
+                sessions[idx2].updatedAt = committedMsg.createdAt;
+                if (shouldIncrementSessionUnread(committedMsg)) {
+                    sessions[idx2].unreadCount = Math.max(0, sessions[idx2].unreadCount || 0) + 1;
+                }
+                saveChatSessions(sessions);
+            }
+        }
+
+        if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent(CHAT_MESSAGE_PUSHED_EVENT, { detail: { message: committedMsg } }));
+        }
+        emitChatPluginEvent("message.persisted", { message: committedMsg });
+
+        return { inserted: true, message: committedMsg };
+    });
 }
 
 export function upsertImportedChatMessage(msg: ChatMessage): { message: ChatMessage; inserted: boolean } {
