@@ -19,8 +19,6 @@ import {
   writeThemeAssetRecords,
   type ThemeAssetRecord,
 } from "./theme-storage";
-import { loadXiaohongshuState, saveXiaohongshuState } from "./xiaohongshu-storage";
-import type { XiaohongshuNote, XiaohongshuState } from "./xiaohongshu-types";
 
 export type MediaMaintenanceConfig = {
   enabled: boolean;
@@ -502,49 +500,8 @@ async function runChatVoiceExternalization(result: MediaMaintenanceResult): Prom
   }
 }
 
-function updateXiaohongshuStateNotes(
-  state: XiaohongshuState,
-  updater: (note: XiaohongshuNote) => XiaohongshuNote,
-): XiaohongshuState {
-  return {
-    ...state,
-    notes: state.notes.map(updater),
-  };
-}
-
-async function runXiaohongshuImageMaintenance(result: MediaMaintenanceResult, nowMs: number, nowIso: string): Promise<void> {
-  let state = loadXiaohongshuState();
-  let changed = false;
-
-  for (const note of state.notes) {
-    if (!note.imageAssetId) continue;
-    if (isOlderThan(note.createdAt, CLEAN_AFTER_MS, nowMs)) {
-      state = updateXiaohongshuStateNotes(state, item =>
-        item.id === note.id ? { ...item, imageAssetId: undefined, imageCleanedAt: nowIso, updatedAt: nowIso } : item
-      );
-      result.xiaohongshuImagesCleaned += 1;
-      changed = true;
-      continue;
-    }
-    if (note.imageCompressedAt || !isOlderThan(note.createdAt, COMPRESS_AFTER_MS, nowMs)) continue;
-    const compressed = await compressThemeAssetById(note.imageAssetId).catch(() => ({ changed: false, freedBytes: 0, newAssetId: undefined }));
-    state = updateXiaohongshuStateNotes(state, item =>
-      item.id === note.id ? {
-        ...item,
-        imageAssetId: compressed.newAssetId ?? item.imageAssetId,
-        imageCompressedAt: nowIso,
-        updatedAt: nowIso,
-      } : item
-    );
-    result.freedBytes += compressed.freedBytes;
-    if (compressed.changed) result.xiaohongshuImagesCompressed += 1;
-    changed = true;
-  }
-
-  if (changed) {
-    saveXiaohongshuState(state);
-    window.dispatchEvent(new CustomEvent("xiaohongshu-updated"));
-  }
+async function runXiaohongshuImageMaintenance(_result: MediaMaintenanceResult, _nowMs: number, _nowIso: string): Promise<void> {
+  // Xiaohongshu feature removed.
 }
 
 async function runMusicMaintenance(result: MediaMaintenanceResult, nowMs: number): Promise<void> {

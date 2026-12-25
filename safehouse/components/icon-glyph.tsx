@@ -78,6 +78,7 @@ const MDI_PATHS: Record<IconId, string> = {
   mcp_tools: mdiPackageVariant,
   cinema: mdiMovie,
   health_app: mdiHeart,
+  couple_space: mdiHeart,
 };
 
 function IconGlyphImpl({ id, className }: IconGlyphProps) {

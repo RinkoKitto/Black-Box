@@ -21,7 +21,6 @@ import {
     expandToolNameMacros,
     toolNameMatches,
 } from "./tool-storage";
-import { executeCustomAppToolCall } from "./custom-app-tool-runtime";
 import {
     MCP_OAUTH_CALLBACK_STORAGE_KEY,
     MCP_OAUTH_PENDING_STORAGE_KEY,
@@ -35,7 +34,7 @@ import { characterWorkspace, agentComputerRequest, isAgentComputerConfigured } f
 import { AGENT_COMPUTER_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, MEMORY_MANAGE_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, SEND_FILE_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability } from "./internal-capability-storage";
 import { loadMemoryEntriesByType, saveMemoryEntry, loadMemoryConfig } from "./memory-storage";
 import { retrieveMemoriesForPrompt } from "./memory-service";
-import { runConsolidation } from "./memory-consolidation";
+import { executeRegisteredTool } from "./core/tool-registry";
 import type { MemoryEntry } from "./memory-types";
 import { loadCharacters } from "./character-storage";
 import {
@@ -524,6 +523,25 @@ async function executeSingleToolCall(
     hint: ToolExecutionHint,
 ): Promise<ToolResult> {
     throwIfAborted(context?.signal);
+    const registeredResult = await executeRegisteredTool(
+        { id: call.name, name: call.name, arguments: call.args ?? {} },
+        {
+            characterId: context?.characterId ?? "",
+            sessionId: context?.sessionId,
+            isGroup: context?.sourceEngine === "group_chat",
+        },
+    );
+    if (registeredResult) {
+        return {
+            name: registeredResult.name,
+            success: registeredResult.success,
+            data: registeredResult.data,
+            error: registeredResult.error,
+            continueConversation: registeredResult.continueConversation ?? true,
+            persistToHistory: registeredResult.persistToHistory ?? true,
+            userNotice: registeredResult.userNotice,
+        };
+    }
     const preferredType = hint.toolType && hint.toolType !== "auto" && hint.toolType !== "script" ? hint.toolType : undefined;
     const restTools = loadRestTools();
     const restPackages = loadRestToolPackages();
@@ -613,7 +631,6 @@ async function executeSingleToolCall(
         if (compositeTool) return executeCompositeTool(compositeTool, call.args, context, hint.depth);
         return null;
     };
-    const tryCustomApp = () => executeCustomAppToolCall(call, context, nameMacroContext);
 
     if (preferredType === "internal") {
         const result = await tryInternal();
@@ -635,10 +652,6 @@ async function executeSingleToolCall(
 
     const mcpResult = tryMcp();
     if (mcpResult) return mcpResult;
-
-    const customAppResult = await tryCustomApp();
-    throwIfAborted(context?.signal);
-    if (customAppResult) return customAppResult;
 
     return { name: call.name, success: false, error: "动作未找到" };
 }
@@ -1892,19 +1905,14 @@ async function executeMemoryManageTool(call: ToolCall, context?: ToolExecutionCo
             };
         }
         // 整理记忆
-        const charName = loadCharacters().find(c => c.id === characterId)?.name ?? "角色";
-        // manual：角色被明确要求"整理记忆"，属于显式触发，不受自动反思总闸限制。
-        const result = await runConsolidation(characterId, charName, undefined, { manual: true });
-        const data = result.ran
-            ? `整理完成：产生 ${result.reflections} 条洞察、${result.traitShifts} 处性格变化、合并 ${result.deduped} 条重复记忆`
-            : `暂时整理不出新东西（${result.error ?? "素材不足"}）`;
+        const data = "旧版自动反思整理器已下线，请前往「黑匣子」记忆宫殿进行第一人称记忆整理。";
         return {
             name: call.name,
             success: true,
             data,
             continueConversation: true,
             persistToHistory: true,
-            userNotice: result.ran && (result.reflections > 0 || result.traitShifts > 0) ? "沉淀了一段反思" : "整理了记忆",
+            userNotice: "整理了记忆",
         };
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err);

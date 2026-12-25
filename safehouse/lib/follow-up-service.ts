@@ -41,7 +41,6 @@ import { isKnownStickerLabel } from "./sticker-data";
 import { loadCharacters } from "./character-storage";
 import { bgSetInterval, bgSetTimeout } from "./bg-timer";
 import { dispatchChatMessageNotice } from "./chat-notification-events";
-import { settleShoppingPaymentRequest } from "./shopping-payment-request";
 import {
     createPendingChatGeneratedImageData,
     generateAndApplyChatGeneratedImage,
@@ -981,22 +980,10 @@ export function handleFollowUpMediaAction(
         newStatus = "paid";
         sysText = `${charName}接受了${userName}的代付请求`;
         rawResponseText = `[${charName}接受了${userName}的代付]`;
-        settleShoppingPaymentRequest({
-            orderId: targetMsg.mediaData?.shoppingOrderId,
-            requestId: targetMsg.mediaData?.paymentRequestId,
-            accepted: true,
-            payerCharacterName: charName,
-        });
     } else if (actionType === "decline_payment_request") {
         newStatus = "declined";
         sysText = `${charName}拒绝了${userName}的代付请求`;
         rawResponseText = `[${charName}拒绝了${userName}的代付]`;
-        settleShoppingPaymentRequest({
-            orderId: targetMsg.mediaData?.shoppingOrderId,
-            requestId: targetMsg.mediaData?.paymentRequestId,
-            accepted: false,
-            payerCharacterName: charName,
-        });
     } else {
         newStatus = "declined";
         sysText = `${charName}退回了${userName}的转账`;

@@ -3,7 +3,24 @@
 import { useMemo, useState } from "react";
 import { Gift, PackageCheck, Search, UserRound, X } from "lucide-react";
 import type { Character } from "@/lib/character-types";
-import type { ShoppingGiftCandidate } from "@/lib/shopping-gift-utils";
+
+export type ShoppingGiftCandidate = {
+    id: string;
+    orderId: string;
+    itemId?: string;
+    productName: string;
+    merchantLabel: string;
+    subtitle: string;
+    detail: string;
+    priceLabel: string;
+    previewIcon?: string;
+    tone?: "ivory" | "mist" | "blush" | "graphite";
+    quantityLabel?: string;
+    deliveredTimeLabel?: string;
+    icon?: string;
+    imageUrl?: string;
+    deliveredAt?: string;
+};
 
 type GiftPickerModalProps = {
     gifts: ShoppingGiftCandidate[];

@@ -1,0 +1,21 @@
+/* styles/tokens.css — Base design tokens (restored after *token* .gitignore exclusion) */
+:root {
+  --app-font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --c-bg: #f4f6f9;
+  --c-surface: #ffffff;
+  --c-input: #eef2f6;
+  --c-border: rgba(15, 23, 42, 0.1);
+  --c-text: #1e293b;
+  --c-text-title: #0f172a;
+  --c-text-muted: #64748b;
+  --c-accent: #475569;
+  --c-icon-green: #22c55e;
+  --c-icon-violet: #8b5cf6;
+  --c-icon-coral: #f97316;
+  --c-icon-amber: #f59e0b;
+  --c-icon-blue: #3b82f6;
+  --c-icon-teal: #14b8a6;
+  --c-icon-rose: #f43f5e;
+  --c-icon-slate: #64748b;
+  --c-icon-lilac: #a855f7;
+}

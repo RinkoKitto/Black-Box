@@ -18,13 +18,12 @@ import {
     getTagsLabel,
     resolveContentTagLabel,
 } from "@/lib/content-tag-utils";
-import { buildCustomAppTagGroups, findTagGroupForTags, flattenTagGroups } from "@/lib/custom-app-tag-profiles";
-import { CUSTOM_APPS_UPDATED_EVENT, loadInstalledCustomApps } from "@/lib/custom-app-storage";
-import type { InstalledCustomApp } from "@/lib/custom-app-types";
+type ContentTagGroup = (typeof CONTENT_SCOPE_TAG_GROUPS)[number];
+const findTagGroupForTags = (groups: ContentTagGroup[], tags: string[]) => groups.find(g => g.tags.some((t: string) => tags.includes(t))) ?? null;
+const flattenTagGroups = (groups: ContentTagGroup[]) => groups.flatMap(g => g.minors);
 import { SettingsContext } from "../phone-settings-app";
 import { BottomSheet, ConfirmDialog, TextExpandModal } from "@/components/ui/modal";
 import { SwipeActionRow, useSwipeActions } from "@/components/ui/swipe-actions";
-import { notifyMascotPageContext } from "@/lib/mascot-events";
 import { useTouchSort } from "@/lib/use-touch-sort";
 
 // ── Tag helpers for backward compat (tags[] > featureTag + followUpOnly) ──
@@ -129,7 +128,6 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
     const [paramsOpen, setParamsOpen] = useState(false);
     const [expandTarget, setExpandTarget] = useState<{ identifier: string; field: string } | null>(null);
     const [importError, setImportError] = useState<string | null>(null);
-    const [customApps, setCustomApps] = useState<InstalledCustomApp[]>([]);
 
     const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -141,27 +139,20 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
         if (loaded.length > 0) {
             setPresets(loaded);
         }
-        setCustomApps(loadInstalledCustomApps());
         setIsLoaded(true);
     }, []);
 
     useEffect(() => {
-        const refreshCustomApps = () => setCustomApps(loadInstalledCustomApps());
         const refreshPresets = () => setPresets(loadPresets());
-        window.addEventListener(CUSTOM_APPS_UPDATED_EVENT, refreshCustomApps);
         window.addEventListener("settings-presets-updated", refreshPresets);
         return () => {
-            window.removeEventListener(CUSTOM_APPS_UPDATED_EVENT, refreshCustomApps);
             window.removeEventListener("settings-presets-updated", refreshPresets);
         };
     }, []);
 
     const tagGroups = useMemo(() => [
         ...CONTENT_SCOPE_TAG_GROUPS,
-        ...buildCustomAppTagGroups(customApps, {
-            prompts: presets.flatMap(preset => preset.prompts ?? []),
-        }),
-    ], [customApps, presets]);
+    ], [presets]);
 
     const tagProfiles = useMemo(() => flattenTagGroups(tagGroups), [tagGroups]);
 
@@ -183,57 +174,6 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
         if (scrollParent) scrollParent.scrollTop = 0;
     }, [viewMode, editingId]);
 
-    // Send mascot context when viewing preset detail (only when this tab is active)
-    useEffect(() => {
-        if (!isActive) return;
-        if (viewMode === "detail" && editingId) {
-            const preset = presets.find(p => p.id === editingId);
-            if (!preset) return;
-            const fields: Record<string, string> = {
-                presetId: editingId,
-                presetName: preset.name,
-                presetDescription: preset.description || "",
-                promptCount: String(preset.prompts.length),
-            };
-            // Include current prompt_order
-            if (preset.prompt_order && preset.prompt_order.length > 0) {
-                fields.current_prompt_order = preset.prompt_order.map(e => `${e.identifier}(${e.enabled ? "on" : "off"})`).join(" → ");
-            }
-            // Include full prompt data
-            for (let i = 0; i < preset.prompts.length; i++) {
-                const p = preset.prompts[i];
-                const prefix = `prompt_${i}`;
-                fields[`${prefix}_identifier`] = p.identifier;
-                fields[`${prefix}_name`] = p.name;
-                fields[`${prefix}_role`] = p.role;
-                fields[`${prefix}_marker`] = p.marker ? "true" : "false";
-                if (!p.marker && p.content) {
-                    fields[`${prefix}_content`] = p.content;
-                }
-                if (p.system_prompt) fields[`${prefix}_system_prompt`] = "true";
-            }
-            notifyMascotPageContext({
-                page: "presets",
-                mode: "editing",
-                label: `预设 · ${preset.name}`,
-                fields,
-            });
-        } else if (viewMode === "list") {
-            notifyMascotPageContext({
-                page: "presets",
-                mode: "viewing",
-                label: "预设列表",
-                fields: {},
-            });
-        }
-    }, [viewMode, editingId, presets, isActive]);
-
-    // Reset mascot context on unmount
-    useEffect(() => {
-        return () => {
-            notifyMascotPageContext({ page: "desktop", mode: "idle", label: "桌面", fields: {} });
-        };
-    }, []);
 
     // Listen for mascot fill events — assembles preset from prompt_N_xxx actions
     const editingIdRef = useRef(editingId);

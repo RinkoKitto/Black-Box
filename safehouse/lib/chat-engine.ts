@@ -28,7 +28,22 @@ import {
 import { extractTextToolDirectiveText, stripTextToolDirectives } from "./text-tool-protocol";
 import { applyWithProtectedAvatarDecisionMarkers, findUserAvatarChangeIntent } from "./chat-avatar-intent";
 import type { ApiConfig, PresetConfig, Prompt, PromptOrderEntry, RegexConfig } from "./settings-types";
-import type { CustomAppPromptProfile } from "./custom-app-types";
+export type CustomAppPromptProfile = {
+    tags?: string[];
+    baseTags?: string[];
+    extraTags?: string[];
+    appTags?: string[];
+    include?: string[];
+    exclude?: string[];
+    enableWorldBooks?: boolean;
+    enableRegexes?: boolean;
+    output?: string;
+    mode?: string;
+    includeSystem?: boolean;
+    systemPrompt?: string;
+    extraSystemPrompt?: string;
+    excludeIdentifiers?: string[];
+};
 import {
     resolveBinding,
     loadBindingConfig,
@@ -63,7 +78,6 @@ import { acquireGenerationKeepAlive } from "./keep-alive";
 import { loadMemoryConfig, incrementEventCounter } from "./memory-storage";
 import { buildMemoryRetrievalQuery, retrieveCoreMemoriesForPrompt, retrieveMemoriesForPrompt } from "./memory-service";
 import { formatCoreMemories, formatLongTermMemories } from "./memory-injector";
-import { maybeRunSummarization } from "./memory-summarizer";
 import { prepareShortTermContext } from "./short-term-assembler";
 import { parseActionTags, dispatchActions } from "./action-parser";
 import { findEnabledToolForSchema, getEnabledTools, type EnabledTool } from "./tool-storage";
@@ -71,7 +85,6 @@ import { formatToolsForPrompt, formatToolSchema } from "./tool-prompt";
 import { parseToolCalls, parseToolFetches, executeToolCalls, formatToolResults } from "./tool-executor";
 import type { ToolCall, ToolResult } from "./tool-executor";
 import { getCustomStickerNames, getCustomStickerExample } from "./custom-sticker-storage";
-import { formatCustomAppChatDirectivesForPrompt } from "./custom-app-chat-directives";
 import { loadAllTracks } from "./music-storage";
 import { getActiveAppTags } from "./content-tag-utils";
 import { isNeteaseConfigured, getUserPlaylists, getPlaylistTracks, checkLoginStatus, loadMusicApiConfig } from "./music-service";
@@ -1772,15 +1785,6 @@ export function buildNativeChatTools(enabledTools: EnabledTool[], expandedSource
         }
 
         if (tool.source === "custom_app_package") {
-            for (const customAppTool of tool.customAppTools || []) {
-                registerTool(
-                    customAppTool.name,
-                    customAppTool.description || `来自「${customAppTool.appName}」的自定义 APP 工具`,
-                    JSON.stringify(customAppTool.parameterSchema || { type: "object", properties: {} }),
-                    sourceKey,
-                    customAppTool.usageGuide,
-                );
-            }
             continue;
         }
 
@@ -1969,7 +1973,7 @@ export async function buildChatPromptMessages(
         hint: buildChatPluginPromptFragments(session.id),
     });
     const pluginPromptHint = pluginPrompt.hint?.trim() ? `\n\n### 扩展插件\n${pluginPrompt.hint.trim()}\n` : "";
-    const customAppRichMediaDirectives = formatCustomAppChatDirectivesForPrompt() + buildScreenEffectPromptHint() + pluginPromptHint;
+    const customAppRichMediaDirectives = buildScreenEffectPromptHint() + pluginPromptHint;
     const toolsPrompt = toolsEnabled && !usesNativeActions ? formatToolsForPrompt(enabledTools) : "";
     const chatBilingualInstruction = !session.isGroup
         ? buildChatBilingualInstruction(session.bilingualTranslationEnabled !== false, "single", session.bilingualTranslationPrompt)
@@ -2701,7 +2705,6 @@ async function generateChatCompletionCore(
         try {
             incrementEventCounter(character.id); // user message
             incrementEventCounter(character.id); // AI reply
-            await maybeRunSummarization(character.id, character.name);
         } catch (err) {
             console.warn("[ChatEngine] Memory counter/summarization failed:", err);
         }

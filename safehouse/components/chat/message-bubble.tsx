@@ -23,8 +23,6 @@ import { retryChatGeneratedImage } from "@/lib/generated-image-retry";
 import { GeneratedImageErrorDialog } from "./generated-image-error-dialog";
 import { ScanPayCard } from "@/components/chat/scan-pay-card";
 import { payWithWalletBalance } from "@/lib/wallet-storage";
-import { formatShoppingPaymentRequestHistory } from "@/lib/shopping-payment-request";
-import { toCustomAppIconId } from "@/lib/custom-app-types";
 import { ChatPluginSlot } from "@/components/chat/chat-plugin-slot";
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { CHAT_PLUGIN_SLOTS_CHANGED_EVENT, getChatPluginRuntime } from "@/lib/chat-plugin-runtime";
@@ -952,7 +950,7 @@ function AppCardBubble({ msg, characterId, characterName }: { msg: ChatMessage; 
         if (!d?.appId || typeof window === "undefined") return;
         window.dispatchEvent(new CustomEvent("open-app", {
             detail: {
-                appId: toCustomAppIconId(d.appId),
+                appId: `custom_app:${d.appId}`,
                 launchContext: {
                     source: d.appDirectiveId ? "chat_directive" : "chat_card",
                     messageId: msg.id,
@@ -1833,12 +1831,7 @@ export function MediaDetailModal({ msg, userName, groupSize, onAccept, onClose }
         const result = payWithWalletBalance({
             amount: safeAmount,
             title: "代付",
-            detail: formatShoppingPaymentRequestHistory({
-                amount: safeAmount,
-                amountLabel: d?.paymentRequestAmountLabel,
-                items: d?.paymentRequestItems,
-                itemsText: d?.paymentRequestItemsText,
-            }),
+            detail: d?.paymentRequestAmountLabel || `¥${safeAmount}`,
             category: "代付",
             relatedOrderId: d?.shoppingOrderId,
         });

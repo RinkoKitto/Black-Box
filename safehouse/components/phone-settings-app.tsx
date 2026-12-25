@@ -37,7 +37,6 @@ import { DataManagement } from "./settings/data-management";
 import { UserIdentitySettings } from "./settings/user-identity";
 import { AboutDeclaration } from "./settings/about-declaration";
 import { BindingManager } from "./settings/binding-manager";
-import { MemoryDiagnostics } from "./settings/memory-diagnostics";
 import { VisionApiSettings } from "./settings/vision-api-settings";
 import { AutoRetrySettings } from "./settings/auto-retry-settings";
 import { BackgroundActivitySettings } from "./settings/background-activity-settings";
@@ -244,7 +243,7 @@ export function PhoneSettingsApp({ onClose, onNotice }: SettingsPageProps) {
       case "apiLogs":
         return <ApiLogViewer onNotice={onNotice} />;
       case "diagnostics":
-        return <MemoryDiagnostics />;
+        return <div style={{ padding: 20, opacity: 0.7 }}>旧版记忆诊断已移除，请前往「黑匣子」记忆宫殿。</div>;
       case "about":
         return <AboutDeclaration />;
       default:

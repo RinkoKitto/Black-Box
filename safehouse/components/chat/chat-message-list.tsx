@@ -23,19 +23,6 @@ import {
 } from "@/lib/chat-session-merge";
 import { kvSet } from "@/lib/kv-db";
 import { ChatFallbackAvatar } from "./chat-fallback-avatar";
-import {
-    getMascotLastPreview,
-    getMascotChatSnapshot,
-    hydrateMascotChat,
-    subscribeMascotChat,
-} from "@/lib/mascot-chat-store";
-import {
-    DEFAULT_MASCOT_AVATAR,
-    getMascotSettingsSnapshot,
-    resolveMascotImageRef,
-    subscribeMascotSettings,
-    updateMascotSettings,
-} from "@/lib/mascot-settings";
 
 function parseTime(value?: string | null): number {
     if (!value) return 0;
@@ -117,9 +104,9 @@ export function ChatMessageList({ onCloseApp, activeSession, onSelectSession, on
     const [mergePrompt, setMergePrompt] = useState<DuplicateSessionGroup[] | null>(null);
     const [mergeSelected, setMergeSelected] = useState<Set<string>>(new Set());
     const [identity, setIdentity] = useState<UserIdentity | null>(null);
-    const mascotSettings = useSyncExternalStore(subscribeMascotSettings, getMascotSettingsSnapshot, getMascotSettingsSnapshot);
-    const mascotChat = useSyncExternalStore(subscribeMascotChat, getMascotChatSnapshot, getMascotChatSnapshot);
-    const [mascotAvatarUrl, setMascotAvatarUrl] = useState(mascotSettings.avatarImage || DEFAULT_MASCOT_AVATAR);
+    const mascotSettings = { chatEnabled: false, nickname: "", avatarImage: "" };
+    const mascotChat = { isThinking: false };
+    const mascotAvatarUrl = "";
 
     useEffect(() => {
         setIdentity(resolveUserIdentity());
@@ -128,17 +115,7 @@ export function ChatMessageList({ onCloseApp, activeSession, onSelectSession, on
         return () => window.removeEventListener(USER_IDENTITIES_UPDATED_EVENT, syncIdentity);
     }, []);
 
-    useEffect(() => {
-        void hydrateMascotChat();
-    }, []);
 
-    useEffect(() => {
-        let cancelled = false;
-        resolveMascotImageRef(mascotSettings.avatarImage).then((url) => {
-            if (!cancelled) setMascotAvatarUrl(url);
-        });
-        return () => { cancelled = true; };
-    }, [mascotSettings.avatarImage]);
 
     useEffect(() => {
         if (!activeSession) {
@@ -330,7 +307,7 @@ export function ChatMessageList({ onCloseApp, activeSession, onSelectSession, on
                                         <MascotSessionItem
                                             name={mascotSettings.nickname || "AI助手"}
                                             avatarUrl={mascotAvatarUrl}
-                                            preview={getMascotLastPreview()}
+                                            preview={""}
                                             isThinking={mascotChat.isThinking}
                                             onSelect={onSelectMascot}
                                         />
@@ -393,17 +370,17 @@ export function ChatMessageList({ onCloseApp, activeSession, onSelectSession, on
                             {(() => {
                                 const contactIds = new Set(loadChatContacts().map(c => c.characterId));
                                 const candidates = loadCharacters().filter(c => !contactIds.has(c.id));
-                                if (candidates.length === 0 && mascotSettings.chatEnabled) return null;
+                                if (candidates.length === 0) return null;
                                 return (
                                     <div className="menu-group" style={{ marginTop: 12 }}>
                                         <div className="menu-item" style={{ pointerEvents: "none" }}>
                                             <span className="menu-desc">还不是好友的角色（点击填入号码）</span>
                                         </div>
-                                        {!mascotSettings.chatEnabled && (
+                                        {false && (
                                             <button
                                                 className="menu-item"
                                                 onClick={() => {
-                                                    updateMascotSettings({ chatEnabled: true });
+                                                    
                                                     setIsSearchModalOpen(false);
                                                     setSearchQuery("");
                                                     setSearchResult(undefined);

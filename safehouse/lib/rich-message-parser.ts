@@ -14,13 +14,6 @@ import type { StateValue } from "./chat-storage";
 import { parseStateValues, mergeStateValues } from "./state-value-parser";
 import { stripActionShells } from "./action-parser";
 import { stripTextToolDirectives } from "./text-tool-protocol";
-import {
-    formatCustomAppDirectiveSummary,
-    getCustomAppDirectiveSyntaxHead,
-    loadCustomAppChatDirectives,
-    splitCustomAppDirectiveArgs,
-    type RegisteredCustomAppChatDirective,
-} from "./custom-app-chat-directives";
 
 // ── Types ──────────────────────────────────────────────
 
@@ -629,118 +622,6 @@ function syntaxArgLabels(syntax: string | undefined): string[] {
     ));
 }
 
-type DirectiveCardInterpolationContext = {
-    args: string[];
-    argLabels: string[];
-    raw: string;
-    summary: string;
-    directive: RegisteredCustomAppChatDirective;
-};
-
-function buildDirectiveCardTokenMap(ctx: DirectiveCardInterpolationContext): Map<string, string> {
-    const tokens = new Map<string, string>();
-    tokens.set("raw", ctx.raw);
-    tokens.set("summary", ctx.summary);
-    tokens.set("directive", ctx.directive.label);
-    tokens.set("label", ctx.directive.label);
-    tokens.set("app", ctx.directive.appName);
-    tokens.set("appName", ctx.directive.appName);
-    ctx.args.forEach((arg, index) => {
-        const oneBased = String(index + 1);
-        tokens.set(`arg${oneBased}`, arg);
-        tokens.set(`参数${oneBased}`, arg);
-        tokens.set(oneBased, arg);
-        const label = ctx.argLabels[index];
-        if (label) tokens.set(label, arg);
-    });
-    return tokens;
-}
-
-function interpolateDirectiveCardValue(value: unknown, tokens: Map<string, string>): unknown {
-    if (typeof value === "string") {
-        return value.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (match, token: string) => {
-            const key = token.trim();
-            return tokens.has(key) ? tokens.get(key)! : match;
-        });
-    }
-    if (Array.isArray(value)) {
-        return value.map(item => interpolateDirectiveCardValue(item, tokens));
-    }
-    if (value && typeof value === "object") {
-        const result: Record<string, unknown> = {};
-        for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-            result[key] = interpolateDirectiveCardValue(item, tokens);
-        }
-        return result;
-    }
-    return value;
-}
-
-function interpolateDirectiveCardLayout(
-    card: unknown,
-    ctx: DirectiveCardInterpolationContext,
-): Record<string, unknown> | null {
-    if (!card || typeof card !== "object" || Array.isArray(card)) return null;
-    return interpolateDirectiveCardValue(card, buildDirectiveCardTokenMap(ctx)) as Record<string, unknown>;
-}
-
-function buildCustomAppDirectivePart(
-    directive: RegisteredCustomAppChatDirective,
-    args: string[],
-    raw: string,
-): ParsedMessagePart {
-    const summary = formatCustomAppDirectiveSummary(directive, args);
-    const title = directive.title || directive.label;
-    const argLabels = syntaxArgLabels(directive.syntax);
-    const defaultLayout = {
-        appLabel: directive.appLabel || directive.appName,
-        title,
-        subtitle: "",
-        body: "",
-        status: directive.status || "待确认",
-        accentColor: directive.accentColor || "",
-        sections: args.length > 0 ? [{
-            rows: args.map((arg, index) => ({
-                label: argLabels[index] || `参数${index + 1}`,
-                value: arg,
-            })),
-        }] : [],
-        actions: directive.actions && directive.actions.length > 0
-            ? directive.actions
-            : [{ label: "查看", style: "default" }],
-    };
-    const customLayout = interpolateDirectiveCardLayout(directive.card, {
-        args,
-        argLabels,
-        raw,
-        summary,
-        directive,
-    });
-    return {
-        content: summary,
-        mediaType: "app_card",
-        mediaData: {
-            appId: directive.appId,
-            appName: directive.appName,
-            appCardTitle: title,
-            appCardBody: "",
-            appCardSummary: summary,
-            appCardTone: directive.tone,
-            appDirectiveId: directive.id,
-            appDirectiveLabel: directive.label,
-            appDirectiveArgs: args,
-            appDirectiveRaw: raw,
-            appSceneId: directive.sceneId,
-            appSceneTag: directive.sceneTag,
-            appTags: directive.tags,
-            appHistoryText: summary,
-            appCardLayout: customLayout
-                ? { ...defaultLayout, ...customLayout }
-                : defaultLayout,
-        },
-    };
-}
-
 function findBuiltInRichCandidate(segment: string): RichPatternCandidate | null {
     let best: { index: number; m: RegExpMatchArray; build: (m: RegExpMatchArray) => ParsedMessagePart } | null = null;
     for (const { regex, build } of RICH_PATTERNS) {
@@ -758,25 +639,7 @@ function findBuiltInRichCandidate(segment: string): RichPatternCandidate | null 
     };
 }
 
-function findCustomAppRichCandidate(segment: string): RichPatternCandidate | null {
-    const directives = loadCustomAppChatDirectives();
-    if (directives.length === 0) return null;
-    const bySyntaxHead = new Map(directives.map(item => [getCustomAppDirectiveSyntaxHead(item.syntax), item]));
-    const bracketPattern = /\[([^\]\n：:]{1,24})([：:][^\]\n]*)?\]/g;
-    let match: RegExpExecArray | null;
-    while ((match = bracketPattern.exec(segment)) !== null) {
-        const directive = bySyntaxHead.get(match[1].trim());
-        if (!directive) continue;
-        const args = splitCustomAppDirectiveArgs(match[2] || "");
-        const raw = match[0];
-        return {
-            index: match.index,
-            matchText: raw,
-            build: () => buildCustomAppDirectivePart(directive, args, raw),
-        };
-    }
-    return null;
-}
+function findCustomAppRichCandidate(_segment: string): RichPatternCandidate | null { return null; }
 
 // ── Structured hidden block extraction ───────────────────
 

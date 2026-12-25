@@ -18,27 +18,15 @@ import { loadCharacters } from "@/lib/character-storage";
 import { getAllPosts } from "@/lib/moments-storage";
 import type { LLMMessage } from "@/lib/llm-prompt-assembler";
 import { getWeekStartIso } from "@/lib/calendar-utils";
-import { loadStorySessions, loadStoryMessages } from "@/lib/story-storage";
-import { previewStoryPromptPayload } from "@/lib/story-engine";
-import { loadVnSessions, loadVnMessages } from "@/lib/vn-storage";
-import { previewVnPromptPayload } from "@/lib/vn-engine";
 import { loadChatOfflineTurns } from "@/lib/chat-offline-storage";
 import { buildOfflinePromptHistory } from "@/lib/offline-prompt-builder";
 import { EXTRA_PROMPT_APPS, type ExtraPromptAppId } from "@/components/debug-prompt-registry";
-import { previewCheckPhonePromptPayload } from "@/lib/checkphone-engine";
-import { CHECKPHONE_APP_SPECS, type CheckPhoneAppId } from "@/lib/checkphone-config";
 import { hydrateReadingStorage, loadBooks, loadChapters, loadAnnotations } from "@/lib/reading-storage";
 import { previewReadingAnnotationPrompt, previewReadingDiscussPrompt } from "@/lib/reading-engine";
 import { loadDiaryEntries } from "@/lib/diary-entry-storage";
 import { previewDiaryEntryPromptPayload } from "@/lib/diary-entry-engine";
-import { loadXiaohongshuState } from "@/lib/xiaohongshu-storage";
-import { previewXiaohongshuPromptPayload } from "@/lib/xiaohongshu-engine";
-import { loadCoCreateSession } from "@/lib/cocreate-storage";
-import { previewCoCreatePromptPayload } from "@/lib/cocreate-engine";
-import { previewShoppingPromptPayload } from "@/lib/shopping-engine";
 import { resolveUserIdentity } from "@/lib/settings-storage";
 import type { BookChapter } from "@/lib/reading-types";
-import type { CoCreateMode } from "@/lib/cocreate-types";
 
 
 type CoreDebugMode = "chat" | "moments" | "calendar" | "story" | "vn";
@@ -137,16 +125,15 @@ export function DebugPromptPanel() {
 
     // Extra app state
     const [extraResult, setExtraResult] = useState<PromptPreviewResult | null>(null);
-    const [extraAppId, setExtraAppId] = useState<ExtraPromptAppId>("checkphone");
+    const [extraAppId, setExtraAppId] = useState<ExtraPromptAppId>("reading");
     const [extraCharacterId, setExtraCharacterId] = useState<string>("");
-    const [checkPhoneAppId, setCheckPhoneAppId] = useState<CheckPhoneAppId | "manifest">("manifest");
     const [readingBookId, setReadingBookId] = useState<string>("");
     const [readingChapterIndex, setReadingChapterIndex] = useState<string>("");
     const [readingChapters, setReadingChapters] = useState<BookChapter[]>([]);
     const [readingStorageVersion, setReadingStorageVersion] = useState(0);
     const [readingMode, setReadingMode] = useState<"annotate" | "discuss">("annotate");
     const [xiaohongshuMode, setXiaohongshuMode] = useState<"activity" | "reaction" | "comment" | "mention">("activity");
-    const [coCreateMode, setCoCreateMode] = useState<CoCreateMode>("write");
+    const [coCreateMode, setCoCreateMode] = useState<"write" | "discuss">("write");
     const [shoppingMode, setShoppingMode] = useState<"catalog" | "search">("catalog");
     const [shoppingQuery, setShoppingQuery] = useState("礼物");
 
@@ -353,44 +340,14 @@ export function DebugPromptPanel() {
     }
 
     async function handleStoryPreview() {
-        if (!storyCharacterId) return;
-        setError(null);
-        setLoading(true);
-        try {
-            const session = loadStorySessions().find(s => s.characterId === storyCharacterId);
-            const history = session ? loadStoryMessages(session.id) : [];
-            const result = await previewStoryPromptPayload(storyCharacterId, history, {
-                sessionContextExcludedTags: session?.contextExcludedTags,
-            });
-            setStoryResult(result);
-            setExpandedIdx(new Set());
-            requestAnimationFrame(() => { scrollRef.current?.scrollTo(0, 0); });
-        } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
-            setStoryResult(null);
-        } finally {
-            setLoading(false);
-        }
+        setError("剧情模块已移除");
+        setStoryResult(null);
     }
 
     // ── VN Preview ──
     async function handleVnPreview() {
-        if (!vnCharacterId) return;
-        setError(null);
-        setLoading(true);
-        try {
-            const session = loadVnSessions().find(s => s.characterId === vnCharacterId);
-            const history = session ? loadVnMessages(session.id) : [];
-            const result = await previewVnPromptPayload(vnCharacterId, history);
-            setVnResult(result);
-            setExpandedIdx(new Set());
-            requestAnimationFrame(() => { scrollRef.current?.scrollTo(0, 0); });
-        } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
-            setVnResult(null);
-        } finally {
-            setLoading(false);
-        }
+        setError("漫卷模块已移除");
+        setVnResult(null);
     }
 
     // ── Moments Preview ──
@@ -433,15 +390,12 @@ export function DebugPromptPanel() {
     }
 
     async function handleExtraPreview() {
-        const requiresCharacter = extraAppId !== "shopping";
-        if (requiresCharacter && !extraCharacterId) return;
+        if (!extraCharacterId) return;
         setError(null);
         setLoading(true);
         try {
             let result: PromptPreviewResult;
-            if (extraAppId === "checkphone") {
-                result = await previewCheckPhonePromptPayload(extraCharacterId, checkPhoneAppId);
-            } else if (extraAppId === "reading") {
+            if (extraAppId === "reading") {
                 const book = loadBooks().find(item => item.id === readingBookId);
                 const chapter = readingChapters.find(item => String(item.index) === readingChapterIndex);
                 if (!book || !chapter) throw new Error("请先选择书籍与章节");
@@ -465,14 +419,6 @@ export function DebugPromptPanel() {
             } else if (extraAppId === "diary") {
                 const entries = loadDiaryEntries().filter(entry => entry.characterId === extraCharacterId);
                 result = await previewDiaryEntryPromptPayload(extraCharacterId, entries);
-            } else if (extraAppId === "xiaohongshu") {
-                const state = loadXiaohongshuState();
-                result = await previewXiaohongshuPromptPayload(extraCharacterId, xiaohongshuMode, state.notes, state.settings);
-            } else if (extraAppId === "cocreate") {
-                const session = loadCoCreateSession(extraCharacterId);
-                result = await previewCoCreatePromptPayload(session, coCreateMode);
-            } else if (extraAppId === "shopping") {
-                result = await previewShoppingPromptPayload(shoppingMode, { query: shoppingQuery });
             } else {
                 throw new Error("该应用的提示词预览已移除");
             }
@@ -703,12 +649,6 @@ export function DebugPromptPanel() {
         if (extraAppId === "reading") {
             return "实际上下文以阅读实际场景注入，不按章节注入，此处仅为模拟";
         }
-        if (extraAppId === "xiaohongshu") {
-            return "实际上下文以小红书当前触发的笔记、评论或@注入，此处仅取现有数据模拟";
-        }
-        if (extraAppId === "cocreate") {
-            return "实际上下文以共创当前会话和刚发送内容注入，此处仅基于已保存会话模拟";
-        }
         return null;
     };
 
@@ -719,15 +659,7 @@ export function DebugPromptPanel() {
 
     const renderExtraControls = () => (
         <>
-            {extraAppId !== "shopping" && renderCharSelect(extraCharacterId, setExtraCharacterId)}
-            {extraAppId === "checkphone" && (
-                <select value={checkPhoneAppId} onChange={e => setCheckPhoneAppId(e.target.value as CheckPhoneAppId | "manifest")} className="pv-select">
-                    <option value="manifest">桌面清单</option>
-                    {Object.values(CHECKPHONE_APP_SPECS).map(spec => (
-                        <option key={spec.id} value={spec.id}>{spec.label}</option>
-                    ))}
-                </select>
-            )}
+            {renderCharSelect(extraCharacterId, setExtraCharacterId)}
             {extraAppId === "reading" && (
                 <>
                     <select value={readingMode} onChange={e => setReadingMode(e.target.value as "annotate" | "discuss")} className="pv-select">
@@ -746,32 +678,7 @@ export function DebugPromptPanel() {
                     </select>
                 </>
             )}
-            {extraAppId === "xiaohongshu" && (
-                <select value={xiaohongshuMode} onChange={e => setXiaohongshuMode(e.target.value as "activity" | "reaction" | "comment" | "mention")} className="pv-select">
-                    <option value="activity">浏览互动</option>
-                    <option value="reaction">回应用户笔记</option>
-                    <option value="comment">回复评论</option>
-                    <option value="mention">回复@</option>
-                </select>
-            )}
-            {extraAppId === "cocreate" && (
-                <select value={coCreateMode} onChange={e => setCoCreateMode(e.target.value as CoCreateMode)} className="pv-select">
-                    <option value="write">写作</option>
-                    <option value="discuss">讨论</option>
-                </select>
-            )}
-            {extraAppId === "shopping" && (
-                <>
-                    <select value={shoppingMode} onChange={e => setShoppingMode(e.target.value as "catalog" | "search")} className="pv-select">
-                        <option value="catalog">首页推荐</option>
-                        <option value="search">搜索结果</option>
-                    </select>
-                    {shoppingMode === "search" && (
-                        <input value={shoppingQuery} onChange={e => setShoppingQuery(e.target.value)} className="pv-select" placeholder="搜索词" />
-                    )}
-                </>
-            )}
-            {renderPreviewBtn(handleExtraPreview, loading || (extraAppId !== "shopping" && !extraCharacterId))}
+            {renderPreviewBtn(handleExtraPreview, loading || !extraCharacterId)}
             {renderExtraPreviewWarning()}
         </>
     );

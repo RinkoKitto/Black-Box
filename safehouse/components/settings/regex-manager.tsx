@@ -13,13 +13,9 @@ import type { RegexConfig, RegexRule } from "@/lib/settings-types";
 import { testRegexRule } from "@/lib/llm-prompt-assembler";
 import { MacroEngine } from "@/lib/macro-engine";
 import { areTagsEqual, getTagProfileId, getTagsLabel, type TagProfile } from "@/lib/content-tag-utils";
-import { buildCustomAppTagGroups, flattenTagGroups } from "@/lib/custom-app-tag-profiles";
-import { CUSTOM_APPS_UPDATED_EVENT, loadInstalledCustomApps } from "@/lib/custom-app-storage";
-import type { InstalledCustomApp } from "@/lib/custom-app-types";
 import { SettingsContext } from "../phone-settings-app";
 import { BottomSheet, ConfirmDialog, TextExpandModal } from "@/components/ui/modal";
 import { SwipeActionRow, useSwipeActions } from "@/components/ui/swipe-actions";
-import { notifyMascotPageContext } from "@/lib/mascot-events";
 
 function copyTextToClipboard(text: string): void {
     const fallbackCopy = () => {
@@ -208,7 +204,6 @@ export function RegexManager({ isActive = true }: { isActive?: boolean } = {}) {
     const [groupTestInput, setGroupTestInput] = useState("");
     const [groupTestExpandStep, setGroupTestExpandStep] = useState<number | null>(null);
     const [importError, setImportError] = useState<string | null>(null);
-    const [customApps, setCustomApps] = useState<InstalledCustomApp[]>([]);
 
     const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -222,29 +217,24 @@ export function RegexManager({ isActive = true }: { isActive?: boolean } = {}) {
             setActiveGroupId(loaded[0]?.id || "");
             saveRegexes(loaded);
         }
-        setCustomApps(loadInstalledCustomApps());
         setIsLoaded(true);
     }, []);
 
     useEffect(() => {
-        const refreshCustomApps = () => setCustomApps(loadInstalledCustomApps());
         const refreshRegexes = () => {
             const loaded = loadRegexes().map(normalizeGroupScope);
             setGroups(loaded);
             setActiveGroupId(current => current && loaded.some(group => group.id === current) ? current : loaded[0]?.id || "");
         };
-        window.addEventListener(CUSTOM_APPS_UPDATED_EVENT, refreshCustomApps);
         window.addEventListener("settings-regexes-updated", refreshRegexes);
         return () => {
-            window.removeEventListener(CUSTOM_APPS_UPDATED_EVENT, refreshCustomApps);
             window.removeEventListener("settings-regexes-updated", refreshRegexes);
         };
     }, []);
 
     const regexScopeTagProfiles = useMemo(() => [
         ...BASE_REGEX_SCOPE_TAG_PROFILES,
-        ...flattenTagGroups(buildCustomAppTagGroups(customApps, { regexes: groups })),
-    ], [customApps, groups]);
+    ], [groups]);
 
     // Push mascot context only when this tab is active
     useEffect(() => {
@@ -253,19 +243,7 @@ export function RegexManager({ isActive = true }: { isActive?: boolean } = {}) {
         const rulesSummary = activeGroup
             ? (activeGroup.rules || []).map(r => `${r.disabled ? "❌" : "✅"} ${r.scriptName}`).join(", ")
             : "";
-        notifyMascotPageContext({
-            page: "regex",
-            mode: "editing",
-            label: activeGroup ? `正则编辑 · ${activeGroup.name}` : "正则编辑",
-            fields: activeGroup ? {
-                groupId: activeGroup.id,
-                groupName: activeGroup.name,
-                ruleCount: String(activeGroup.rules?.length || 0),
-                rules: rulesSummary,
-            } : {},
-        });
         return () => {
-            notifyMascotPageContext({ page: "desktop", mode: "idle", label: "桌面", fields: {} });
         };
     }, [isLoaded, isActive, activeGroupId, groups]);
 

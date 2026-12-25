@@ -1,6 +1,4 @@
 import { DOCK_DEFAULT, ICONS, PAGE_1_DEFAULT, PAGE_2_DEFAULT, PAGE_3_DEFAULT, type DesktopIconId, type IconId, type IconPosition } from "@/lib/desktop-config";
-import { isCustomAppIconId } from "@/lib/custom-app-types";
-import { loadInstalledCustomApps } from "@/lib/custom-app-storage";
 import { GRID_COLS, GRID_ROWS, WIDGET_SIZE_CELLS, type WidgetInstance } from "@/lib/widget-types";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
 
@@ -49,12 +47,10 @@ export function getDesktopIconLayoutItems(layout: DesktopIconLayout): IconPositi
 }
 
 function getInstalledCustomIconIds(): Set<string> {
-  return new Set(loadInstalledCustomApps().map(app => `custom_app:${app.id}`));
+  return new Set();
 }
 
-function migrateLegacyDesktopIconId(id: string, customIconIds = getInstalledCustomIconIds()): DesktopIconId | null {
-  if (id === "forum") return "cocreate";
-  if (isCustomAppIconId(id) && customIconIds.has(id)) return id;
+function migrateLegacyDesktopIconId(id: string, _customIconIds = getInstalledCustomIconIds()): DesktopIconId | null {
   return id in ICONS ? id as IconId : null;
 }
 

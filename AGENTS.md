@@ -8,6 +8,7 @@
 
 - 当前唯一进度：[STATUS.md](STATUS.md)
 - 当前唯一交接：[HANDOFF.md](HANDOFF.md)（黑匣子近期明细见 [blackbox/NEXT_SESSION.md](blackbox/NEXT_SESSION.md)）
+- 架构与通用底座规范：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（**新增/修改/删除任何功能前必读**）
 - 更新日志：[CHANGELOG.md](CHANGELOG.md)
 
 ---
@@ -32,14 +33,13 @@
 
 2. **严格模块化分家，大文件不回潮（核心红线）**
    - **`blackbox/` 与 `safehouse/` 物理隔离**：两者仅通过标准 **MCP / HTTP 接口**通信，绝不互相直接引用内部文件，改记忆库绝不破坏小手机，改小手机绝不破坏 H618 盒子部署。
-   - **`safehouse/` 内每个新能力必须独立成模块**：
-     - 聊天核心只负责“发消息、收消息、调度”，**绝不把独立玩法硬塞进聊天主文件**。
-     - 后续新增功能各自独立建目录，通过清晰接口接入：
-       - `safehouse/lib/mcp/`：统一 MCP 客户端（对接 Black Box 及其他外部工具）
-       - `safehouse/lib/if-line/`：异世界 IF 线分支（独立存储、硬隔离，绝不写入主线记忆）
-       - `safehouse/lib/translate/`：英文母语自动双语翻译
-       - `safehouse/android/...`：安卓真机特权插件（无障碍锁 App、感知通知、感知 App 时长、真机悬浮桌宠、真实弹窗），统一经由 `safehouse/lib/native-*.ts` 封装调用，不把平台判断散落到业务代码里。
-     - 底座里原本就很大的文件**只准变瘦，不准继续长胖**。
+   - **`safehouse/` 必须走通用底座（`safehouse/lib/core/`），严禁新旧并存与硬编码耦合**：
+     - 桌面 App 走 `lib/core/app-registry.ts` + `builtin-apps.ts` 注册，不改 `desktop-shell.tsx`；
+     - 拍一拍/改昵称/双向拉黑/续火花/成就等社交互动走 `lib/core/interaction-engine.ts` 声明式注册，不硬塞进 `chat-room.tsx`；
+     - LLM 工具走 `lib/core/tool-registry.ts`（内置 IF 线写隔离拦截），不膨胀 `tool-executor.ts`；
+     - 上下文注入走 `lib/core/prompt-pipeline.ts`，存储走 `lib/core/kv-store.ts`，跨模块事件走 `lib/core/event-bus.ts`；
+     - **新旧绝不并存**：新版上线当场删旧版，不留 `Legacy*` 死代码；**删任何功能只需删 1 个目录 + 删 1~2 行注册**。
+     - 底座里原本就很大的文件**只准变瘦，不准继续长胖**；详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 3. **极简优先，走完整闭环**
    - 只用能稳定跑通闭环的最短路径实现，不为“以后可能用到”提前加开关、空壳或复杂抽象层。

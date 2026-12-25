@@ -7,6 +7,7 @@
 | 目录 | 名称 | 说明 |
 | --- | --- | --- |
 | [`blackbox/`](blackbox/) | **Black Box · 黑匣子** | 独立长期记忆服务端（Python 3.11+ / SQLite FTS5 / MCP HTTP / HAOS 盒子部署）。让记忆独立于任何单一客户端。 |
+| [`cloud/`](cloud/) | **Safehouse Cloud · 后台中继** | 轻量后台主动消息与同步服务（Python 3.11+ / SQLite / HAOS 盒子部署），与黑匣子端口隔离。 |
 | [`safehouse/`](safehouse/) | **Safehouse · 安全屋** | 安卓优先的 AI 虚拟互动手机 App（Vite + React + Capacitor 7，原生打包 APK），支持自定义 CSS 外观、SDK 应用市场、原生局域网直连黑匣子与安卓真机能力扩展。 |
 
 ---

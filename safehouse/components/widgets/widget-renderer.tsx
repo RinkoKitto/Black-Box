@@ -7,8 +7,6 @@ import { WIDGET_SIZE_CELLS, WIDGET_CATALOG } from "@/lib/widget-types";
 import { useMusicPlayerOptional } from "@/lib/music-context";
 import { resolveUserIdentity } from "@/lib/settings-storage";
 import { ContentDialog } from "@/components/ui/modal";
-import { getMascotState, activateMascot, subscribeMascot } from "@/lib/mascot-state";
-import { getMascotSettingsSnapshot, resolveMascotImageRef, subscribeMascotSettings } from "@/lib/mascot-settings";
 import { loadDIYTemplates } from "@/lib/widget-storage";
 import { DIYWidgetRenderer } from "@/components/widgets/diy-widget-renderer";
 import { AnniversaryWidget } from "@/components/widgets/anniversary-widget";
@@ -104,7 +102,7 @@ function WidgetContent({
     case "kaomoji":
       return <KaomojiWidget config={config} widgetId={widgetId} onConfigChange={onConfigChange} />;
     case "mascot":
-      return <MascotWidget />;
+      return null;
     case "kawaiiMusicPlayer":
       return <KawaiiMusicPlayerWidget config={config} widgetId={widgetId} onConfigChange={onConfigChange} preview={preview} />;
     case "iosMenu":
@@ -1412,174 +1410,6 @@ function KaomojiWidget({
 /* ══════════════════════════════════════════
    12. Time & Date — 时间日期 (3x4)
    ══════════════════════════════════════════ */
-function MascotWidget() {
-  const elRef = useRef<HTMLDivElement>(null);
-  const state = useSyncExternalStore(subscribeMascot, getMascotState, () => "widget" as const);
-  const mascotSettings = useSyncExternalStore(subscribeMascotSettings, getMascotSettingsSnapshot, getMascotSettingsSnapshot);
-  const [mascotAvatarUrl, setMascotAvatarUrl] = useState(mascotSettings.avatarImage || "/mascot.png");
-  const isFloating = state !== "widget";
-
-  useEffect(() => {
-    let cancelled = false;
-    resolveMascotImageRef(mascotSettings.avatarImage).then((url) => {
-      if (!cancelled) setMascotAvatarUrl(url);
-    });
-    return () => { cancelled = true; };
-  }, [mascotSettings.avatarImage]);
-
-  const handleClick = () => {
-    if (isFloating) return;
-    const el = elRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    // Defer activation to avoid layout thrash during click
-    requestAnimationFrame(() => activateMascot(rect));
-  };
-
-  return (
-    <div
-      ref={elRef}
-      onClick={(e) => { e.stopPropagation(); handleClick(); }}
-      onPointerDown={(e) => e.stopPropagation()}
-      onTouchStart={(e) => e.stopPropagation()}
-      style={{ position: "absolute", inset: 0, cursor: "pointer", zIndex: 2 }}
-    >
-      <style>{`
-        .wg-mascot {
-          width: 100%;
-          height: 100%;
-          border-radius: 18px;
-          background: linear-gradient(135deg, rgba(200,180,240,0.12) 0%, rgba(255,200,220,0.08) 50%, rgba(160,140,220,0.06) 100%);
-          border: none;
-          box-shadow: 0 0 12px rgba(200,180,240,0.08), inset 0 0 20px rgba(200,180,240,0.04);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          position: relative;
-        }
-        /* ── Roof decoration ── */
-        .wg-mascot::before {
-          content: "⌂";
-          position: absolute;
-          top: -12px;
-          left: 50%;
-          transform: translateX(-50%);
-          font-size: calc(18px*var(--app-text-scale,1));
-          color: rgba(200,180,240,0.35);
-          text-shadow: 0 0 6px rgba(200,180,240,0.15);
-          z-index: 2;
-        }
-        /* ── Border glow corners ── */
-        .wg-mascot::after {
-          content: "";
-          position: absolute;
-          inset: 0;
-          border-radius: 18px;
-          border: 1.5px solid transparent;
-          background: linear-gradient(135deg, rgba(200,180,240,0.3), rgba(255,200,220,0.2), rgba(160,200,240,0.3), rgba(200,180,240,0.3)) border-box;
-          -webkit-mask: linear-gradient(#fff 0 0) padding-box, linear-gradient(#fff 0 0);
-          -webkit-mask-composite: xor;
-          mask-composite: exclude;
-          pointer-events: none;
-        }
-        .wg-mascot[data-active="true"] { opacity: 0.3; }
-        .wg-mascot-img {
-          height: 85%;
-          max-width: 85%;
-          margin-top: 20px;
-          pointer-events: none;
-          -webkit-user-drag: none;
-          object-fit: contain;
-          filter: drop-shadow(0 2px 6px rgba(200,180,240,0.3));
-          animation: wg-mascot-bounce 3s ease-in-out infinite;
-        }
-        @keyframes wg-mascot-bounce {
-          0%, 100% { transform: translateY(0) rotate(0deg); }
-          25% { transform: translateY(-3px) rotate(-2deg); }
-          75% { transform: translateY(-3px) rotate(2deg); }
-        }
-        .wg-mascot-bubble {
-          position: absolute;
-          top: 2px;
-          left: 0;
-          right: 0;
-          text-align: center;
-          padding: 5px 0;
-          font-size: calc(10px*var(--app-text-scale,1));
-          color: rgba(255,255,255,0.75);
-          letter-spacing: 0.04em;
-          animation: wg-mascot-bubble-in 0.5s ease 0.3s both;
-        }
-        .wg-mascot-bubble span {
-          display: inline-block;
-          padding: 4px 10px;
-          border-radius: 12px;
-          background: rgba(80, 60, 140, 0.45);
-          border: 1px solid rgba(200,180,240,0.25);
-          white-space: nowrap;
-          color: rgba(255,255,255,0.9);
-          position: relative;
-          font-family: "Zpix", "Press Start 2P", monospace;
-          font-size: calc(10px*var(--app-text-scale,1));
-          letter-spacing: 0.04em;
-          text-shadow: 0 1px 0 rgba(0,0,0,0.3);
-        }
-        .wg-mascot-bubble span::after {
-          content: "";
-          position: absolute;
-          bottom: -6px;
-          left: 50%;
-          transform: translateX(-50%);
-          width: 0;
-          height: 0;
-          border-left: 5px solid transparent;
-          border-right: 5px solid transparent;
-          border-top: 6px solid rgba(80, 60, 140, 0.45);
-        }
-        @keyframes wg-mascot-bubble-in {
-          from { opacity: 0; transform: translateY(4px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-        .wg-mascot-sparkle {
-          position: absolute; width: 6px; height: 6px;
-          border-radius: 50%; background: rgba(200,180,240,0.5);
-          animation: wg-mascot-sparkle 2s ease-in-out infinite;
-          box-shadow: 0 0 4px rgba(200,180,240,0.3);
-        }
-        @keyframes wg-mascot-sparkle {
-          0%, 100% { opacity: 0; transform: scale(0) rotate(0deg); }
-          50% { opacity: 1; transform: scale(1) rotate(180deg); }
-        }
-        .wg-mascot-star {
-          position: absolute;
-          font-size: calc(10px*var(--app-text-scale,1));
-          color: rgba(200,180,240,0.3);
-          animation: wg-mascot-star-float 4s ease-in-out infinite;
-        }
-        @keyframes wg-mascot-star-float {
-          0%, 100% { opacity: 0.3; transform: translateY(0) scale(0.8); }
-          50% { opacity: 0.6; transform: translateY(-3px) scale(1.1); }
-        }
-      `}</style>
-      <div className="wg-mascot" data-active={isFloating ? "true" : undefined}>
-        <img className="wg-mascot-img" src={mascotAvatarUrl} alt={mascotSettings.nickname || "AI助手"} />
-        <div className="wg-mascot-bubble">
-          <span>{isFloating ? "✦ 在线中~" : "✦ 点击召唤我哦~ ♡"}</span>
-        </div>
-        <div className="wg-mascot-sparkle" style={{ top: "18%", left: "12%", animationDelay: "0s" }} />
-        <div className="wg-mascot-sparkle" style={{ top: "40%", right: "10%", animationDelay: "0.7s" }} />
-        <div className="wg-mascot-sparkle" style={{ bottom: "25%", left: "10%", animationDelay: "1.4s" }} />
-        <span className="wg-mascot-star" style={{ top: "30%", left: "8%", animationDelay: "0.3s" }}>✦</span>
-        <span className="wg-mascot-star" style={{ bottom: "20%", right: "8%", animationDelay: "1.8s" }}>♡</span>
-      </div>
-    </div>
-  );
-}
-
-/* ══════════════════════════════════════════
-   🌸 KAWAII AESTHETIC SERIES 
-   ══════════════════════════════════════════ */
-
 function KawaiiMusicPlayerWidget({ config, widgetId, onConfigChange, preview }: any) {
   const albumUrl = typeof config?.albumUrl === "string" ? config.albumUrl : undefined;
   const { triggerUpload, input } = useImageUpload(widgetId, "albumUrl", onConfigChange);

@@ -40,7 +40,6 @@ import type { PresetConfig, ApiConfig } from "./settings-types";
 import { loadMemoryConfig, incrementEventCounter } from "./memory-storage";
 import { retrieveCoreMemoriesForPrompt, retrieveMemoriesForPrompt } from "./memory-service";
 import { formatCoreMemories, formatLongTermMemories } from "./memory-injector";
-import { maybeRunSummarization } from "./memory-summarizer";
 import { assemblePromptPayload, type LLMMessage, type AssemblerInput } from "./llm-prompt-assembler";
 import type { RegexConfig } from "./settings-types";
 import { prepareShortTermContext } from "./short-term-assembler";
@@ -385,8 +384,6 @@ async function triggerAIPost(characterId: string): Promise<void> {
 
         // Increment event counter for auto-summarization (native data read at summarization time)
         incrementEventCounter(characterId);
-        maybeRunSummarization(characterId, character.name)
-            .catch(err => console.warn("[Moments] Summarization check failed:", err));
 
         dispatchMomentsUpdated();
         // Character's post → NPC reactions (not other main characters)
@@ -861,8 +858,6 @@ async function generateAIComment(post: MomentPost, character: Character): Promis
 
     // Increment event counter for auto-summarization (native data read at summarization time)
     incrementEventCounter(character.id);
-    maybeRunSummarization(character.id, character.name)
-        .catch(err => console.warn("[Moments] Summarization check failed:", err));
 
     dispatchMomentsUpdated();
     return true;
@@ -1067,8 +1062,6 @@ async function triggerCharacterReply(
 
         // Increment event counter for auto-summarization
         incrementEventCounter(characterId);
-        maybeRunSummarization(characterId, character.name)
-            .catch(err => console.warn("[Moments] Summarization check failed:", err));
     }
     return repliedToUser;
 }

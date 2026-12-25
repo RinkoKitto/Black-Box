@@ -1,4 +1,4 @@
-import type { CustomAppIconId } from "@/lib/custom-app-types";
+export type CustomAppIconId = `custom_app:${string}`;
 
 export type IconId =
   | "chat"
@@ -55,19 +55,12 @@ export type IconMeta = {
   path?: string;
 };
 
-export const PAGE_1_DEFAULT: IconId[] = ["chat", "couple_space", "worldbook_app", "presets_app", "regex_app", "mcp_tools", "health_app", "cinema", "checkphone", "calendar", "appmarket"];
+export const PAGE_1_DEFAULT: IconId[] = ["chat", "worldbook_app", "presets_app", "regex_app", "mcp_tools", "health_app", "cinema", "calendar"];
 
 export const PAGE_2_DEFAULT: IconId[] = [
   "diary",
   "music",
   "reading",
-  "xiaohongshu",
-  "story",
-  "cocreate",
-  "game",
-  "shopping",
-  "vnmode",
-  "resource_hub"
 ];
 
 // 第三页默认图标：留白给自定义小组件与拓展应用

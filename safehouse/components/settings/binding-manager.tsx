@@ -23,9 +23,9 @@ import {
 import { SettingsContext } from "../phone-settings-app";
 import { ICONS, type IconId } from "@/lib/desktop-config";
 import { IconGlyph } from "@/components/icon-glyph";
-import { CUSTOM_APPS_UPDATED_EVENT, loadInstalledCustomApps } from "@/lib/custom-app-storage";
-import { toCustomAppIconId } from "@/lib/custom-app-types";
-import type { InstalledCustomApp } from "@/lib/custom-app-types";
+
+type InstalledCustomApp = { id: string; name: string; iconDataUrl?: string };
+const toCustomAppIconId = (id: string) => `custom_app:${id}` as const;
 
 /** Map ContentAppId → IconId (only needed where they differ) */
 const APP_ICON_MAP: Partial<Record<ContentAppId, IconId>> = {
@@ -149,17 +149,11 @@ export function BindingManager() {
             if (cancelled) return;
             setConfig(loadBindingConfig());
             setCharacters(loadCharacters());
-            setCustomApps(loadInstalledCustomApps());
+            setCustomApps([]);
             reloadData();
             setIsLoaded(true);
         })();
         return () => { cancelled = true; };
-    }, []);
-
-    useEffect(() => {
-        const handler = () => setCustomApps(loadInstalledCustomApps());
-        window.addEventListener(CUSTOM_APPS_UPDATED_EVENT, handler);
-        return () => window.removeEventListener(CUSTOM_APPS_UPDATED_EVENT, handler);
     }, []);
 
     const getCustomAppByBindingId = (appId: string | null | undefined): InstalledCustomApp | null => {

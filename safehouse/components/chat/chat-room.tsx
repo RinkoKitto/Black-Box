@@ -32,11 +32,38 @@ import { createPortal } from "react-dom";
 
 import { CHARACTERS_UPDATED_EVENT, loadCharacters } from "@/lib/character-storage";
 import { Character } from "@/lib/character-types";
-import { loadCustomAppChatPlusActions, type RegisteredCustomAppChatPlusAction } from "@/lib/custom-app-chat-directives";
-import { CUSTOM_APPS_UPDATED_EVENT, getInstalledCustomApp } from "@/lib/custom-app-storage";
-import { toCustomAppIconId, type InstalledCustomApp } from "@/lib/custom-app-types";
-import { CustomAppRunner } from "@/components/app-market/custom-app-runner";
-import { CustomAppForegroundBoundary } from "@/components/app-market/custom-app-failure";
+type RegisteredCustomAppChatPlusAction = {
+    appId: string;
+    appName: string;
+    appLabel?: string;
+    appIconDataUrl?: string;
+    id: string;
+    label: string;
+    icon?: string;
+    iconDataUrl?: string;
+    description?: string;
+    launchContext?: Record<string, unknown>;
+    embedMode?: string;
+    mode?: string;
+    openMode?: string;
+    accentColor?: string;
+    tone?: string;
+    presentation?: string;
+    entry?: string;
+    directiveId?: string;
+    sceneId?: string;
+    sceneTag?: string;
+    tags?: string[];
+    data?: unknown;
+    panelHeight?: number | string;
+};
+const loadCustomAppChatPlusActions = (): RegisteredCustomAppChatPlusAction[] => [];
+const CUSTOM_APPS_UPDATED_EVENT = "custom-apps-updated";
+const getInstalledCustomApp = (_id: string): InstalledCustomApp | null => null;
+type InstalledCustomApp = { id: string; name: string; version?: string; iconDataUrl?: string; manifest?: { version?: string; permissions?: string[]; [k: string]: unknown } };
+const toCustomAppIconId = (id: string) => `custom_app:${id}` as const;
+const CustomAppRunner = (_props: Record<string, unknown>) => null;
+const CustomAppForegroundBoundary = ({ children }: { children?: React.ReactNode; [k: string]: unknown }) => <>{children}</>;
 
 import { ChatSettingsPanel } from "./chat-settings-panel";
 import { VoiceCallScreen } from "./voice-call-screen";
@@ -68,8 +95,7 @@ import {
     setGenerationLock, clearGenerationLock, hasActiveGenerationLock,
 } from "@/lib/chat-generation-lock";
 import { creditWalletBalance, payWithWalletBalance } from "@/lib/wallet-storage";
-import { loadDeliveredShoppingGifts, type ShoppingGiftCandidate } from "@/lib/shopping-gift-utils";
-import { settleShoppingPaymentRequest } from "@/lib/shopping-payment-request";
+import type { ShoppingGiftCandidate } from "./gift-picker-modal";
 import type { RegexConfig } from "@/lib/settings-types";
 import { MacroEngine } from "@/lib/macro-engine";
 import {
@@ -92,13 +118,6 @@ import { extractTextToolDirectiveText } from "@/lib/text-tool-protocol";
 import { emitChatPluginEvent, getChatPluginHookBus, runChatPluginTransform } from "@/lib/chat-plugin-hooks";
 import { CHAT_PLUGIN_TOAST_EVENT, getChatPluginRuntime } from "@/lib/chat-plugin-runtime";
 import { ChatPluginSlot } from "@/components/chat/chat-plugin-slot";
-import {
-    createOrGetStorySession,
-    hydrateStoryStorage,
-    loadStorySessionsForOwner,
-    saveStoryLaunchTarget,
-    updateStorySession,
-} from "@/lib/story-storage";
 
 // ── Call system message detection ──────────────────────────
 // Call messages are stored with user/assistant role for correct prompt alternation,
@@ -1691,7 +1710,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     }, [session.contactId]);
 
     const availableShoppingGifts = useMemo(
-        () => loadDeliveredShoppingGifts(),
+        () => [] as ShoppingGiftCandidate[],
         [messages],
     );
 
@@ -2115,24 +2134,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             newStatus = "paid";
             sysText = `${charN}接受了${userN}的代付请求`;
             rawResponseText = `[${charN}接受了${userN}的代付]`;
-            settleShoppingPaymentRequest({
-                orderId: targetMsg.mediaData?.shoppingOrderId,
-                requestId: targetMsg.mediaData?.paymentRequestId,
-                accepted: true,
-                payerCharacterId: session.contactId,
-                payerCharacterName: charN,
-            });
         } else if (actionType === "decline_payment_request") {
             newStatus = "declined";
             sysText = `${charN}拒绝了${userN}的代付请求`;
             rawResponseText = `[${charN}拒绝了${userN}的代付]`;
-            settleShoppingPaymentRequest({
-                orderId: targetMsg.mediaData?.shoppingOrderId,
-                requestId: targetMsg.mediaData?.paymentRequestId,
-                accepted: false,
-                payerCharacterId: session.contactId,
-                payerCharacterName: charN,
-            });
         } else {
             newStatus = "declined";
             sysText = `${charN}拒收了${userN}的转账`;
@@ -2302,14 +2307,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             paymentResolvedAt: new Date().toISOString(),
             paymentPayerName: claimerName,
         };
-        if (targetMsg.role === "user") {
-            settleShoppingPaymentRequest({
-                orderId: targetMsg.mediaData?.shoppingOrderId,
-                requestId: targetMsg.mediaData?.paymentRequestId,
-                accepted: isAccept,
-                payerCharacterName: claimerName,
-            });
-        }
         updateMessageMediaData(targetMsg.id, updatedData);
         setMessages(prev => prev.map(m => m.id === targetMsg.id ? { ...m, mediaData: updatedData } : m));
         const sysText = isAccept
@@ -3971,48 +3968,14 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             return;
         }
 
-        try {
-            await hydrateStoryStorage();
-            const characterId = invite.mediaData?.meetingInviteCharacterId || session.contactId;
-            const characterName = invite.mediaData?.meetingInviteCharacterName || character?.name || "角色";
-            const mainSession = loadStorySessionsForOwner("single", characterId)
-                .find((item) => (item.branchId || "main") === "main")
-                || createOrGetStorySession(characterId, { ownerType: "single", ownerId: characterId, branchId: "main" });
-            const now = new Date();
-            const branchName = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日 ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-            const storySession = createOrGetStorySession(characterId, {
-                ownerType: "single",
-                ownerId: characterId,
-                participantIds: [characterId],
-                branchId: `invite_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-                branchName,
-                inheritRecentMemory: true,
-                independentStory: false,
-                baseSession: mainSession,
-            });
-            updateStorySession(storySession.id, {
-                autoStartPrompt: `${characterName}在线上邀请${userIdentity?.name || "用户"}线下见面，用户已经同意。请由${characterName}根据刚才的私聊语境自然开启这次见面剧情。`,
-                autoStartRequestedAt: resolvedAt,
-            });
-            const nextStorySession = {
-                ...storySession,
-                autoStartPrompt: `${characterName}在线上邀请${userIdentity?.name || "用户"}线下见面，用户已经同意。请由${characterName}根据刚才的私聊语境自然开启这次见面剧情。`,
-                autoStartRequestedAt: resolvedAt,
-            };
-            saveStoryLaunchTarget(nextStorySession);
-
-            const nextMediaData: ChatMessage["mediaData"] = {
-                ...invite.mediaData,
-                meetingInviteStatus: "accepted",
-                meetingInviteResolvedAt: resolvedAt,
-                meetingInviteStorySessionId: storySession.id,
-            };
-            updateMessageMediaData(invite.id, nextMediaData);
-            setMessages((current) => current.map((item) => item.id === invite.id ? { ...item, mediaData: nextMediaData } : item));
-            window.dispatchEvent(new CustomEvent("open-app", { detail: { appId: "story" } }));
-        } catch (error) {
-            showChatToast(error instanceof Error ? error.message : "创建见面剧情失败，请稍后再试");
-        }
+        const nextMediaData: ChatMessage["mediaData"] = {
+            ...invite.mediaData,
+            meetingInviteStatus: "accepted",
+            meetingInviteResolvedAt: resolvedAt,
+        };
+        updateMessageMediaData(invite.id, nextMediaData);
+        setMessages((current) => current.map((item) => item.id === invite.id ? { ...item, mediaData: nextMediaData } : item));
+        showChatToast("已同意线下见面邀请");
     };
 
     // 好友申请：被拉黑角色发 [好友申请:留言] → 卡片。接受=解除拉黑（与设置面板

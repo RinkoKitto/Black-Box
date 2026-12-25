@@ -5,18 +5,15 @@ import { ChatMessageList } from "./chat-message-list";
 import { ChatContactsList } from "./chat-contacts-list";
 import { MomentsFeed } from "./moments-feed";
 import { ChatRoom } from "./chat-room";
-import { MascotChatRoom } from "./mascot-chat-room";
 import { UserProfilePanel } from "./user-profile-panel";
 import { MessageCircle, Users, Aperture, UserRound } from "lucide-react";
 import { ChatSession, loadChatSessions, pushChatMessage, hydrateChatStorage, markChatSessionRead, setActiveChatSessionId } from "@/lib/chat-storage";
-import { notifyMascotPageContext } from "@/lib/mascot-events";
 import { loadCharacters } from "@/lib/character-storage";
 import { SessionCustomCSS } from "@/components/ui/session-custom-css";
 import { kvGet } from "@/lib/kv-db";
 import { formatXiaohongshuShareForPrompt, type ChatSharePayload } from "@/lib/chat-share";
 import { CHAT_OPEN_SESSION_EVENT, CHAT_OPEN_ADD_CONTACT_EVENT } from "@/lib/chat-notification-events";
 import { CHAT_SESSIONS_MERGED_EVENT, type ChatSessionsMergedDetail } from "@/lib/chat-session-merge";
-import { getMascotSettingsSnapshot } from "@/lib/mascot-settings";
 import "@/styles/chat.css";
 
 type TabKey = "messages" | "contacts" | "feeds" | "me";
@@ -141,15 +138,6 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
                 next.set(activeSession.id, activeSession);
                 return next;
             });
-            // Push session info to mascot context so 小卷 can access sessionId
-            const chars = loadCharacters();
-            const char = chars.find(c => c.id === activeSession.contactId);
-            notifyMascotPageContext({
-                page: "chat",
-                mode: "chatting",
-                label: `聊天 · ${(activeSession as Record<string, unknown>).alias as string || char?.name || "对话"}`,
-                fields: { sessionId: activeSession.id, contactId: activeSession.contactId },
-            });
         }
     }, [activeSession]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -174,12 +162,6 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
     useEffect(() => {
         if (!activeMascot) return;
         onSessionChange?.(null);
-        notifyMascotPageContext({
-            page: "chat",
-            mode: "chatting",
-            label: `聊天 · ${getMascotSettingsSnapshot().nickname || "AI助手"}`,
-            fields: { sessionId: "mascot", contactId: "mascot" },
-        });
     }, [activeMascot]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const handleSelectContact = (sess: ChatSession | null) => {
@@ -335,14 +317,6 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
                     />
                 </div>
             ))}
-            {activeMascot && (
-                <div className="chat-room-layer absolute inset-0">
-                    <MascotChatRoom
-                        onBack={() => setActiveMascot(false)}
-                        onDeleted={() => setActiveMascot(false)}
-                    />
-                </div>
-            )}
         </div>
     );
 });

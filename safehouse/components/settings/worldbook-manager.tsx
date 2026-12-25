@@ -15,7 +15,6 @@ import type { WorldBookConfig, WorldBookEntry } from "@/lib/settings-types";
 import { SettingsContext } from "../phone-settings-app";
 import { BottomSheet, ConfirmDialog, TextExpandModal } from "@/components/ui/modal";
 import { SwipeActionRow, useSwipeActions } from "@/components/ui/swipe-actions";
-import { notifyMascotPageContext } from "@/lib/mascot-events";
 
 export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {}) {
     const [books, setBooks] = useState<WorldBookConfig[]>([]);
@@ -119,28 +118,8 @@ export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {
                 fields[`${prefix}_position`] = String(entry.position);
                 fields[`${prefix}_disable`] = entry.disable ? "true" : "false";
             }
-            notifyMascotPageContext({
-                page: "worldbook",
-                mode: "editing",
-                label: `世界书 · ${book.name}`,
-                fields,
-            });
-        } else if (viewMode === "list") {
-            notifyMascotPageContext({
-                page: "worldbook",
-                mode: "viewing",
-                label: "世界书列表",
-                fields: {},
-            });
         }
     }, [viewMode, activeBookId, books, ctxRefreshKey, isActive]);
-
-    // Reset mascot context on unmount
-    useEffect(() => {
-        return () => {
-            notifyMascotPageContext({ page: "desktop", mode: "idle", label: "桌面", fields: {} });
-        };
-    }, []);
 
     // Debounced save for mascot batch actions — avoids flooding IndexedDB
     const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);

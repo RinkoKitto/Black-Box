@@ -11,22 +11,13 @@ import { resolveUserIdentity } from "./settings-storage";
 import { loadMemoryConfig } from "./memory-storage";
 import type { MemoryConfig } from "./memory-types";
 import { estimateTokens } from "./token-counter";
-import { loadStoryProjectionEntries } from "./story-storage";
 import { buildTwoLevelMomentThreads } from "./moments-comment-threading";
-import { loadVnProjectionEntries } from "./vn-storage";
-import { loadGameProjectionEntries } from "./game-storage";
 import { loadDiaryEntries } from "./diary-entry-storage";
 import type { DiaryEntry, DiaryEntryBlock } from "./diary-entry-types";
-import { loadXiaohongshuProjectionEntries } from "./xiaohongshu-memory";
 import { formatXiaohongshuShareForPrompt } from "./chat-share";
-import { loadBlackMarketTheaterProjectionEntries } from "./black-market-storage";
-import { loadCoCreateProjectionEntries } from "./cocreate-memory";
 import { stripStateAndInnerForPrompt } from "./prompt-sanitizer";
 import { renderUserNameMacro } from "./user-macro";
 import { loadChatOfflineProjectionEntries } from "./chat-offline-storage";
-import { loadCheckPhoneProjectionEntries } from "./checkphone-storage";
-import { formatShoppingPaymentRequestHistory } from "./shopping-payment-request";
-import { loadCustomAppTimelineEntries } from "./custom-app-storage";
 import {
     canCharacterSeeMomentPost,
     getVisibleMomentCommentsForCharacter,
@@ -282,12 +273,7 @@ export function loadNativeTimeline(
                         ? `[礼物:${giftName}:${msg.mediaData.recipientName}]`
                         : `[礼物:${giftName}]`;
                 }
-                else if (msg.mediaType === "payment_request") content = formatShoppingPaymentRequestHistory({
-                    amount: msg.mediaData?.amount,
-                    amountLabel: msg.mediaData?.paymentRequestAmountLabel,
-                    items: msg.mediaData?.paymentRequestItems,
-                    itemsText: msg.mediaData?.paymentRequestItemsText,
-                });
+                else if (msg.mediaType === "payment_request") content = `[代付请求:${msg.mediaData?.paymentRequestAmountLabel || (msg.mediaData?.amount != null ? `¥${msg.mediaData.amount}` : "待支付")}]`;
                 else if (msg.mediaType === "music_share") content = `[音乐分享:${msg.mediaData?.musicTitle || ""}]`;
                 else if (msg.mediaType === "xiaohongshu_note_share") content = formatXiaohongshuShareForPrompt({
                     author: msg.mediaData?.xiaohongshuAuthor,
@@ -393,12 +379,7 @@ export function loadNativeTimeline(
                         ? `[礼物:${giftName}:${msg.mediaData.recipientName}]`
                         : `[礼物:${giftName}]`;
                 }
-                else if (msg.mediaType === "payment_request") content = formatShoppingPaymentRequestHistory({
-                    amount: msg.mediaData?.amount,
-                    amountLabel: msg.mediaData?.paymentRequestAmountLabel,
-                    items: msg.mediaData?.paymentRequestItems,
-                    itemsText: msg.mediaData?.paymentRequestItemsText,
-                });
+                else if (msg.mediaType === "payment_request") content = `[代付请求:${msg.mediaData?.paymentRequestAmountLabel || (msg.mediaData?.amount != null ? `¥${msg.mediaData.amount}` : "待支付")}]`;
                 else if (msg.mediaType === "app_card") {
                     const appName = msg.mediaData?.appName || "APP";
                     const title = msg.mediaData?.appCardTitle || msg.mediaData?.label || "应用卡片";
@@ -594,29 +575,6 @@ export function loadNativeTimeline(
         });
     }
 
-    // ── Story projections ──
-    const storyEntries = loadStoryProjectionEntries(characterId, {
-        afterTimestamp: options?.afterTimestamp,
-        userName,
-        charName,
-    });
-    for (const storyEntry of storyEntries) {
-        const storyContent = storyEntry.shared ? personalizeShared(storyEntry.content) : storyEntry.content;
-        if (!storyContent) continue;
-        entries.push({
-            id: storyEntry.id,
-            sourceApp: "story",
-            sourceDetail: "story",
-            timestamp: storyEntry.timestamp,
-            content: formatStoredPromptEventContent(storyContent, {
-                label: "事件",
-                timestamp: storyEntry.timestamp,
-                timeAware,
-                timestampOptions,
-            }),
-        });
-    }
-
     // ── Offline chat projections ──
     const offlineEntries = loadChatOfflineProjectionEntries(characterId, {
         afterTimestamp: options?.afterTimestamp,
@@ -646,58 +604,6 @@ export function loadNativeTimeline(
         });
     }
 
-    // ── Black market theater projections ──
-    const theaterEntries = loadBlackMarketTheaterProjectionEntries(characterId, {
-        afterTimestamp: options?.afterTimestamp,
-    });
-    for (const theaterEntry of theaterEntries) {
-        entries.push({
-            id: theaterEntry.id,
-            sourceApp: "story",
-            sourceDetail: "black_market_theater",
-            timestamp: theaterEntry.timestamp,
-            content: formatStoredPromptEventContent(theaterEntry.content, {
-                label: "小剧场",
-                timestamp: theaterEntry.timestamp,
-                timeAware,
-                timestampOptions,
-            }),
-        });
-    }
-
-    // ── VN projections ──
-    const vnEntries = loadVnProjectionEntries(characterId, {
-        afterTimestamp: options?.afterTimestamp,
-    });
-    for (const vnEntry of vnEntries) {
-        entries.push({
-            id: vnEntry.id,
-            sourceApp: "vn",
-            timestamp: vnEntry.timestamp,
-            content: formatStoredPromptEventContent(vnEntry.content, {
-                label: "事件",
-                timestamp: vnEntry.timestamp,
-                timeAware,
-                timestampOptions,
-            }),
-        });
-    }
-
-    // ── Game hall projections ──
-    const gameEntries = loadGameProjectionEntries(characterId, {
-        afterTimestamp: options?.afterTimestamp,
-    });
-    for (const gameEntry of gameEntries) {
-        entries.push({
-            id: gameEntry.id,
-            sourceApp: "game",
-            sourceDetail: "game",
-            authorType: "character",
-            timestamp: gameEntry.timestamp,
-            content: `${formatPromptEventLabel("小游戏", gameEntry.timestamp, timeAware, timestampOptions)} ${gameEntry.summary}`,
-        });
-    }
-
     // ── Diary entries ──
     const diaryEntries = loadDiaryEntries().filter(entry =>
         entry.characterId === characterId
@@ -711,92 +617,6 @@ export function loadNativeTimeline(
             authorType: "character",
             timestamp: diaryEntry.createdAt,
             content: formatDiaryEntryForTimeline(diaryEntry, timeAware, timestampOptions),
-        });
-    }
-
-    // ── Xiaohongshu projections ──
-    const xiaohongshuEntries = loadXiaohongshuProjectionEntries(characterId, {
-        afterTimestamp: options?.afterTimestamp,
-    });
-    for (const xiaohongshuEntry of xiaohongshuEntries) {
-        entries.push({
-            id: xiaohongshuEntry.id,
-            sourceApp: "xiaohongshu",
-            sourceDetail: "xiaohongshu",
-            authorType: "character",
-            timestamp: xiaohongshuEntry.timestamp,
-            content: formatStoredPromptEventContent(xiaohongshuEntry.content, {
-                label: "小红书",
-                timestamp: xiaohongshuEntry.timestamp,
-                timeAware,
-                timestampOptions,
-            }),
-        });
-    }
-
-    // ── Check phone projections ──
-    const checkPhoneEntries = loadCheckPhoneProjectionEntries(characterId, {
-        afterTimestamp: options?.afterTimestamp,
-    });
-    for (const checkPhoneEntry of checkPhoneEntries) {
-        const rendered = renderCharacterMacro(renderUserNameMacro(checkPhoneEntry.content, userName), charName);
-        entries.push({
-            id: checkPhoneEntry.id,
-            sourceApp: "checkphone",
-            sourceDetail: "checkphone",
-            authorType: "user",
-            timestamp: checkPhoneEntry.timestamp,
-            content: formatStoredPromptEventContent(rendered, {
-                label: "查手机",
-                timestamp: checkPhoneEntry.timestamp,
-                timeAware,
-                timestampOptions,
-            }),
-        });
-    }
-
-    // ── Co-create projections ──
-    const cocreateEntries = loadCoCreateProjectionEntries(characterId, {
-        afterTimestamp: options?.afterTimestamp,
-    });
-    for (const cocreateEntry of cocreateEntries) {
-        entries.push({
-            id: cocreateEntry.id,
-            sourceApp: "cocreate",
-            sourceDetail: "cocreate_project",
-            authorType: "character",
-            sessionId: cocreateEntry.sessionId,
-            timestamp: cocreateEntry.timestamp,
-            content: formatStoredPromptEventContent(cocreateEntry.content, {
-                label: "共创",
-                timestamp: cocreateEntry.timestamp,
-                timeAware,
-                timestampOptions,
-            }),
-        });
-    }
-
-    // ── Custom app timeline events ──
-    const customAppEntries = loadCustomAppTimelineEntries(characterId, {
-        afterTimestamp: options?.afterTimestamp,
-    });
-    for (const customEntry of customAppEntries) {
-        const label = customEntry.appLabel || customEntry.appName || "APP";
-        entries.push({
-            id: customEntry.id,
-            sourceApp: "custom_app",
-            sourceDetail: "custom_app_event",
-            authorType: "user",
-            timestamp: customEntry.createdAt,
-            customAppId: customEntry.appId,
-            customAppName: customEntry.appName,
-            customAppLabel: label,
-            content: formatStoredPromptEventContent(customEntry.summary, {
-                label,
-                timestamp: customEntry.createdAt,
-                timeAware,
-                timestampOptions,
-            }),
         });
     }
 

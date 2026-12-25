@@ -27,7 +27,6 @@ import { momentsDb } from "./moments-db";
 import { hydrateMomentsStorage, updateMomentPost } from "./moments-storage";
 import { deleteTrack, getAudioBlob, loadAllTracks } from "./music-storage";
 import { deleteRawFile, hydrateReadingStorage, listRawFileSummaries, loadBooks } from "./reading-storage";
-import { loadXiaohongshuState, saveXiaohongshuState } from "./xiaohongshu-storage";
 
 /**
  * 「存储空间」引擎：把本机占用按用户能看懂的内容类别统计出来，并支持
@@ -290,18 +289,7 @@ export async function scanStorageSpace(onProgress?: (detail: string) => void): P
   }).catch(() => undefined);
   stats.push(makeStat("moments_images", momentsBytes, momentsCount));
 
-  onProgress?.("统计小红书图片…");
-  const xhsState = loadXiaohongshuState();
-  let xhsBytes = 0;
-  let xhsCount = 0;
-  for (const note of xhsState.notes) {
-    if (!note.imageAssetId) continue;
-    const bytes = themeBytesById.get(note.imageAssetId) ?? mediaBytesById.get(note.imageAssetId) ?? 0;
-    if (bytes <= 0) continue;
-    xhsBytes += bytes;
-    xhsCount += 1;
-  }
-  stats.push(makeStat("xiaohongshu_images", xhsBytes, xhsCount));
+  stats.push(makeStat("xiaohongshu_images", 0, 0));
 
   onProgress?.("统计本地音乐…");
   const tracks = await loadAllTracks().catch(() => []);
@@ -434,32 +422,8 @@ async function clearMomentsImages(keepDays?: number): Promise<StorageClearResult
   return { cleared, freedBytes };
 }
 
-async function clearXiaohongshuImages(keepDays?: number): Promise<StorageClearResult> {
-  const cutoff = cutoffMs(keepDays);
-  const nowIso = new Date().toISOString();
-  let state = loadXiaohongshuState();
-  let cleared = 0;
-  for (const note of state.notes) {
-    if (!note.imageAssetId) continue;
-    if (!isBeforeCutoff(note.createdAt, cutoff)) continue;
-    state = {
-      ...state,
-      notes: state.notes.map((item) => (item.id === note.id
-        ? { ...item, imageAssetId: undefined, imageCleanedAt: nowIso, updatedAt: nowIso }
-        : item)),
-    };
-    cleared += 1;
-  }
-  let freedBytes = 0;
-  if (cleared > 0) {
-    saveXiaohongshuState(state);
-    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("xiaohongshu-updated"));
-    const orphan = await cleanupOrphanThemeAssets().catch(() => ({ deletedAssets: 0, freedBytes: 0 }));
-    freedBytes = orphan.freedBytes;
-    const sweep = await runMediaSweep().catch(() => ({ removed: 0, freedBytes: 0 }));
-    freedBytes += sweep.freedBytes;
-  }
-  return { cleared, freedBytes };
+async function clearXiaohongshuImages(_keepDays?: number): Promise<StorageClearResult> {
+  return { cleared: 0, freedBytes: 0 };
 }
 
 async function clearLocalMusic(keepDays?: number): Promise<StorageClearResult> {

@@ -22,8 +22,16 @@ import {
     lexicalRelevanceScore,
 } from "./memory-embedding";
 import { estimateTokens } from "./token-counter";
-import { appendMemoryRecallLog, excerptForLog, type MemoryLogCandidate, type MemoryScoreParts } from "./memory-recall-log";
 import { isEntryAllowedForAutoRecall, withEmbedTimeout } from "./memory-palace";
+
+type MemoryScoreParts = {
+    recency: number;
+    salience: number;
+    relevance: number;
+    novelty: number;
+    vectorRelevance: number;
+    lexicalRelevance: number;
+};
 
 /**
  * 检索输入。主线（focus）是当前用户消息 + 最近几轮对话；背景（background）是世界书
@@ -269,28 +277,7 @@ export async function retrieveCoreMemoriesForPrompt(
         return bDate.localeCompare(aDate);
     });
 
-    const selected = fillByBudget(sorted.map(entry => ({ entry })), config.coreMemoryTokenBudget);
-
-    if (config.memoryRecallLogEnabled !== false) {
-        appendMemoryRecallLog({
-            kind: "core-recall",
-            characterId,
-            selected: selected.map(entry => ({
-                id: entry.id,
-                kind: memoryKindOf(entry),
-                score: effectiveSalience(entry) / 10,
-                parts: emptyParts(),
-                excerpt: excerptForLog(entry.content),
-            })),
-            outcome: `核心记忆 ${selected.length}/${coreEntries.length} 条入选`,
-        });
-    }
-
-    return selected;
-}
-
-function emptyParts(): MemoryScoreParts {
-    return { recency: 0, salience: 0, relevance: 0, novelty: 0, vectorRelevance: 0, lexicalRelevance: 0 };
+    return fillByBudget(sorted.map(entry => ({ entry })), config.coreMemoryTokenBudget);
 }
 
 /** 条目在预算里的成本（与 fillByBudget 的记账口径必须一致）。 */
@@ -316,11 +303,7 @@ function fillByBudget<T extends { entry: MemoryEntry }>(items: T[], budget: numb
     return result;
 }
 
-function round(value: number): number {
-    return Number(value.toFixed(4));
-}
-
-function logRecall(params: {
+function logRecall(_params: {
     characterId: string;
     focus: string;
     background: string;
@@ -330,41 +313,5 @@ function logRecall(params: {
     budget: number;
     usedTokens: number;
 }): void {
-    const selectedIds = new Set(params.selected.map(entry => entry.id));
-    const toCandidate = (
-        item: { entry: MemoryEntry; score: number; parts: MemoryScoreParts },
-        reason?: string,
-    ): MemoryLogCandidate => ({
-        id: item.entry.id,
-        kind: memoryKindOf(item.entry),
-        score: round(item.score),
-        parts: {
-            recency: round(item.parts.recency),
-            salience: round(item.parts.salience),
-            relevance: round(item.parts.relevance),
-            novelty: round(item.parts.novelty),
-            vectorRelevance: round(item.parts.vectorRelevance),
-            lexicalRelevance: round(item.parts.lexicalRelevance),
-        },
-        reason,
-        excerpt: excerptForLog(item.entry.content),
-    });
-
-    const remaining = params.budget - params.usedTokens;
-    appendMemoryRecallLog({
-        kind: "recall",
-        characterId: params.characterId,
-        mode: params.vectorValid ? "vector+lexical" : "lexical-only",
-        vectorValid: params.vectorValid,
-        focus: params.focus.slice(0, 120),
-        background: params.background ? params.background.slice(0, 120) : undefined,
-        selected: params.scored.filter(item => selectedIds.has(item.entry.id)).map(item => toCandidate(item)),
-        nearMiss: params.scored
-            .filter(item => !selectedIds.has(item.entry.id))
-            .slice(0, NEAR_MISS_LIMIT)
-            .map(item => toCandidate(
-                item,
-                budgetCost(item.entry) > remaining ? "剩余预算放不下" : "分数低于已入选条目",
-            )),
-    });
+    // Legacy recall diagnostics log removed.
 }

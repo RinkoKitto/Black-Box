@@ -11,6 +11,8 @@
 *.keystore
 !safehouse/android/app/debug.keystore
 *token*
+!safehouse/styles/tokens.css
+!safehouse/lib/token-counter.ts
 *credential*
 *secret*
 config.local.*

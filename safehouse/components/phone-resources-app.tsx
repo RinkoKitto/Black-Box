@@ -1,107 +1,97 @@
 "use client";
 
-import { useCallback, useState } from "react";
-import { Filter, MoreHorizontal } from "lucide-react";
-import { MemoryBankPage } from "./memory/memory-bank-page";
+import { useCallback, useEffect, useState } from "react";
+import { MemoryPalacePanel } from "./memory/memory-palace-panel";
 import { loadCharacters } from "@/lib/character-storage";
+import { loadMemoryEntries } from "@/lib/memory-storage";
+import type { MemoryEntry } from "@/lib/memory-types";
 import { PageShell } from "./ui/page-shell";
 
-// 保留类型导出以兼容外部调用方，但已移除多余的“资源库 / 漫卷资源”中转层，点击直接进入黑匣子记忆库。
+// 保留类型导出以兼容外部调用方，点击直接进入黑匣子记忆宫殿。
 export type ResourceSubPage = "main" | "memory" | "vn_assets";
-type MemoryView = "list" | "detail" | "settings";
 
-export function PhoneResourcesApp({ onClose, onNotice }: { onClose: () => void; onNotice?: (msg: string) => void; initialPage?: ResourceSubPage }) {
-    const [memoryView, setMemoryView] = useState<MemoryView>("list");
-    const [prevMemoryView, setPrevMemoryView] = useState<MemoryView>("list");
-    const [memoryCharId, setMemoryCharId] = useState<string>("");
-    const [memoryCharName, setMemoryCharName] = useState<string>("");
-    const [memoryFilterOpen, setMemoryFilterOpen] = useState(false);
-    const [memoryFilterState, setMemoryFilterState] = useState({ visible: false, activeCount: 0 });
+export function PhoneResourcesApp({
+  onClose,
+  onNotice,
+}: {
+  onClose: () => void;
+  onNotice?: (msg: string) => void;
+  initialPage?: ResourceSubPage;
+}) {
+  const [characters] = useState(() => loadCharacters());
+  const [selectedCharId, setSelectedCharId] = useState<string>(() => {
+    const chars = loadCharacters();
+    return chars.length === 1 ? chars[0].id : "";
+  });
+  const [entries, setEntries] = useState<MemoryEntry[]>([]);
 
-    const handleMemoryFilterOpenChange = useCallback((open: boolean) => {
-        setMemoryFilterOpen(open);
-    }, []);
+  const selectedChar = characters.find((c) => c.id === selectedCharId) ?? null;
 
-    const handleMemoryFilterStateChange = useCallback((state: { visible: boolean; activeCount: number }) => {
-        setMemoryFilterState(state);
-    }, []);
+  const reloadEntries = useCallback(async () => {
+    if (!selectedCharId) {
+      setEntries([]);
+      return;
+    }
+    const list = await loadMemoryEntries(selectedCharId);
+    setEntries(list);
+  }, [selectedCharId]);
 
-    const handleBack = () => {
-        setMemoryFilterOpen(false);
-        if (memoryView === "settings") {
-            setMemoryView(prevMemoryView);
-        } else if (memoryView === "detail") {
-            setMemoryView("list");
-        } else {
-            onClose();
-        }
-    };
+  useEffect(() => {
+    void reloadEntries();
+  }, [reloadEntries]);
 
-    const handleSelectChar = (charId: string) => {
-        const chars = loadCharacters();
-        const char = chars.find(c => c.id === charId);
-        setMemoryCharId(charId);
-        setMemoryCharName(char?.name ?? "");
-        setMemoryView("detail");
-    };
+  const handleBack = () => {
+    if (selectedCharId && characters.length > 1) {
+      setSelectedCharId("");
+    } else {
+      onClose();
+    }
+  };
 
-    const title = memoryView === "settings"
-        ? "黑匣子设置"
-        : memoryView === "detail"
-            ? (memoryCharName ? `${memoryCharName} · 黑匣子` : "黑匣子")
-            : "黑匣子";
+  const title = selectedChar ? `${selectedChar.name} · 黑匣子` : "黑匣子";
 
-    const showSettingsIcon = memoryView !== "settings";
-    const showMemoryFilterIcon = memoryView === "detail" && memoryFilterState.visible;
-
-    return (
-        <PageShell
-            title={title}
-            onBack={handleBack}
-            className={memoryView === "detail" ? "mem-detail" : undefined}
-            rightAction={showSettingsIcon ? (
-                <div className="memory-header-actions">
-                    {showMemoryFilterIcon ? (
-                        <button
-                            onClick={() => setMemoryFilterOpen(true)}
-                            className="page-back-btn memory-header-filter-btn"
-                            type="button"
-                            aria-label="筛选记忆来源"
-                            title="筛选记忆来源"
-                        >
-                            <Filter size={20} strokeWidth={1.6} />
-                            {memoryFilterState.activeCount > 0 ? (
-                                <span className="memory-header-filter-badge">{memoryFilterState.activeCount}</span>
-                            ) : null}
-                        </button>
-                    ) : null}
-                    <button
-                        onClick={() => { setMemoryFilterOpen(false); setPrevMemoryView(memoryView); setMemoryView("settings"); }}
-                        className="page-back-btn"
-                        type="button"
-                        aria-label="更多"
-                    >
-                        <MoreHorizontal size={22} strokeWidth={1.5} />
-                    </button>
-                </div>
-            ) : undefined}
-        >
-            <div
-                className="flex-1 relative"
-                style={{
-                    overflowY: memoryView === "detail" ? "hidden" : "auto",
-                }}
-            >
-                <MemoryBankPage
-                    view={memoryView}
-                    selectedCharId={memoryCharId}
-                    onSelectChar={handleSelectChar}
-                    onNotice={onNotice}
-                    filterOpen={memoryFilterOpen}
-                    onFilterOpenChange={handleMemoryFilterOpenChange}
-                    onFilterStateChange={handleMemoryFilterStateChange}
-                />
-            </div>
-        </PageShell>
-    );
+  return (
+    <PageShell title={title} onBack={handleBack}>
+      <div className="flex-1 relative" style={{ overflowY: "auto", padding: "12px" }}>
+        {!selectedCharId ? (
+          <div className="flex flex-col gap-2">
+            {characters.length === 0 ? (
+              <div style={{ padding: "24px", textAlign: "center", opacity: 0.7 }}>
+                还没有角色，先去「档案」创建一个角色吧。
+              </div>
+            ) : (
+              characters.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setSelectedCharId(c.id)}
+                  className="glass-card"
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    padding: "14px 16px",
+                    borderRadius: "14px",
+                    textAlign: "left",
+                    width: "100%",
+                  }}
+                >
+                  <span style={{ fontWeight: 600 }}>{c.name}</span>
+                  <span style={{ fontSize: "12px", opacity: 0.65 }}>进入记忆宫殿 →</span>
+                </button>
+              ))
+            )}
+          </div>
+        ) : (
+          <MemoryPalacePanel
+            characterId={selectedCharId}
+            characterName={selectedChar?.name}
+            entries={entries}
+            onEntriesChanged={reloadEntries}
+            onNotify={onNotice}
+          />
+        )}
+      </div>
+    </PageShell>
+  );
 }

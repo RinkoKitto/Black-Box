@@ -15,7 +15,6 @@ import { formatCharacterRelationsForPrompt } from "./character-world-storage";
 import { buildPersonaDriftOverlay } from "./persona-state";
 import { loadMemoryConfig } from "./memory-storage";
 import { buildCharacterTimeContext, buildGroupTimeContext, type CharacterTimeContext } from "./character-time";
-import { formatShoppingPaymentRequestHistory } from "./shopping-payment-request";
 import { buildGroupAdminBracketText } from "./group-admin";
 
 export type LLMMessageRole = "system" | "user" | "assistant" | "tool";
@@ -1296,12 +1295,7 @@ export function formatRichMediaForHistory(msg: ChatMessage, userName: string, ch
                 : `[礼物:${giftName}]`;
         }
         case "payment_request":
-            return formatShoppingPaymentRequestHistory({
-                amount: d?.amount,
-                amountLabel: d?.paymentRequestAmountLabel,
-                items: d?.paymentRequestItems,
-                itemsText: d?.paymentRequestItemsText,
-            });
+            return `[代付请求:${d?.paymentRequestAmountLabel || (d?.amount != null ? `¥${d.amount}` : "待支付")}]`;
         case "contact_card":
             return `[名片:${d?.contactCardName || d?.label || "联系人"}]`;
         case "app_card": {

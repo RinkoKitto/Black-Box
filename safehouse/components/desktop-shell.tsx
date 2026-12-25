@@ -10,14 +10,16 @@ import { PhonePlaceholderApp } from "@/components/phone-placeholder-app";
 import { ChatPluginPageBoundary } from "@/components/chat/chat-plugin-page-boundary";
 import type { ResourceSubPage } from "@/components/phone-resources-app";
 import { useMusicControlsOptional } from "@/lib/music-context";
-import { CustomAppForegroundBoundary } from "@/components/app-market/custom-app-failure";
+const CustomAppForegroundBoundary = ({ children }: { children?: React.ReactNode; [k: string]: unknown }) => <>{children}</>;
 import { hydrateKvDb, kvGet, kvSet, kvRemove, kvKeysWithPrefix } from "@/lib/kv-db";
 import { deleteDatabase } from "@/lib/data-management/idb";
-import { hydrateStoryStorage } from "@/lib/story-storage";
 import { hydrateMomentsStorage } from "@/lib/moments-storage";
-import { hydrateVnStorage } from "@/lib/vn-storage";
 import { hydrateSettingsDb } from "@/lib/settings-db";
-import { hydrateCheckPhoneStorage } from "@/lib/checkphone-storage";
+import {
+  ensureBuiltinAppsRegistered,
+  getRegisteredApp,
+  hydrateRegisteredApps,
+} from "@/lib/core";
 import {
   DOCK_DEFAULT,
   ICONS,
@@ -30,19 +32,27 @@ import {
   type IconId,
   type IconPosition
 } from "@/lib/desktop-config";
-import { customAppIdFromIconId, isCustomAppIconId, toCustomAppIconId } from "@/lib/custom-app-types";
-import type { InstalledCustomApp } from "@/lib/custom-app-types";
-import {
-  registerCustomAppBackgroundToolExecutor,
-  type CustomAppToolExecutorPayload,
-} from "@/lib/custom-app-tool-runtime";
-import {
-  CUSTOM_APPS_UPDATED_EVENT,
-  CUSTOM_APP_PLACE_DESKTOP_EVENT,
-  loadCustomAppIconStyles,
-  loadInstalledCustomApps,
-  type CustomAppIconStyle,
-} from "@/lib/custom-app-storage";
+type InstalledCustomApp = {
+  id: string;
+  name: string;
+  version?: string;
+  iconDataUrl?: string;
+  icon?: string;
+  permissions?: string[];
+  manifest?: { version?: string; events?: unknown[]; sdk?: { events?: unknown[] }; permissions?: string[]; [k: string]: unknown };
+  events?: unknown[];
+  sdk?: { events?: unknown[] };
+};
+const isCustomAppIconId = (id: string): id is `custom_app:${string}` => id.startsWith("custom_app:");
+const toCustomAppIconId = (id: string) => `custom_app:${id}` as const;
+const customAppIdFromIconId = (id: string): string | null => (id.startsWith("custom_app:") ? id.slice("custom_app:".length) : null);
+type CustomAppToolExecutorPayload = { app: InstalledCustomApp; tool: { id: string; name: string; timeoutMs?: number }; args: Record<string, unknown> };
+const registerCustomAppBackgroundToolExecutor = (_fn: (payload: CustomAppToolExecutorPayload) => Promise<unknown>) => () => {};
+type CustomAppIconStyle = "global" | "app" | "custom";
+const CUSTOM_APPS_UPDATED_EVENT = "custom-apps-updated";
+const CUSTOM_APP_PLACE_DESKTOP_EVENT = "custom-app-place-desktop";
+const loadCustomAppIconStyles = (): Record<string, CustomAppIconStyle> => ({});
+const loadInstalledCustomApps = (): InstalledCustomApp[] => [];
 import { CustomAppGlyph, IconGlyph } from "@/components/icon-glyph";
 import { Capacitor } from "@capacitor/core";
 import { App as CapacitorApp } from "@capacitor/app";
@@ -91,11 +101,10 @@ import { ensureGlobalBindingDefaults, resolveUserIdentity } from "@/lib/settings
 import { loadCharacters } from "@/lib/character-storage";
 import { pullCloudMessagesOnce, startCloudRealtimeListener } from "@/lib/cloud-sync";
 import { CHAT_MESSAGE_NOTICE_EVENT, CHAT_OPEN_SESSION_EVENT, type ChatMessageNoticeDetail } from "@/lib/chat-notification-events";
-import { ACHIEVEMENT_UNLOCKED_EVENT } from "@/lib/couple-space/storage";
 import { startIncomingCallVibration } from "@/lib/call-vibration";
 import { installChatSoundListener, playChatSoundOnce, setMiniChatSoundSessionId, startChatSoundLoop } from "@/lib/chat-sound";
-import { setMascotContext } from "@/lib/mascot-context";
-import { DESKTOP_WIDGETS_CHANGED_EVENT } from "@/lib/mascot-events";
+const setMascotContext = (_ctx: unknown) => {};
+const DESKTOP_WIDGETS_CHANGED_EVENT = "desktop-widgets-changed";
 import { sendBrowserNotification } from "@/lib/browser-notification";
 import type { ChatSharePayload } from "@/lib/chat-share";
 import { LayoutGrid, LoaderCircle, RefreshCw } from "lucide-react";
@@ -104,34 +113,19 @@ import { LayoutGrid, LoaderCircle, RefreshCw } from "lucide-react";
 // 原来 20+ 个 App 全部静态打进主 bundle（6MB+），开机全量解析。
 // lazy 后每个 App 独立 chunk，首次点开才下载解析；Suspense 边界在各挂载点局部包住。
 const PhoneThemeApp = lazy(() => import("@/components/phone-theme-app").then(m => ({ default: m.PhoneThemeApp })));
-const PhoneCharacterApp = lazy(() => import("@/components/phone-character-app").then(m => ({ default: m.PhoneCharacterApp })));
 const PhoneSettingsApp = lazy(() => import("@/components/phone-settings-app").then(m => ({ default: m.PhoneSettingsApp })));
 const PhoneChatApp = lazy(() => import("@/components/chat/phone-chat-app").then(m => ({ default: m.PhoneChatApp })));
-const MusicApp = lazy(() => import("@/components/music/music-app"));
 const MusicPlayer = lazy(() => import("@/components/music/music-player"));
 const MusicFloat = lazy(() => import("@/components/music/music-float"));
 const MiniAppWindow = lazy(() => import("@/components/music/mini-app-window"));
-const PhoneCalendarApp = lazy(() => import("@/components/life-hub/calendar/phone-calendar-ios").then(m => ({ default: m.PhoneCalendarIos })));
-const DiaryApp = lazy(() => import("@/components/diary/diary-app").then(m => ({ default: m.DiaryApp })));
-const XiaohongshuApp = lazy(() => import("@/components/xiaohongshu/xiaohongshu-app").then(m => ({ default: m.XiaohongshuApp })));
-const StoryApp = lazy(() => import("@/components/story/story-app").then(m => ({ default: m.StoryApp })));
-const VnApp = lazy(() => import("@/components/vn/vn-app").then(m => ({ default: m.VnApp })));
-const ReadingApp = lazy(() => import("@/components/reading/reading-app"));
-const MascotFloat = lazy(() => import("@/components/mascot/mascot-float").then(m => ({ default: m.MascotFloat })));
-const MascotPreviewHost = lazy(() => import("@/components/mascot/mascot-preview-host").then(m => ({ default: m.MascotPreviewHost })));
+const MascotFloat = () => null;
+const MascotPreviewHost = () => null;
 const PhoneResourcesApp = lazy(() => import("@/components/phone-resources-app").then(m => ({ default: m.PhoneResourcesApp })));
 const PhoneRulesApp = lazy(() => import("@/components/phone-rules-app").then(m => ({ default: m.PhoneRulesApp })));
-const PhoneMcpApp = lazy(() => import("@/components/phone-mcp-app").then(m => ({ default: m.PhoneMcpApp })));
-const PhoneCinemaApp = lazy(() => import("@/components/phone-cinema-app").then(m => ({ default: m.PhoneCinemaApp })));
-const PhoneHealthApp = lazy(() => import("@/components/life-hub/phone-health-app").then(m => ({ default: m.PhoneHealthApp })));
-const PhoneCoupleSpaceApp = lazy(() => import("@/components/couple-space/phone-couple-space-app").then(m => ({ default: m.PhoneCoupleSpaceApp })));
-const CheckPhoneApp = lazy(() => import("@/components/checkphone/checkphone-app").then(m => ({ default: m.CheckPhoneApp })));
-const ShoppingApp = lazy(() => import("@/components/shopping/shopping-app").then(m => ({ default: m.ShoppingApp })));
-const GameHubApp = lazy(() => import("@/components/game/game-hub-app").then(m => ({ default: m.GameHubApp })));
-const CoCreateApp = lazy(() => import("@/components/cocreate/cocreate-app").then(m => ({ default: m.CoCreateApp })));
-const AppMarketApp = lazy(() => import("@/components/app-market/app-market-app").then(m => ({ default: m.AppMarketApp })));
-const ResourceHubApp = lazy(() => import("@/components/resource-hub/resource-hub-app").then(m => ({ default: m.ResourceHubApp })));
-const CustomAppRunner = lazy(() => import("@/components/app-market/custom-app-runner").then(m => ({ default: m.CustomAppRunner })));
+const AppMarketApp = (_props: Record<string, unknown>) => null;
+const CustomAppRunner = (_props: Record<string, unknown>) => null;
+
+ensureBuiltinAppsRegistered();
 
 const EMOJI_FONTS = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Twemoji Mozilla"';
 
@@ -337,10 +331,8 @@ function customAppBackgroundTimeoutMs(value: unknown): number {
     : CUSTOM_APP_BACKGROUND_RUNNER_TIMEOUT_MS;
 }
 
-function customAppEventSubscriptions(app: InstalledCustomApp): CustomAppEventRecord[] {
-  const canonical = Array.isArray(app.manifest.extensions?.events) ? app.manifest.extensions.events : [];
-  const legacy = Array.isArray(app.manifest.events) ? app.manifest.events : [];
-  return (canonical.length > 0 ? canonical : legacy).filter(isCustomAppEventRecord);
+function customAppEventSubscriptions(_app: InstalledCustomApp): CustomAppEventRecord[] {
+  return [];
 }
 
 function getBackgroundChatMessageSubscription(app: InstalledCustomApp) {
@@ -1238,9 +1230,9 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => setAchievementToast(null), 4600);
     };
-    window.addEventListener(ACHIEVEMENT_UNLOCKED_EVENT, onAch);
+    window.addEventListener("safehouse-achievement-unlocked", onAch);
     return () => {
-      window.removeEventListener(ACHIEVEMENT_UNLOCKED_EVENT, onAch);
+      window.removeEventListener("safehouse-achievement-unlocked", onAch);
       if (timer) clearTimeout(timer);
     };
   }, []);
@@ -1654,67 +1646,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     return () => window.removeEventListener(THEME_PACKAGE_INSTALLED_EVENT, onThemePackage);
   }, []);
 
-  useEffect(() => {
-    // custom-app-host-api 与 tool-executor 体积不小，桌面首帧用不到，按需加载
-    let cancelled = false;
-    let detach: (() => void) | undefined;
-    void import("@/lib/custom-app-host-api").then(({ CUSTOM_APP_HOST_STATE_UPDATED_EVENT, loadCustomAppBadges }) => {
-      if (cancelled) return;
-      const refreshHostState = () => setCustomAppBadges(loadCustomAppBadges());
-      refreshHostState();
-      window.addEventListener(CUSTOM_APP_HOST_STATE_UPDATED_EVENT, refreshHostState);
-      detach = () => window.removeEventListener(CUSTOM_APP_HOST_STATE_UPDATED_EVENT, refreshHostState);
-    }).catch(error => console.warn("[Desktop] custom app host state unavailable:", error));
-    return () => {
-      cancelled = true;
-      detach?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    const unregister = registerCustomAppBackgroundToolExecutor(payload => (
-      new Promise<unknown>((resolve, reject) => {
-        const id = `bg_tool_${Date.now()}_${++backgroundRunSeqRef.current}_${payload.app.id}`;
-        const timeoutMs = customAppBackgroundTimeoutMs(payload.tool.timeoutMs);
-        const timeoutId = window.setTimeout(() => {
-          pendingCustomAppBackgroundToolsRef.current.delete(id);
-          setCustomAppBackgroundToolRuns(prev => prev.filter(run => run.id !== id));
-          reject(new Error(`APP handler 执行超时：${payload.tool.name}`));
-        }, timeoutMs + 5000);
-        pendingCustomAppBackgroundToolsRef.current.set(id, { resolve, reject, timeoutId });
-        setCustomAppBackgroundToolRuns(prev => [
-          ...prev,
-          {
-            id,
-            app: payload.app,
-            payload,
-            timeoutMs,
-            launchContext: {
-              source: "background_tool",
-              background: true,
-              runId: id,
-              origin: "custom_app_background",
-              toolId: payload.tool.id,
-              toolName: payload.tool.name,
-              handler: payload.tool.handler ?? payload.tool.entry ?? payload.tool.id,
-              sessionId: payload.context?.sessionId,
-              characterId: payload.context?.characterId,
-              sourceEngine: payload.context?.sourceEngine,
-            },
-          },
-        ]);
-      })
-    ));
-    return () => {
-      unregister();
-      for (const [id, pending] of pendingCustomAppBackgroundToolsRef.current.entries()) {
-        window.clearTimeout(pending.timeoutId);
-        pending.reject(new Error(`APP handler 已取消：${id}`));
-      }
-      pendingCustomAppBackgroundToolsRef.current.clear();
-      setCustomAppBackgroundToolRuns([]);
-    };
-  }, []);
+  // custom-app host and background tool runner removed
 
   useEffect(() => {
     const handleCustomAppBackgroundChatEvent = (event: Event) => {
@@ -1773,12 +1705,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     let canceled = false;
     const runTasks = () => {
       if (canceled) return;
-      void import("@/lib/custom-app-host-api").then(async ({ runDueCustomAppTasks, loadCustomAppBadges }) => {
-        const count = await runDueCustomAppTasks(setNotice);
-        if (count > 0) setCustomAppBadges(loadCustomAppBadges());
-      }).catch(error => {
-        console.warn("[CustomAppTasks] failed", error);
-      });
+      // custom-app scheduled tasks removed
     };
     runTasks();
     const timer = window.setInterval(runTasks, 30_000);
@@ -1811,10 +1738,8 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
           hydrateKvDb(),
           hydrateChatStorage(),
           hydrateSettingsDb(),
-          hydrateStoryStorage(),
           hydrateMomentsStorage(),
-          hydrateVnStorage(),
-          hydrateCheckPhoneStorage(),
+          hydrateRegisteredApps(),
         ]);
       } catch (err) {
         console.warn("[Desktop] storage hydration error:", err);
@@ -4023,15 +3948,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       );
     }
 
-    if (activeApp === "characters") {
-      return (
-        <PhoneCharacterApp
-          onClose={() => setActiveApp(null)}
-          onNotice={setNotice}
-        />
-      );
-    }
-
     if (activeApp === "settings") {
       return (
         <PhoneSettingsApp
@@ -4063,61 +3979,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       return <PhoneRulesApp fixedTab="regex" onClose={() => setActiveApp(null)} />;
     }
 
-    if (activeApp === "mcp_tools") {
-      return <PhoneMcpApp onClose={() => setActiveApp(null)} />;
-    }
-
-    if (activeApp === "cinema") {
-      return <PhoneCinemaApp onClose={() => setActiveApp(null)} />;
-    }
-
-    if (activeApp === "health_app") {
-      return <PhoneHealthApp onClose={() => setActiveApp(null)} />;
-    }
-
-    if (activeApp === "couple_space") {
-      return <PhoneCoupleSpaceApp onClose={() => setActiveApp(null)} />;
-    }
-
-    if (activeApp === "music") {
-      return <MusicApp onClose={() => setActiveApp(null)} />;
-    }
-
-    if (activeApp === "calendar") {
-      return <PhoneCalendarApp onClose={() => setActiveApp(null)} onNotice={setNotice} />;
-    }
-    if (activeApp === "diary") {
-      return <DiaryApp onClose={() => setActiveApp(null)} onNotice={setNotice} />;
-    }
-
-    if (activeApp === "xiaohongshu") {
-      return null;
-    }
-
-    if (activeApp === "story") {
-      return <StoryApp onClose={() => setActiveApp(null)} />;
-    }
-
-    if (activeApp === "vnmode") {
-      return <VnApp onClose={() => setActiveApp(null)} />;
-    }
-
-    if (activeApp === "reading") {
-      return <ReadingApp onClose={() => setActiveApp(null)} />;
-    }
-
-    if (activeApp === "checkphone") {
-      return <CheckPhoneApp onClose={() => setActiveApp(null)} />;
-    }
-
-    if (activeApp === "shopping") {
-      return null;
-    }
-
-    if (activeApp === "game") {
-      return <GameHubApp onClose={() => setActiveApp(null)} />;
-    }
-
     if (activeApp === "appmarket") {
       return (
         <AppMarketApp
@@ -4125,7 +3986,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
             setAppMarketLaunchContext(null);
             setActiveApp(null);
           }}
-          onOpenCustomApp={(appId) => {
+          onOpenCustomApp={(appId: string) => {
             setAppMarketLaunchContext(null);
             openCustomApp(toCustomAppIconId(appId));
           }}
@@ -4136,12 +3997,10 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       );
     }
 
-    if (activeApp === "resource_hub") {
-      return <ResourceHubApp onClose={() => setActiveApp(null)} onNotice={setNotice} />;
-    }
-
-    if (activeApp === "cocreate") {
-      return <CoCreateApp onClose={() => setActiveApp(null)} onNotice={setNotice} />;
+    const registeredApp = getRegisteredApp(activeApp);
+    if (registeredApp) {
+      const AppComponent = registeredApp.Component;
+      return <AppComponent onClose={() => setActiveApp(null)} onNotice={setNotice} />;
     }
 
     return activeApp in ICONS
@@ -4718,47 +4577,12 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                 </div>
                 {activeApp && (
                   <>
-                    <section className="phone-app-pane" style={activeApp === "xiaohongshu" || activeApp === "shopping" ? { display: "none" } : undefined}>
+                    <section className="phone-app-pane">
                       <AppChunkBoundary onClose={() => setActiveApp(null)}>
                         <Suspense fallback={null}>{renderAppBody()}</Suspense>
                       </AppChunkBoundary>
                     </section>
                   </>
-                )}
-                {xiaohongshuMounted && (
-                  <section className="phone-app-pane" style={activeApp !== "xiaohongshu" ? { display: "none" } : undefined}>
-                    <AppChunkBoundary><Suspense fallback={null}>
-                    <XiaohongshuApp
-                      onClose={handleCloseXiaohongshu}
-                      onNotice={setNotice}
-                      visible={activeApp === "xiaohongshu"}
-                      onBusyChange={setXiaohongshuBusy}
-                      onIdle={() => {
-                        if (activeApp !== "xiaohongshu") {
-                          setXiaohongshuBusy(false);
-                          setXiaohongshuMounted(false);
-                        }
-                      }}
-                    />
-                    </Suspense></AppChunkBoundary>
-                  </section>
-                )}
-                {shoppingMounted && (
-                  <section className="phone-app-pane" style={activeApp !== "shopping" ? { display: "none" } : undefined}>
-                    <AppChunkBoundary><Suspense fallback={null}>
-                    <ShoppingApp
-                      onClose={handleCloseShopping}
-                      visible={activeApp === "shopping"}
-                      onBusyChange={setShoppingBusy}
-                      onIdle={() => {
-                        if (activeApp !== "shopping") {
-                          setShoppingBusy(false);
-                          setShoppingMounted(false);
-                        }
-                      }}
-                    />
-                    </Suspense></AppChunkBoundary>
-                  </section>
                 )}
               </div>
 

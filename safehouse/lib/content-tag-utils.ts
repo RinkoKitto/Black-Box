@@ -1,9 +1,5 @@
 import type { Prompt } from "./settings-types";
 import { CONTENT_APP_LABELS } from "./settings-types";
-import {
-    CHECKPHONE_TAG_PROFILES,
-    getCheckPhonePromptSecondaryTagLabel,
-} from "./checkphone-config";
 
 const EXTRA_TAG_LABELS: Record<string, string> = {
     add_friend: "加好友",
@@ -142,16 +138,6 @@ export const CONTENT_SCOPE_TAG_GROUPS: TagGroupProfile[] = [
     { id: "game", label: "游戏", tags: ["game"], minors: [commonMinor("game", ["game"])] },
     { id: "add_friend", label: "加好友", tags: ["add_friend"], minors: [commonMinor("add_friend", ["add_friend"])] },
     {
-        id: "checkphone",
-        label: "查手机",
-        tags: ["checkphone"],
-        minors: CHECKPHONE_TAG_PROFILES.map((item) => ({
-            id: item.id,
-            label: item.tags.length > 1 ? resolveContentTagLabel(item.tags[1]) : "通用",
-            tags: item.tags,
-        })),
-    },
-    {
         id: "reading",
         label: "阅读",
         tags: ["reading"],
@@ -221,7 +207,6 @@ export function areTagsEqual(a: string[], b: string[]): boolean {
 
 export function resolveContentTagLabel(tag: string): string {
     return EXTRA_TAG_LABELS[tag]
-        ?? getCheckPhonePromptSecondaryTagLabel(tag)
         ?? CONTENT_APP_LABELS[tag as keyof typeof CONTENT_APP_LABELS]
         ?? tag;
 }

@@ -5,7 +5,6 @@ import { ArrowRight } from "lucide-react";
 
 
 import { MediaMaintenanceScheduler } from "@/components/media-maintenance-scheduler";
-import { MemoryConsolidationScheduler } from "@/components/memory-consolidation-scheduler";
 import { DesktopShell } from "./desktop-shell";
 
 import { SplashAnimation } from "./splash-animation";
@@ -160,11 +159,6 @@ export function MainApp() {
       setHydrated(true);
       startAutoBackupLoop();
       evaluateTierAdjustments();
-      // 记忆条目的一次性 schema 迁移（幂等、只加标记）。放在启动后 fire-and-forget：
-      // 不阻塞首屏，也不进聊天热路径。
-      void import("@/lib/memory-migrations")
-        .then(m => m.ensureMemorySchemaMigrated())
-        .catch(error => console.warn("[MainApp] memory schema migration failed:", error));
       // 子页返回主界面或用户关闭开机动画时跳过引导
       const skipSplash = sessionStorage.getItem("pneuma_skip_splash_once") === "1";
       if (skipSplash) sessionStorage.removeItem("pneuma_skip_splash_once");
@@ -201,7 +195,6 @@ export function MainApp() {
           initialThemeAssets={preparedDesktopTheme?.assets}
         />
         <MediaMaintenanceScheduler />
-        <MemoryConsolidationScheduler />
       </MusicProvider>
     </main>
   );

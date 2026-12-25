@@ -20,13 +20,6 @@ import { pinyin } from "pinyin-pro";
 import { kvSet } from "@/lib/kv-db";
 import { scrollElementWithinContainer } from "@/lib/dom-scroll";
 import { ChatFallbackAvatar } from "./chat-fallback-avatar";
-import {
-    DEFAULT_MASCOT_AVATAR,
-    getMascotSettingsSnapshot,
-    resolveMascotImageRef,
-    subscribeMascotSettings,
-    updateMascotSettings,
-} from "@/lib/mascot-settings";
 
 type ChatContactsListProps = {
     onCloseApp: () => void;
@@ -54,8 +47,8 @@ export function ChatContactsList({ onCloseApp, onSelectSession, onSelectMascot, 
     const [greetingText, setGreetingText] = useState("");
     // 添加页是否由名片打开：返回时应回到原聊天室而非联系人列表
     const addFromCardRef = useRef(false);
-    const mascotSettings = useSyncExternalStore(subscribeMascotSettings, getMascotSettingsSnapshot, getMascotSettingsSnapshot);
-    const [mascotAvatarUrl, setMascotAvatarUrl] = useState(mascotSettings.avatarImage || DEFAULT_MASCOT_AVATAR);
+    const mascotSettings = { chatEnabled: false, nickname: "", avatarImage: "" };
+    const mascotAvatarUrl = "";
 
     const identity = useMemo(() => resolveUserIdentity(), []);
     const chars = useMemo(() => loadCharacters(), []);
@@ -63,13 +56,6 @@ export function ChatContactsList({ onCloseApp, onSelectSession, onSelectMascot, 
     const bodyRef = useRef<HTMLDivElement>(null);
     const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
-    useEffect(() => {
-        let cancelled = false;
-        resolveMascotImageRef(mascotSettings.avatarImage).then((url) => {
-            if (!cancelled) setMascotAvatarUrl(url);
-        });
-        return () => { cancelled = true; };
-    }, [mascotSettings.avatarImage]);
 
     // 名片点击「添加到通讯录」：phone-chat-app 切到本 tab 后由 prop 传入待添加角色，
     // 打开添加页并预载资料（本组件仅在 tab 激活时挂载，不能直接监听事件）
@@ -464,7 +450,7 @@ export function ChatContactsList({ onCloseApp, onSelectSession, onSelectMascot, 
                                     </button>
                                 )}
                             </div>
-                            {!mascotSettings.chatEnabled && (
+                            {false && (
                                 <div className="menu-group" style={{ marginTop: 12 }}>
                                     <div className="menu-item" style={{ pointerEvents: "none" }}>
                                         <span className="menu-desc">可添加的内置助手</span>
@@ -472,7 +458,7 @@ export function ChatContactsList({ onCloseApp, onSelectSession, onSelectMascot, 
                                     <button
                                         className="menu-item"
                                         onClick={() => {
-                                            updateMascotSettings({ chatEnabled: true });
+                                            
                                             addFromCardRef.current = false;
                                             setIsAddFriendOpen(false);
                                             setAddQuery("");

@@ -37,7 +37,7 @@ import {
     type ChatCompletionCallbacks,
     type NativeChatToolBundle,
 } from "./chat-engine";
-import type { CustomAppPromptProfile } from "./custom-app-types";
+import type { CustomAppPromptProfile } from "./chat-engine";
 import { isNeteaseConfigured } from "./music-service";
 import { buildCalendarScheduleMarker, clockForCalendarOwner, getCurrentCalendarScheduleForPrompt } from "./calendar-storage";
 import { formatPresenceForPrompt, resolveCharacterPresence, type CharacterPresence } from "./presence-engine";
@@ -68,13 +68,11 @@ import {
 import { loadMemoryConfig, incrementEventCounter } from "./memory-storage";
 import { retrieveCoreMemoriesForPrompt, retrieveMemoriesForPrompt } from "./memory-service";
 import { formatCoreMemories, formatLongTermMemories } from "./memory-injector";
-import { maybeRunSummarization } from "./memory-summarizer";
 import { groupMessageInvolvesCharacter, textMentionsCharacter } from "./group-memory-scope";
 import { prepareShortTermContext, prepareGroupShortTermContext } from "./short-term-assembler";
 import { collapseRepeatedAssistantMessages } from "./prompt-dedupe";
 import { parseActionTags, dispatchActions } from "./action-parser";
 import { getCustomStickerExample, loadCustomStickers } from "./custom-sticker-storage";
-import { formatCustomAppChatDirectivesForPrompt } from "./custom-app-chat-directives";
 import { findEnabledToolForSchema, getEnabledTools } from "./tool-storage";
 import { formatToolsForPrompt, formatGroupToolsForPrompt, formatToolSchema } from "./tool-prompt";
 import { parseToolCalls, parseToolFetches, executeToolCalls, formatToolResults, type ToolCall } from "./tool-executor";
@@ -316,8 +314,6 @@ function scheduleGroupMemorySummarization(
         if (events <= 0) continue;
 
         for (let i = 0; i < events; i++) incrementEventCounter(characterId);
-        maybeRunSummarization(characterId, character.name)
-            .catch(err => console.warn("[GroupChat] Memory counter/summarization failed:", err));
     }
 }
 
@@ -501,7 +497,7 @@ async function buildGroupChatPromptMessages(
         hint: buildChatPluginPromptFragments(session.id),
     });
     const pluginPromptHint = pluginPrompt.hint?.trim() ? `\n\n### 扩展插件\n${pluginPrompt.hint.trim()}\n` : "";
-    const customAppRichMediaDirectives = formatCustomAppChatDirectivesForPrompt({ group: true }) + buildScreenEffectPromptHint() + pluginPromptHint;
+    const customAppRichMediaDirectives = buildScreenEffectPromptHint() + pluginPromptHint;
     const toolsPrompt = usesNativeActions
         ? "需要动作时使用可用动作接口。"
         : formatToolsForPrompt(enabledTools);

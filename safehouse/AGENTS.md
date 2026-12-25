@@ -1,6 +1,12 @@
 # AGENTS.md
 
-Instructions for coding agents working in this repository.
+Instructions for coding agents working in `safehouse/`.
+
+> **强制架构规范**：在 `safehouse/` 内新增、修改或删除任何功能前，必须先阅读仓库根目录 [`../AGENTS.md`](../AGENTS.md) 与 [`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md)。
+> - 桌面 App 一律通过 `lib/core/builtin-apps.ts` 注册，不改 `desktop-shell.tsx` 路由；
+> - 拍一拍/改昵称/双向拉黑/火花/成就等互动一律通过 `lib/core/interaction-engine.ts` 注册，不硬塞进 `chat-room.tsx`；
+> - 新工具走 `lib/core/tool-registry.ts`，新上下文走 `lib/core/prompt-pipeline.ts`，新存储走 `lib/core/kv-store.ts`，跨模块事件走 `lib/core/event-bus.ts`；
+> - **新旧绝不并存**：新版落地当场删旧版，禁止留 `Legacy*` 死代码。
 
 ## Code style
 
@@ -13,16 +19,14 @@ Instructions for coding agents working in this repository.
 
 | Path | Role |
 |------|------|
-| `entries/` | Vite multi-page entry points: `main.tsx` (phone), `characters.tsx` (standalone character page). Each maps to an HTML file at repo root. |
-| `components/` | React UI tree — chat, desktop, settings, check-phone simulated apps, findmy, moments, games, etc. (~6.8 MB, dense codebase; read neighbors before adding). |
-| `lib/` | Business logic layer (~268 modules): Dexie/IndexedDB stores, LLM adapter, prompt assembler, engines (chat/group-chat/memory/presence/dwelling/checkphone), importer, backup. |
-| `styles/components.css` | Single design-token CSS file shared by all components (`dl-*`, `ap-*`, `fi-*`, `cp-*` families). Reuse existing classes before inventing new ones. |
+| `entries/` | Vite multi-page entry points: `main.tsx` (phone), `characters.tsx` (standalone character page). |
+| `lib/core/` | **Generic foundation**: `app-registry.ts`, `builtin-apps.ts`, `interaction-engine.ts`, `tool-registry.ts`, `prompt-pipeline.ts`, `kv-store.ts`, `event-bus.ts`. |
+| `components/` | React UI tree — chat, desktop, settings, character (`roster-app.tsx`), theme (`appearance-home.tsx`), life-hub/calendar, memory-palace, music, reading, diary, cinema. |
+| `lib/` | Business logic layer: Dexie/IndexedDB stores, LLM adapter, prompt assembler, engines (chat/group-chat/memory-palace/music/reading/calendar), importer, backup. |
+| `styles/` | Design tokens (`tokens.css`), shared component styles (`components.css`), and per-feature styles. Prefer scoped classes / CSS Modules for new features. |
 | `android/` | Capacitor Android project. Native plugins/services live in `android/app/src/main/java/app/pneuma/app/`. |
-| `ios/` | Capacitor iOS project (Xcode). No custom native plugins yet — Android-only plugins degrade via the `lib/` wrapper fallbacks (see the dual-platform contract). |
-| `custom-apps/` | Built-in user apps installed through the Custom App SDK. |
-| `app-store-apps/` | Extra apps for the in-app market. |
-| `characters/` | Standalone character management page. |
-| `docs/` | Specs and plans (docs/specs/, docs/plans/) plus README screenshots in `docs/screenshots/`. |
+| `ios/` | Capacitor iOS project (Xcode). Android-only plugins degrade gracefully via `lib/` wrappers. |
+| `docs/` | Specs and plans. |
 
 User-facing product doc: `README.md` (Chinese-first). The upstream project this repo is built from is `xiaolongbao0709/ai-virtual-phone` — see the README acknowledgement section.
 
