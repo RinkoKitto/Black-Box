@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Bell, Cloud, RefreshCw, Play, CheckCircle2, UploadCloud } from "lucide-react";
+import { Bell, Cloud, RefreshCw, Play, CheckCircle2, UploadCloud, KeyRound, Save } from "lucide-react";
 import { Input, Toggle } from "@/components/ui/form";
 import {
     loadNotifyCloudConfig,
@@ -19,14 +19,28 @@ export { loadNotifyCloudConfig, type NotifyCloudConfig };
 
 export function NotificationCloudSettings({ onNotice }: { onNotice?: (msg: string) => void }) {
     const [cfg, setCfg] = useState<NotifyCloudConfig>(() => loadNotifyCloudConfig());
+    const [draftUrl, setDraftUrl] = useState<string>(() => loadNotifyCloudConfig().relayUrl);
+    const [draftToken, setDraftToken] = useState<string>(() => loadNotifyCloudConfig().relayToken);
     const [busy, setBusy] = useState<string | null>(null);
     const [statusNote, setStatusNote] = useState<string>("");
+
+    const hasUnsavedDraft = draftUrl !== cfg.relayUrl || draftToken !== cfg.relayToken;
 
     const save = (next: NotifyCloudConfig, msg?: string) => {
         setCfg(next);
         saveNotifyCloudConfig(next);
         syncCloudLifecycle();
         if (msg) onNotice?.(msg);
+    };
+
+    const commitDraftConnection = () => {
+        const next: NotifyCloudConfig = {
+            ...cfg,
+            relayUrl: draftUrl.trim(),
+            relayToken: draftToken,
+        };
+        setDraftUrl(next.relayUrl);
+        save(next, next.relayUrl ? "已保存云端地址与令牌并更新连接" : "已清空云端地址并断开连接");
     };
 
     const handleToggleNotify = async (next: boolean) => {
@@ -77,8 +91,8 @@ export function NotificationCloudSettings({ onNotice }: { onNotice?: (msg: strin
                     <label style={{ fontSize: 12, color: "var(--text-secondary)" }}>中继 / 同步服务地址</label>
                     <Input
                         type="text"
-                        value={cfg.relayUrl}
-                        onChange={e => save({ ...cfg, relayUrl: e.target.value })}
+                        value={draftUrl}
+                        onChange={e => setDraftUrl(e.target.value)}
                         placeholder="如 http://192.168.0.112:18764 或抱脸服务地址"
                     />
                 </div>
@@ -86,16 +100,40 @@ export function NotificationCloudSettings({ onNotice }: { onNotice?: (msg: strin
                     <label style={{ fontSize: 12, color: "var(--text-secondary)" }}>访问令牌（Token，仅存本机）</label>
                     <Input
                         type="password"
-                        value={cfg.relayToken}
-                        onChange={e => save({ ...cfg, relayToken: e.target.value })}
+                        value={draftToken}
+                        onChange={e => setDraftToken(e.target.value)}
                         placeholder="输入中继访问令牌..."
                     />
                 </div>
+                {hasUnsavedDraft && (
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "6px 10px", borderRadius: 10, background: "rgba(139,92,246,0.08)" }}>
+                        <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>地址或令牌有未保存的草稿，保存后生效</span>
+                        <button
+                            type="button"
+                            onClick={commitDraftConnection}
+                            style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "5px 10px", borderRadius: 8, fontSize: 12, border: "none", background: "#8b5cf6", color: "#fff", cursor: "pointer" }}
+                        >
+                            <Save size={12} /> 保存并应用
+                        </button>
+                    </div>
+                )}
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingTop: 4 }}>
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
                         <RefreshCw size={14} /> 开启实时推送与同步
                     </span>
-                    <Toggle checked={cfg.syncEnabled} onChange={v => save({ ...cfg, syncEnabled: v }, v ? "已开启云端实时推送" : "已关闭云端实时推送")} />
+                    <Toggle
+                        checked={cfg.syncEnabled}
+                        onChange={v => {
+                            const next: NotifyCloudConfig = {
+                                ...cfg,
+                                relayUrl: draftUrl.trim(),
+                                relayToken: draftToken,
+                                syncEnabled: v,
+                            };
+                            setDraftUrl(next.relayUrl);
+                            save(next, v ? "已开启云端实时推送" : "已关闭云端实时推送");
+                        }}
+                    />
                 </div>
 
                 {/* 一键测活、同步与模拟巡检 */}
@@ -105,7 +143,7 @@ export function NotificationCloudSettings({ onNotice }: { onNotice?: (msg: strin
                         disabled={busy !== null}
                         onClick={async () => {
                             setBusy("health");
-                            const res = await testCloudHealth(cfg.relayUrl);
+                            const res = await testCloudHealth(draftUrl);
                             setBusy(null);
                             const msg = res.ok ? `连通成功（safehouse-cloud v${res.version || "0.1.0"}）` : `连通失败：${res.error}`;
                             setStatusNote(msg);
@@ -119,16 +157,33 @@ export function NotificationCloudSettings({ onNotice }: { onNotice?: (msg: strin
                         type="button"
                         disabled={busy !== null}
                         onClick={async () => {
-                            setBusy("sync");
-                            const res = await syncStateToCloud({ includeApiKey: true, manual: true });
+                            if (hasUnsavedDraft) commitDraftConnection();
+                            setBusy("sync_rules");
+                            const res = await syncStateToCloud({ includeApiKey: false, manual: true });
                             setBusy(null);
-                            const msg = res.ok ? `已同步 ${res.charCount} 个角色的后台规则与上下文` : `同步失败：${res.error}`;
+                            const msg = res.ok ? `已同步 ${res.charCount} 个角色与后台规则（不含 API Key）` : `同步失败：${res.error}`;
                             setStatusNote(msg);
                             onNotice?.(msg);
                         }}
                         style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "6px 10px", borderRadius: 10, fontSize: 12, border: "1px solid rgba(0,0,0,0.14)", background: "#fff", cursor: "pointer" }}
                     >
-                        <UploadCloud size={13} /> {busy === "sync" ? "同步中..." : "同步规则到盒子"}
+                        <UploadCloud size={13} /> {busy === "sync_rules" ? "同步中..." : "同步角色与后台规则"}
+                    </button>
+                    <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={async () => {
+                            if (hasUnsavedDraft) commitDraftConnection();
+                            setBusy("sync_key");
+                            const res = await syncStateToCloud({ includeApiKey: true, manual: true });
+                            setBusy(null);
+                            const msg = res.ok ? `已同步模型配置（含 API Key）与 ${res.charCount} 个角色规则到盒子` : `同步失败：${res.error}`;
+                            setStatusNote(msg);
+                            onNotice?.(msg);
+                        }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "6px 10px", borderRadius: 10, fontSize: 12, border: "1px solid rgba(139,92,246,0.35)", background: "rgba(139,92,246,0.06)", cursor: "pointer" }}
+                    >
+                        <KeyRound size={13} /> {busy === "sync_key" ? "同步中..." : "同步模型配置（含 API Key）"}
                     </button>
                     <button
                         type="button"

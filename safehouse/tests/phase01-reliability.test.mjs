@@ -67,7 +67,7 @@ async function loadTsModule(relPath, stubs = {}) {
   }
 }
 
-test("1. MemoryScope & IF-line isolation hard-blocks mainline memory writes", async () => {
+test("1. MemoryWriteScope & IF-line isolation is fail-closed for mainline memory writes", async () => {
   const reg = await loadTsModule("lib/core/tool-registry.ts");
   let writeCount = 0;
   reg.registerToolHandler({
@@ -80,30 +80,39 @@ test("1. MemoryScope & IF-line isolation hard-blocks mainline memory writes", as
     },
   });
 
+  // Missing scope must be rejected (fail-closed)
+  const blockedMissing = await reg.executeRegisteredTool(
+    { id: "0", name: "test_write_mainline", arguments: {} },
+    { characterId: "simon" },
+  );
+  assert.equal(blockedMissing.success, false);
+  assert.equal(writeCount, 0);
+
   const blockedIsolated = await reg.executeRegisteredTool(
     { id: "1", name: "test_write_mainline", arguments: {} },
-    { characterId: "simon", memoryScope: "isolated" },
+    { characterId: "simon", memoryWriteScope: "isolated" },
   );
   assert.equal(blockedIsolated.success, false);
   assert.equal(writeCount, 0);
 
   const blockedReadonly = await reg.executeRegisteredTool(
     { id: "2", name: "test_write_mainline", arguments: {} },
-    { characterId: "simon", memoryScope: "readonly" },
+    { characterId: "simon", memoryWriteScope: "readonly" },
   );
   assert.equal(blockedReadonly.success, false);
   assert.equal(writeCount, 0);
 
-  const blockedFlag = await reg.executeRegisteredTool(
+  // Conflicting scope (main + isIsolatedBranch=true) must still be rejected
+  const blockedConflict = await reg.executeRegisteredTool(
     { id: "3", name: "test_write_mainline", arguments: {} },
-    { characterId: "simon", isIsolatedBranch: true },
+    { characterId: "simon", memoryWriteScope: "main", isIsolatedBranch: true },
   );
-  assert.equal(blockedFlag.success, false);
+  assert.equal(blockedConflict.success, false);
   assert.equal(writeCount, 0);
 
   const allowedMain = await reg.executeRegisteredTool(
     { id: "4", name: "test_write_mainline", arguments: {} },
-    { characterId: "simon", memoryScope: "main" },
+    { characterId: "simon", memoryWriteScope: "main" },
   );
   assert.equal(allowedMain.success, true);
   assert.equal(writeCount, 1);
@@ -274,6 +283,46 @@ test("3. Cloud Sync lifecycle closes EventSource on disable or empty URL and ign
   await cloudSync.syncStateToCloud({ includeApiKey: true, manual: true });
   const bodyWithKey = JSON.parse(fetchCalls[0].init.body);
   assert.equal(bodyWithKey.api.apiKey, "sk-secret");
+
+  // 7) Target-pinned ACK: switching relayUrl mid-pull still ACKs the original server
+  fetchCalls = [];
+  notifyCfg = { ...notifyCfg, relayUrl: "http://server-a.local:18765", relayToken: "tokA", syncEnabled: true };
+  const cloudSyncPinned = await loadTsModule("lib/cloud-sync.ts", {
+    "cloud-config": { loadNotifyCloudConfig: () => ({ ...notifyCfg }) },
+    "background-activity-config": { loadBgActivityConfig: () => ({ characters: [] }) },
+    "character-storage": { loadCharacters: () => [] },
+    "settings-storage": { loadApiConfigs: () => [] },
+    "api-helpers": { determineBaseUrl: () => "" },
+    "core/kv-store": { createKvStore: () => ({ load: () => [], save: () => {} }) },
+    "native-http": {
+      httpFetch: async (url, init) => {
+        fetchCalls.push({ url, init });
+        if (url.endsWith("/sync/pull")) {
+          // Simulate user switching server mid-pull before ACK fires
+          notifyCfg = { ...notifyCfg, relayUrl: "http://server-b.local:18765", relayToken: "tokB" };
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              messages: [{ id: "pinned-1", characterId: "simon", characterName: "Simon", content: "hey", createdAt: new Date().toISOString() }],
+            }),
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      },
+    },
+    "chat-storage": {
+      hydrateChatStorage: async () => {},
+      createOrGetSession: (id) => ({ id: `sess_${id}` }),
+      loadChatMessages: () => [],
+      persistCloudChatMessage: async () => ({ inserted: true }),
+    },
+  });
+  await cloudSyncPinned.pullCloudMessagesOnce();
+  const ackCall = fetchCalls.find((c) => c.url.endsWith("/sync/ack"));
+  assert.ok(ackCall, "expected /sync/ack call");
+  assert.equal(ackCall.url, "http://server-a.local:18765/sync/ack");
+  assert.equal(ackCall.init.headers.Authorization, "Bearer tokA");
 
   cloudSync.stopCloudRealtimeListener();
 });

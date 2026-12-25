@@ -2238,6 +2238,7 @@ async function generateNativeChatCompletion(
                     sessionId: session.id,
                     characterId: session.contactId,
                     sourceEngine: "chat",
+                    memoryWriteScope: "main",
                     signal: options?.signal,
                 });
             }
@@ -2522,6 +2523,7 @@ async function generateChatCompletionCore(
                     sessionId: session.id,
                     characterId: session.contactId,
                     sourceEngine: "chat",
+                    memoryWriteScope: "main",
                     signal: options?.signal,
                 });
                 throwIfAborted(options?.signal);

@@ -29,27 +29,29 @@
 
 ---
 
-## 三、目录组织与文件体量红线
+## 三、目录组织与职责评审原则
 
 1. **按垂直功能切片建目录**：
-   - 新功能统一放在独立目录（如 `lib/mcp/`、`lib/if-line/`、`lib/translate/`、`lib/companion/`、`components/<feature>/`），功能内部闭环，**禁止 feature 之间互相直接 `import` 内部实现**，跨模块协作一律走 `lib/core/event-bus.ts` 或 `lib/core/interaction-engine.ts`。
-2. **新文件体量红线**：
-   - 单个组件/逻辑文件尽量控制在 **400 行以内**（超过 600 行必须拆分）；
-   - 新样式必须使用作用域前缀或 CSS Modules（`*.module.css`），**禁止跨模块 `@import '@/styles/chat.css'`，禁止新增 `!important`**。
+   - 新独立应用统一放在 `features/<id>/`（既有功能就近修改），模块内部闭环，**禁止 feature 之间互相直接 `import` 内部实现**，跨模块协作一律走 `lib/core/app-chat-context.ts`、`lib/core/event-bus.ts` 或 `lib/core/interaction-engine.ts`。
+   - 小功能只需一两个文件即可，不必为了目录整齐制造空文件或无用抽象。
+2. **体量与依赖评审红线**（重职责清晰，不机械凑行数）：
+   - 单文件超过 **600 行**或单次改动跨越 **3 个以上外部文件**时，必须进行**职责与依赖方向评审**；行数本身不作为强行拆碎清晰模块的唯一理由。
+   - 简单配置/偏好使用 `lib/core/kv-store.ts`，消息/回执/关联状态使用 Dexie IndexedDB 事务。
+   - 新样式优先作用域前缀或 CSS Modules（`*.module.css`），禁止跨模块 `@import '@/styles/chat.css'`。
 3. **老的大文件只准变瘦，不准长胖**：
-   - `desktop-shell.tsx`、`chat-room.tsx`、`tool-executor.ts`、`llm-prompt-assembler.ts` 只允许向外抽离代码，不允许再塞新功能。
+   - `desktop-shell.tsx`、`chat-room.tsx`、`tool-executor.ts`、`llm-prompt-assembler.ts` 不再新增应用专属分支。
 
 ---
 
-## 四、防屎山四条铁律（每次改代码必查）
+## 四、防屎山四条核心纪律（常驻守则详见 `safehouse/AGENTS.md`）
 
-1. **新旧绝不并存**：做了新版页面或新版引擎（例如 `RosterApp` 替代旧 `PhoneCharacterApp`、`MemoryPalacePanel` 替代旧 `MemoryBankPage`），**必须在同一轮把旧文件、旧入口、旧存储当场删干净**，绝不留 `Legacy*` 死代码。
-2. **能用通用底座，绝不写特化页面**：例如重做“查手机”时，只写 1 套通用视图（列表/对话/网格）+ JSON 配置，绝不再为十几个虚拟 App 各写一套页面和 2 万行 CSS。
-3. **“一键可删”验收标准**：任何新模块写完后自问一句——**如果明天要删掉它，是不是只需删 1 个文件夹 + 删 1~2 行注册代码？** 如果需要改超过 3 个外部文件，说明边界画错了，先重构再提交。
+1. **禁止长期双轨与无意义空壳**：旧功能下线当场清理失效入口、空函数（`() => null` / `(..._a: any[]) => {}`）与死提示词；允许明确期限与退出条件的数据迁移兼容，**历史用户数据永远优先于代码整洁**。
+2. **复用已有能力，避免过度抽象**：第一次出现的需求直接实现，多处出现相同业务规则再提取唯一公共实现（例如未读数、拉黑拒收、主线记忆写权限 `MemoryWriteScope`）。
+3. **“可拔插与可停止”设计目标**：独立应用以「删模块目录 + 取消注册 + 清测试」为设计目标，并做一次临时禁用/移除演练；所有后台连接/定时器必须支持完整停止与清理。
 4. **每次改动必须全绿验收**：
-   - `safehouse/`: `npx tsc --noEmit` 0 错误 + `npm run build` 成功；
-   - `blackbox/`: `python -X utf8 -m unittest discover -s tests` 全过；
-   - `cloud/`: `python -X utf8 -m unittest discover -s tests` 全过。
+   - `safehouse/`: `npm test` + `npx --no-install tsc --noEmit` 0 错误 + `npm run build` 成功；
+   - `blackbox/`: `python -B -X utf8 -m unittest discover -s tests` 全过；
+   - `cloud/`: `python -B -X utf8 -m unittest discover -s tests` 全过。
 
 ---
 

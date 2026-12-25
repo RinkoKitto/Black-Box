@@ -8,21 +8,29 @@ export interface RegisteredToolCall {
   arguments: Record<string, unknown>;
 }
 
-export type MemoryScope = "main" | "isolated" | "readonly";
+export type MemoryWriteScope = "main" | "isolated" | "readonly";
 
 export interface RegisteredToolContext {
   characterId: string;
   sessionId?: string;
   isGroup?: boolean;
-  /** Explicit memory write scope: "isolated" (IF-line) and "readonly" block mainline writes. */
-  memoryScope?: MemoryScope;
+  /** Explicit memory write authorization: only "main" (without isIsolatedBranch) may write mainline memory. */
+  memoryWriteScope?: MemoryWriteScope;
   /** Hard isolation flag: when true (e.g. IF-line), tools must NOT write to mainline memory. */
   isIsolatedBranch?: boolean;
 }
 
-export function isMainlineMemoryWriteBlocked(ctx?: Pick<RegisteredToolContext, "isIsolatedBranch" | "memoryScope">): boolean {
-  if (!ctx) return false;
-  return Boolean(ctx.isIsolatedBranch || ctx.memoryScope === "isolated" || ctx.memoryScope === "readonly");
+/**
+ * Fail-closed guard for mainline memory writes:
+ * requires explicit `memoryWriteScope === "main"` AND `!isIsolatedBranch`.
+ * Missing, isolated, readonly, or conflicting scope is always rejected.
+ */
+export function isMainlineMemoryWriteBlocked(
+  ctx?: Pick<RegisteredToolContext, "isIsolatedBranch" | "memoryWriteScope">,
+): boolean {
+  if (!ctx) return true;
+  if (ctx.isIsolatedBranch) return true;
+  return ctx.memoryWriteScope !== "main";
 }
 
 export interface RegisteredToolResult {

@@ -760,6 +760,7 @@ async function runNativeGroupToolLoop(params: {
                     sessionId: session.id,
                     characterId: actor.characterId,
                     sourceEngine: "group_chat",
+                    memoryWriteScope: "main",
                     signal,
                 });
                 throwIfAborted(signal);
@@ -1034,6 +1035,7 @@ export async function generateGroupChatCompletion(
                         sessionId: session.id,
                         characterId: actor.characterId,
                         sourceEngine: "group_chat",
+                        memoryWriteScope: "main",
                         signal: options?.signal,
                     });
                     throwIfAborted(options?.signal);

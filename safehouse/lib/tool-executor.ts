@@ -323,8 +323,8 @@ async function executeSingleToolCall(
             characterId: context?.characterId ?? "",
             sessionId: context?.sessionId,
             isGroup: context?.sourceEngine === "group_chat",
-            memoryScope: context?.memoryScope,
-            isIsolatedBranch: isMainlineMemoryWriteBlocked(context),
+            memoryWriteScope: context?.memoryWriteScope,
+            isIsolatedBranch: context?.isIsolatedBranch,
         },
     );
     if (registeredResult) {

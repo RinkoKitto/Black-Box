@@ -94,17 +94,21 @@ function recordDeliveredId(id: string): void {
     deliveredIdsStore.save(list);
 }
 
-async function ackCloudMessages(ids: string[]): Promise<boolean> {
+type CloudAckTarget = { base: string; token: string };
+
+async function ackCloudMessages(ids: string[], target?: CloudAckTarget): Promise<boolean> {
     if (ids.length === 0) return true;
-    const notifyCfg = loadNotifyCloudConfig();
-    const base = cleanBase(notifyCfg.relayUrl);
-    if (!base) return false;
+    const resolved = target ?? (() => {
+        const cfg = loadNotifyCloudConfig();
+        return { base: cleanBase(cfg.relayUrl), token: cfg.relayToken || "" };
+    })();
+    if (!resolved.base) return false;
     try {
-        const res = await httpFetch(`${base}/sync/ack`, {
+        const res = await httpFetch(`${resolved.base}/sync/ack`, {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
-                ...(notifyCfg.relayToken ? { Authorization: `Bearer ${notifyCfg.relayToken}` } : {}),
+                ...(resolved.token ? { Authorization: `Bearer ${resolved.token}` } : {}),
             },
             body: JSON.stringify({ ids }),
         });
@@ -180,6 +184,7 @@ async function deliverCloudMessage(msg: CloudEmittedMessage): Promise<DeliveryRe
 
 async function deliverAndAckCloudMessages(
     messages: CloudEmittedMessage[],
+    target?: CloudAckTarget,
 ): Promise<{ deliveredCount: number; ackIds: string[]; ackOk: boolean }> {
     let deliveredCount = 0;
     const ackIds: string[] = [];
@@ -188,7 +193,7 @@ async function deliverAndAckCloudMessages(
         if (result.delivered) deliveredCount += 1;
         if (result.ackable) ackIds.push(msg.id);
     }
-    const ackOk = ackIds.length > 0 ? await ackCloudMessages(ackIds) : true;
+    const ackOk = ackIds.length > 0 ? await ackCloudMessages(ackIds, target) : true;
     return { deliveredCount, ackIds, ackOk };
 }
 
@@ -280,19 +285,21 @@ export async function pullCloudMessagesOnce(options?: { manual?: boolean }): Pro
     if (!base) return 0;
     if (!options?.manual && !notifyCfg.syncEnabled) return 0;
 
+    // Pin target at pull start so switching servers mid-request never ACKs the wrong server.
+    const target: CloudAckTarget = { base, token: notifyCfg.relayToken || "" };
     let totalDelivered = 0;
     try {
         for (let page = 0; page < MAX_CLOUD_PULL_PAGES; page += 1) {
-            const res = await httpFetch(`${base}/sync/pull`, {
+            const res = await httpFetch(`${target.base}/sync/pull`, {
                 method: "GET",
-                headers: notifyCfg.relayToken ? { Authorization: `Bearer ${notifyCfg.relayToken}` } : undefined,
+                headers: target.token ? { Authorization: `Bearer ${target.token}` } : undefined,
             });
             if (!res.ok) break;
             const data = (await res.json()) as { messages?: CloudEmittedMessage[] };
             const batch = data.messages ?? [];
             if (batch.length === 0) break;
 
-            const { deliveredCount, ackIds, ackOk } = await deliverAndAckCloudMessages(batch);
+            const { deliveredCount, ackIds, ackOk } = await deliverAndAckCloudMessages(batch, target);
             totalDelivered += deliveredCount;
 
             // Stop paging if fewer than a full page, nothing could be persisted, or server ACK failed.
@@ -340,7 +347,7 @@ export async function triggerCloudTickOnce(): Promise<{
             }
         }
         if (emitted.length > 0) {
-            await deliverAndAckCloudMessages(emitted);
+            await deliverAndAckCloudMessages(emitted, { base, token: notifyCfg.relayToken || "" });
         }
         return { ok: true, results: data.results ?? [] };
     } catch (err) {
@@ -374,6 +381,7 @@ export function startCloudRealtimeListener(): void {
     activeEventSource = es;
     activeEventKey = key;
 
+    const target: CloudAckTarget = { base: state.base, token: state.token };
     es.addEventListener("message", (evt: MessageEvent) => {
         if (epoch !== connectionEpoch) return;
         if (!isCloudSyncActiveConfig().enabled) {
@@ -382,7 +390,7 @@ export function startCloudRealtimeListener(): void {
         }
         try {
             const msg = JSON.parse(String(evt.data)) as CloudEmittedMessage;
-            void deliverAndAckCloudMessages([msg]);
+            void deliverAndAckCloudMessages([msg], target);
         } catch { /* ignore malformed SSE payload */ }
     });
 }

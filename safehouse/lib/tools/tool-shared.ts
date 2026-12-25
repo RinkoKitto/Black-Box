@@ -3,10 +3,10 @@
 // used across tool-executor.ts and its modular sub-executors (mcp-client, rest-executor, toolbox-manager).
 
 import { MEMORY_WRITE_CAPABILITY_ID } from "../internal-capability-storage";
-import type { MemoryScope } from "../core/tool-registry";
+import type { MemoryWriteScope } from "../core/tool-registry";
 import { extractBase64Blocks, storeMediaBase64 } from "../media-cache-storage";
 
-export type { MemoryScope };
+export type { MemoryWriteScope };
 import { isAbortError, throwIfAborted } from "../abort-utils";
 import { httpFetch, isNativeHttpAvailable } from "../native-http";
 
@@ -24,7 +24,7 @@ export type ToolExecutionContext = {
     sessionId?: string;
     characterId?: string;
     sourceEngine?: "chat" | "group_chat" | "custom_app";
-    memoryScope?: MemoryScope;
+    memoryWriteScope?: MemoryWriteScope;
     isIsolatedBranch?: boolean;
     signal?: AbortSignal;
 };
