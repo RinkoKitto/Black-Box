@@ -37,7 +37,11 @@ export function loadWidgets(): WidgetInstance[] {
     if (!raw) return createDefaultWidgets();
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isValidWidget).map((widget) => (
+    return parsed
+      .filter(isValidWidget)
+      // 已移除的桌宠小组件直接过滤掉，避免桌面留下渲染为空的 2x2 空白格
+      .filter((widget) => widget.type !== "mascot")
+      .map((widget) => (
       // fortune / interviewMagazine 两个小组件已移除：落在桌面上的实例换成通用照片框，
       // 避免留下一个渲染不出来的空块。
       widget.type === "fortune" || widget.type === "interviewMagazine"

@@ -79,8 +79,6 @@ export function trimEmptyTrailingPages(layout: DesktopLayout, widgets: WidgetIns
 }
 
 export function migrateLegacyDesktopIconId(id: string): DesktopIconId | null {
-  if (id === "weibo") return "game";
-  if (id === "forum") return "cocreate";
   return id in ICONS ? (id as IconId) : null;
 }
 

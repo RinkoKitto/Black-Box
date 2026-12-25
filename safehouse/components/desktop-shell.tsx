@@ -2798,7 +2798,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                 <div
                   onClick={() => {
                     setAchievementToast(null);
-                    setActiveApp("couple_space");
                   }}
                   style={{
                     position: "absolute",

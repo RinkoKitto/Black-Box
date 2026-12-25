@@ -52,23 +52,8 @@ type IconGlyphProps = {
 const MDI_PATHS: Record<IconId, string> = {
   settings: mdiCogOutline,
   chat: mdiMessageProcessing,
-  diary: mdiBookOpenPageVariant,
   music: mdiMusic,
-  reading: mdiBookOpenVariant,
-  cocreate: mdiFeather,
-  story: mdiMovie,
-  game: mdiGamepadVariant,
-  appmarket: mdiPackageVariant,
-  xiaohongshu: mdiPackageVariant,
-  checkphone: mdiCellphone,
-  shopping: mdiShopping,
   calendar: mdiCalendarMonth,
-  vnmode: mdiScriptTextOutline,
-  resource_hub: mdiStorefrontOutline,
-  vnplay: mdiPlayCircle,
-  vnchapters: mdiBookmark,
-  moments: mdiCamera,
-  group_chat: mdiAccountGroup,
   theme: mdiPalette,
   resources: mdiDatabase,
   characters: mdiAccount,
@@ -78,7 +63,6 @@ const MDI_PATHS: Record<IconId, string> = {
   mcp_tools: mdiPackageVariant,
   cinema: mdiMovie,
   health_app: mdiHeart,
-  couple_space: mdiHeart,
 };
 
 function IconGlyphImpl({ id, className }: IconGlyphProps) {

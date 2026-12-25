@@ -28,9 +28,7 @@ type InstalledCustomApp = { id: string; name: string; iconDataUrl?: string };
 const toCustomAppIconId = (id: string) => `custom_app:${id}` as const;
 
 /** Map ContentAppId → IconId (only needed where they differ) */
-const APP_ICON_MAP: Partial<Record<ContentAppId, IconId>> = {
-    vn: "vnmode",
-};
+const APP_ICON_MAP: Partial<Record<ContentAppId, IconId>> = {};
 const appIconId = (appId: ContentAppId): IconId => APP_ICON_MAP[appId] ?? appId as IconId;
 import type {
     BindingConfig,

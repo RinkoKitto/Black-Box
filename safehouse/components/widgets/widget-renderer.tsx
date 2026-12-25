@@ -100,8 +100,6 @@ function WidgetContent({
       return <LoveNoteWidget config={config} widgetId={widgetId} onConfigChange={onConfigChange} />;
     case "kaomoji":
       return <KaomojiWidget config={config} widgetId={widgetId} onConfigChange={onConfigChange} />;
-    case "mascot":
-      return null;
     case "kawaiiMusicPlayer":
       return <KawaiiMusicPlayerWidget config={config} widgetId={widgetId} onConfigChange={onConfigChange} preview={preview} />;
     case "iosMenu":

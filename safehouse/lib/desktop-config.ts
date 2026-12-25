@@ -2,34 +2,18 @@ export type CustomAppIconId = `custom_app:${string}`;
 
 export type IconId =
   | "chat"
-  | "diary"
   | "music"
-  | "reading"
-  | "cocreate"
-  | "story"
-  | "game"
-  | "appmarket"
-  | "xiaohongshu"
-  | "checkphone"
-  | "shopping"
   | "calendar"
-  | "vnmode"
-  | "vnplay"
-  | "vnchapters"
-  | "moments"
-  | "group_chat"
   | "settings"
   | "theme"
   | "resources"
   | "characters"
-  | "resource_hub"
   | "worldbook_app"
   | "presets_app"
   | "regex_app"
   | "mcp_tools"
   | "cinema"
-  | "health_app"
-  | "couple_space";
+  | "health_app";
 
 // 桌面文件夹：以 folder: 前缀的 id 伪装成图标占一个格子参与拖拽/换页，
 // 内容（名字 + 成员图标）另存 DesktopFolderMap。文件夹不允许进 dock。
@@ -68,29 +52,10 @@ export const DOCK_DEFAULT: IconId[] = ["resources", "characters", "theme", "sett
 
 export const ICONS: Record<IconId, IconMeta> = {
   chat: { id: "chat", label: "消息", tone: "var(--c-icon-green)", placeholder: false },
-  diary: { id: "diary", label: "手记", tone: "var(--c-icon-violet)", placeholder: false },
-  music: { id: "music", label: "\u97F3\u4E50", tone: "var(--c-icon-coral)", placeholder: false },
-  reading: { id: "reading", label: "\u9605\u8BFB", tone: "var(--c-icon-amber)", placeholder: false },
-  cocreate: { id: "cocreate", label: "共创", tone: "var(--c-icon-cocreate, #c8b58a)", placeholder: false },
-  story: { id: "story", label: "\u5267\u60C5", tone: "var(--c-icon-story, #8b6f52)", placeholder: false },
-  game: { id: "game", label: "游戏", tone: "var(--c-icon-blue)", placeholder: false },
-  appmarket: { id: "appmarket", label: "应用市场", tone: "var(--c-icon-teal)", placeholder: false },
-  xiaohongshu: {
-    id: "xiaohongshu",
-    label: "\u5C0F\u7EA2\u4E66",
-    tone: "var(--c-icon-rose)",
-    placeholder: false
-  },
-  checkphone: { id: "checkphone", label: "查手机", tone: "var(--c-icon-slate)", placeholder: false },
-  vnmode: { id: "vnmode", label: "漫卷", tone: "var(--c-icon-rose)", placeholder: false },
-  shopping: { id: "shopping", label: "\u8D2D\u7269", tone: "var(--c-icon-amber)", placeholder: false },
-  calendar: { id: "calendar", label: "\u65E5\u5386", tone: "var(--c-icon-rose)", placeholder: true },
-  vnplay: { id: "vnplay", label: "漫卷播放", tone: "var(--c-icon-rose)", placeholder: true },
-  vnchapters: { id: "vnchapters", label: "章节", tone: "var(--c-icon-rose)", placeholder: true },
-  moments: { id: "moments", label: "\u670B\u53CB\u5708", tone: "var(--c-icon-lilac)", placeholder: false },
-  group_chat: { id: "group_chat", label: "\u7FA4\u804A", tone: "var(--c-icon-teal)", placeholder: false },
+  music: { id: "music", label: "音乐", tone: "var(--c-icon-coral)", placeholder: false },
+  calendar: { id: "calendar", label: "日历", tone: "var(--c-icon-rose)", placeholder: false },
   settings: { id: "settings", label: "设置", tone: "var(--c-icon-slate)", placeholder: false },
-  theme: { id: "theme", label: "外观", tone: "var(--c-icon-violet)", placeholder: true },
+  theme: { id: "theme", label: "外观", tone: "var(--c-icon-violet)", placeholder: false },
   resources: { id: "resources", label: "黑匣子", tone: "var(--c-icon-teal)", placeholder: false },
   characters: {
     id: "characters",
@@ -99,12 +64,10 @@ export const ICONS: Record<IconId, IconMeta> = {
     placeholder: false,
     path: "/characters"
   },
-  resource_hub: { id: "resource_hub", label: "资源集市", tone: "var(--c-icon-amber)", placeholder: false },
   worldbook_app: { id: "worldbook_app", label: "世界书", tone: "var(--c-icon-blue)", placeholder: false },
   presets_app: { id: "presets_app", label: "预设", tone: "var(--c-icon-amber)", placeholder: false },
   regex_app: { id: "regex_app", label: "正则", tone: "var(--c-icon-teal)", placeholder: false },
   mcp_tools: { id: "mcp_tools", label: "MCP 工具", tone: "var(--c-icon-violet)", placeholder: false },
   cinema: { id: "cinema", label: "放映厅", tone: "var(--c-icon-rose)", placeholder: false },
   health_app: { id: "health_app", label: "健康", tone: "var(--c-icon-rose)", placeholder: false },
-  couple_space: { id: "couple_space", label: "情侣空间", tone: "var(--c-icon-rose)", placeholder: false },
 };

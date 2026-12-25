@@ -1281,7 +1281,7 @@ function IconSkinPage({
                 ) : item.builtinId ? (
                   <IconGlyph id={item.builtinId} className="is-frame-glyph" />
                 ) : (
-                  <IconGlyph id="appmarket" className="is-frame-glyph" />
+                  <IconGlyph id="settings" className="is-frame-glyph" />
                 )}
                 {skinAssetId && (
                   <button className="ui-card-delete" onClick={e => handleDeleteClick(item.id, skinAssetId, e)}>×</button>

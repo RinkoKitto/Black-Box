@@ -67,12 +67,7 @@ const NJJ_TO_SAFEHOUSE_ICON_MAP: Record<string, DesktopIconId> = {
   health: "health_app",
   mcp: "mcp_tools",
   "character-roster": "characters",
-  shop: "shopping",
-  forum: "xiaohongshu",
-  "game-lobby": "game",
-  plugins: "appmarket",
   radio: "music",
-  "going-out": "story",
   settings: "settings",
 };
 
