@@ -3,7 +3,7 @@
 import {
     chatDb,
     initChatDb,
-    dbPutMessage, dbDeleteMessage, dbDeleteMessagesBySession, dbDeleteMessagesByIds,
+    dbPutMessage, dbPutCloudMessageAtomic, dbDeleteMessage, dbDeleteMessagesBySession, dbDeleteMessagesByIds,
     dbPutMessages, dbPutSession, dbPutSessions, dbPutContacts, dbDeleteSession,
     dbReplaceContacts, dbReplaceSessions, dbBulkPutMessages,
 } from "./chat-db";
@@ -1532,6 +1532,105 @@ export function pushChatMessage(msg: Omit<ChatMessage, "id" | "createdAt" | "sta
     emitChatPluginEvent("message.persisted", { message: newMsg });
 
     return newMsg;
+}
+
+/**
+ * Durable, idempotent persistence for Cloud proactive messages.
+ *
+ * Unlike `pushChatMessage` (which is synchronous + fire-and-forget), this function
+ * awaits a single atomic IndexedDB transaction writing both the message and its
+ * `cloudDelivered` receipt BEFORE mutating in-memory caches or dispatching UI events.
+ * If IndexedDB fails, nothing in memory is mutated and the error propagates so the
+ * caller skips ACK and retries on the next pull/reconnect.
+ */
+export async function persistCloudChatMessage(input: {
+    sessionId: string;
+    content: string;
+    createdAt?: string;
+    cloudMessageId: string;
+}): Promise<{ inserted: boolean; message?: ChatMessage }> {
+    const deterministicId = `cloud_${input.cloudMessageId}`;
+    let newMsg: ChatMessage = {
+        id: deterministicId,
+        sessionId: input.sessionId,
+        role: "assistant",
+        content: input.content,
+        createdAt: input.createdAt || new Date().toISOString(),
+        order: getNextMessageOrder(input.sessionId),
+        status: "sent",
+    };
+
+    const pluginResult = runChatPluginTransformSync("message.beforePersist", { message: newMsg });
+    if (pluginResult.message && typeof pluginResult.message === "object" && pluginResult.message.id === newMsg.id) {
+        newMsg = pluginResult.message;
+    }
+
+    const sessionForBlock = _sessionsCache.find(s => s.id === newMsg.sessionId);
+    if (sessionForBlock && !sessionForBlock.isGroup && sessionForBlock.isBlacklisted) {
+        newMsg.status = "rejected";
+    }
+
+    const preview = getChatMessagePreview(newMsg);
+    const sessIdx = _sessionsCache.findIndex(s => s.id === input.sessionId);
+    let candidateSession: ChatSession | undefined;
+    if (sessIdx !== -1 && isSessionPreviewCandidate(newMsg)) {
+        const current = _sessionsCache[sessIdx];
+        const shouldBumpUnread =
+            _activeChatSessionId !== newMsg.sessionId
+            || (typeof document !== "undefined" && document.visibilityState !== "visible");
+        candidateSession = {
+            ...current,
+            lastMessageId: newMsg.id,
+            lastMessagePreview: preview || current.lastMessagePreview,
+            updatedAt: newMsg.createdAt,
+            unreadCount: shouldBumpUnread
+                ? Math.max(0, current.unreadCount || 0) + 1
+                : current.unreadCount,
+        };
+    }
+
+    const { inserted } = await dbPutCloudMessageAtomic(newMsg, input.cloudMessageId, candidateSession);
+    if (!inserted) {
+        return {
+            inserted: false,
+            message: _messagesCache.find(m => m.id === deterministicId),
+        };
+    }
+
+    if (!_messagesCache.some(m => m.id === newMsg.id)) {
+        _messagesCache.push(newMsg);
+        touchMessages();
+    }
+    resolvePendingAvatarRecommendation(newMsg);
+
+    if (candidateSession) {
+        const liveIdx = _sessionsCache.findIndex(s => s.id === input.sessionId);
+        if (liveIdx !== -1) {
+            _sessionsCache[liveIdx] = candidateSession;
+        }
+    } else if (sessIdx === -1 && isSessionPreviewCandidate(newMsg)) {
+        const sessions = loadChatSessions();
+        const idx2 = sessions.findIndex(s => s.id === input.sessionId);
+        if (idx2 !== -1) {
+            sessions[idx2].lastMessageId = newMsg.id;
+            if (preview) sessions[idx2].lastMessagePreview = preview;
+            sessions[idx2].updatedAt = newMsg.createdAt;
+            if (
+                _activeChatSessionId !== newMsg.sessionId
+                || (typeof document !== "undefined" && document.visibilityState !== "visible")
+            ) {
+                sessions[idx2].unreadCount = Math.max(0, sessions[idx2].unreadCount || 0) + 1;
+            }
+            saveChatSessions(sessions);
+        }
+    }
+
+    if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(CHAT_MESSAGE_PUSHED_EVENT, { detail: { message: newMsg } }));
+    }
+    emitChatPluginEvent("message.persisted", { message: newMsg });
+
+    return { inserted: true, message: newMsg };
 }
 
 export function upsertImportedChatMessage(msg: ChatMessage): { message: ChatMessage; inserted: boolean } {

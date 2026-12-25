@@ -3,35 +3,14 @@
 import { useState } from "react";
 import { Bell, Cloud, RefreshCw, Play, CheckCircle2, UploadCloud } from "lucide-react";
 import { Input, Toggle } from "@/components/ui/form";
-import { kvGet, kvSet, registerKvMigration } from "@/lib/kv-db";
+import {
+    loadNotifyCloudConfig,
+    saveNotifyCloudConfig,
+    type NotifyCloudConfig,
+} from "@/lib/cloud-config";
 import { syncStateToCloud, testCloudHealth, triggerCloudTickOnce } from "@/lib/cloud-sync";
 
-const NOTIFY_CLOUD_KEY = "safehouse_notify_cloud_v1";
-registerKvMigration(NOTIFY_CLOUD_KEY);
-
-export type NotifyCloudConfig = {
-    browserNotifyEnabled: boolean;
-    relayUrl: string;
-    relayToken: string;
-    syncEnabled: boolean;
-};
-
-const DEFAULT_CFG: NotifyCloudConfig = {
-    browserNotifyEnabled: false,
-    relayUrl: "",
-    relayToken: "",
-    syncEnabled: false,
-};
-
-export function loadNotifyCloudConfig(): NotifyCloudConfig {
-    const raw = kvGet(NOTIFY_CLOUD_KEY);
-    if (!raw) return DEFAULT_CFG;
-    try {
-        return { ...DEFAULT_CFG, ...(JSON.parse(raw) as Partial<NotifyCloudConfig>) };
-    } catch {
-        return DEFAULT_CFG;
-    }
-}
+export { loadNotifyCloudConfig, type NotifyCloudConfig };
 
 export function NotificationCloudSettings({ onNotice }: { onNotice?: (msg: string) => void }) {
     const [cfg, setCfg] = useState<NotifyCloudConfig>(() => loadNotifyCloudConfig());
@@ -40,7 +19,7 @@ export function NotificationCloudSettings({ onNotice }: { onNotice?: (msg: strin
 
     const save = (next: NotifyCloudConfig, msg?: string) => {
         setCfg(next);
-        kvSet(NOTIFY_CLOUD_KEY, JSON.stringify(next));
+        saveNotifyCloudConfig(next);
         if (msg) onNotice?.(msg);
     };
 

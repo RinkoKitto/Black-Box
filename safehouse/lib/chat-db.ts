@@ -8,10 +8,18 @@ import type { ChatMessage, ChatSession, ChatContact } from "./chat-storage";
 
 // ── Database Schema ──────────────────────────────
 
+export type CloudDeliveredRecord = {
+    id: string;
+    messageId: string;
+    sessionId: string;
+    deliveredAt: number;
+};
+
 class ChatDatabase extends Dexie {
     messages!: Dexie.Table<ChatMessage, string>;
     sessions!: Dexie.Table<ChatSession, string>;
     contacts!: Dexie.Table<ChatContact, string>;
+    cloudDelivered!: Dexie.Table<CloudDeliveredRecord, string>;
 
     constructor() {
         super("AiPhoneChatDB");
@@ -19,6 +27,12 @@ class ChatDatabase extends Dexie {
             messages: "id, sessionId, createdAt",
             sessions: "id, contactId",
             contacts: "id, characterId",
+        });
+        this.version(2).stores({
+            messages: "id, sessionId, createdAt",
+            sessions: "id, contactId",
+            contacts: "id, characterId",
+            cloudDelivered: "id, sessionId, deliveredAt",
         });
     }
 }
@@ -184,6 +198,50 @@ function safeParse<T>(raw: string | null): T[] {
 
 export function dbPutMessage(msg: ChatMessage): void {
     trackWrite(chatDb.messages.put(msg)).catch(err => console.warn("[ChatDB] put message failed:", err));
+}
+
+/**
+ * Atomically persist an incoming cloud message together with its delivery receipt
+ * (and optional updated session preview) in a single IndexedDB read-write transaction.
+ *
+ * - Rejects if IndexedDB fails so callers will NOT ACK the server or notify the user.
+ * - Returns `{ inserted: false }` if the cloudId or deterministic messageId already exists,
+ *   guaranteeing idempotent redelivery without duplicating chat messages.
+ */
+export async function dbPutCloudMessageAtomic(
+    msg: ChatMessage,
+    cloudId: string,
+    sessionToUpdate?: ChatSession,
+): Promise<{ inserted: boolean }> {
+    return trackWrite(
+        chatDb.transaction("rw", chatDb.messages, chatDb.cloudDelivered, chatDb.sessions, async () => {
+            const existingDelivered = await chatDb.cloudDelivered.get(cloudId);
+            if (existingDelivered) {
+                return { inserted: false };
+            }
+            const existingMsg = await chatDb.messages.get(msg.id);
+            if (existingMsg) {
+                await chatDb.cloudDelivered.put({
+                    id: cloudId,
+                    messageId: existingMsg.id,
+                    sessionId: existingMsg.sessionId,
+                    deliveredAt: Date.now(),
+                });
+                return { inserted: false };
+            }
+            await chatDb.messages.put(msg);
+            await chatDb.cloudDelivered.put({
+                id: cloudId,
+                messageId: msg.id,
+                sessionId: msg.sessionId,
+                deliveredAt: Date.now(),
+            });
+            if (sessionToUpdate) {
+                await chatDb.sessions.put(sessionToUpdate);
+            }
+            return { inserted: true };
+        }),
+    );
 }
 
 export function dbPutMessages(msgs: ChatMessage[]): void {
