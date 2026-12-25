@@ -10,6 +10,7 @@ import { simpleLLMCall } from "../api-helpers";
 import { loadApiConfigs, resolveAuxiliaryApiConfig } from "../settings-storage";
 import { kvGet, kvSet, registerDynamicPrefix } from "../kv-db";
 import type { MemoryEntry } from "../memory-types";
+import { getActiveDeepMoods, releaseDeepMoodsToArchive } from "@/features/chat-settings/mood-engine";
 import { createPalaceMemory, editPalaceMemory, setPalaceStatus } from "./store";
 import {
     isPalaceLocked,
@@ -53,6 +54,13 @@ export type ProposedMemoryUpdate = {
     selected: boolean;
 };
 
+export type ProposedMoodRelease = {
+    moodId: string;
+    label: string;
+    reason: string;
+    selected: boolean;
+};
+
 export type OrganizeProposal = {
     characterId: string;
     turnCount: number;
@@ -60,6 +68,7 @@ export type OrganizeProposal = {
     latestMessageIso: string | null;
     newMemories: ProposedNewMemory[];
     updates: ProposedMemoryUpdate[];
+    moodReleases?: ProposedMoodRelease[];
     rawWarning?: string;
 };
 
@@ -71,8 +80,9 @@ const FIRST_PERSON_SYSTEM_PROMPT = [
     "3. 每条记忆必须附带至少一个真实存在于输入中的 source_message_ids（字符串数组），严禁编造 ID。",
     "4. layer 只能从 event / fact / relationship / growth / persona 中选一项。",
     "5. 若新对话是某条已有记忆的延续或完结，放到 updates 中填写对应的 memory_id；若约定已明确完成或事项已彻底结束，可将 status 设为 finished_cold。",
-    "6. 仅输出严格 JSON，不要附加任何解释或 Markdown 代码块：",
-    '{"memories":[{"content":"...","layer":"event","status":"active","source_message_ids":["msg_1"]}],"updates":[{"memory_id":"mem_1","content":"...","status":"active","source_message_ids":["msg_2"]}]}',
+    "6. 若输入中提供了【当前深层心情】，只有当新对话明确表明你已经转换心情或释怀时，才将该心情的 id 放入 mood_releases 并写一句简短理由；如果依然在意就不要放。",
+    "7. 仅输出严格 JSON，不要附加任何解释或 Markdown 代码块：",
+    '{"memories":[{"content":"...","layer":"event","status":"active","source_message_ids":["msg_1"]}],"updates":[{"memory_id":"mem_1","content":"...","status":"active","source_message_ids":["msg_2"]}],"mood_releases":[{"mood_id":"mood_1","reason":"聊完后心里松快了不少"}]}',
 ].join("\n");
 
 function parseIsoMs(iso?: string): number {
@@ -225,11 +235,21 @@ export async function proposeFirstPersonOrganize(params: {
             .map(e => `- [id=${e.id} | layer=${palaceLayerOf(e)} | status=${palaceStatusOf(e)}] ${e.content}`)
             .join("\n");
 
+    const deepMoods = getActiveDeepMoods(params.characterId);
+    const deepMoodsBlock = deepMoods.length > 0
+        ? [
+            "",
+            "【当前深层心情（若新对话里已经转换心情/释怀，可在 mood_releases 中建议移出）】",
+            ...deepMoods.map(m => `- [mood_id=${m.id}] ${m.label}`),
+        ].join("\n")
+        : "";
+
     const userPrompt = [
         `角色名：${params.characterName}`,
         "",
         "【已有记忆（仅供判断是否延续或完结）】",
         existingText,
+        deepMoodsBlock,
         "",
         "【本次新增对话（已按 3 分钟连发聚合）】",
         turnsText,
@@ -292,6 +312,22 @@ export async function proposeFirstPersonOrganize(params: {
         });
     }
 
+    const rawMoodReleases = Array.isArray(parsed.mood_releases) ? parsed.mood_releases : [];
+    const deepMoodMap = new Map(deepMoods.map(m => [m.id, m]));
+    const moodReleases: ProposedMoodRelease[] = [];
+    for (const raw of rawMoodReleases) {
+        const item = raw as Record<string, unknown>;
+        const moodId = typeof item?.mood_id === "string" ? item.mood_id.trim() : "";
+        const targetMood = deepMoodMap.get(moodId);
+        if (!targetMood) continue;
+        moodReleases.push({
+            moodId: targetMood.id,
+            label: targetMood.label,
+            reason: typeof item?.reason === "string" && item.reason.trim() ? item.reason.trim() : "已转换心情",
+            selected: true,
+        });
+    }
+
     return {
         characterId: params.characterId,
         turnCount: turns.length,
@@ -299,6 +335,7 @@ export async function proposeFirstPersonOrganize(params: {
         latestMessageIso,
         newMemories,
         updates,
+        moodReleases,
     };
 }
 
@@ -308,7 +345,7 @@ export async function proposeFirstPersonOrganize(params: {
 export async function applyOrganizeProposal(
     proposal: OrganizeProposal,
     existingEntries: MemoryEntry[],
-): Promise<{ created: number; updated: number; skippedLocked: number }> {
+): Promise<{ created: number; updated: number; skippedLocked: number; releasedMoods: number }> {
     let created = 0;
     let updated = 0;
     let skippedLocked = 0;
@@ -349,9 +386,14 @@ export async function applyOrganizeProposal(
         updated += 1;
     }
 
+    const selectedMoodIds = (proposal.moodReleases || [])
+        .filter(m => m.selected)
+        .map(m => m.moodId);
+    const releasedMoods = releaseDeepMoodsToArchive(proposal.characterId, selectedMoodIds);
+
     if (proposal.latestMessageIso) {
         setOrganizerCursor(proposal.characterId, proposal.latestMessageIso);
     }
 
-    return { created, updated, skippedLocked };
+    return { created, updated, skippedLocked, releasedMoods };
 }

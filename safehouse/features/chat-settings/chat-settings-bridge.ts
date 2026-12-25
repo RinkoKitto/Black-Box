@@ -3,6 +3,7 @@
 import { registerPromptContributor } from "@/lib/core/prompt-pipeline";
 import { pushChatMessage } from "@/lib/chat-storage";
 import { loadChatSettings, saveChatSettings } from "./store";
+import { ensureMoodEngineRegistered } from "./mood-engine";
 
 let bridgeRegistered = false;
 
@@ -39,6 +40,7 @@ export function estimateMessagesTokens(messages: Array<{ content?: unknown }>): 
 }
 
 export function ensureChatSettingsBridgeRegistered(): void {
+    ensureMoodEngineRegistered();
     if (bridgeRegistered) return;
     bridgeRegistered = true;
 
@@ -60,10 +62,19 @@ export function ensureChatSettingsBridgeRegistered(): void {
             if (settings.allowCharEditUserNickname) {
                 lines.push(`如果聊天中你自然决定给用户换一个新称呼/爱称，可在回复末尾附带隐藏标记 [NICKNAME]新称呼[/NICKNAME]，系统会自动更新并弹出简洁提示。`);
             }
-            if (settings.userPerceivedRelation.trim() || settings.charPerceivedRelation.trim()) {
-                lines.push(
-                    `关系设定：用户认为你们是「${settings.userPerceivedRelation || "未定"}」，你认为你们是「${settings.charPerceivedRelation || settings.userPerceivedRelation || "未定"}」。`
-                );
+
+            if (settings.minSentencesEnabled || settings.maxSentencesEnabled) {
+                const rawMin = settings.minSentencesEnabled ? Math.max(1, Math.round(settings.minSentences)) : null;
+                const rawMax = settings.maxSentencesEnabled ? Math.max(1, Math.round(settings.maxSentences)) : null;
+                const minCount = rawMin !== null && rawMax !== null ? Math.min(rawMin, rawMax) : rawMin;
+                const maxCount = rawMin !== null && rawMax !== null ? Math.max(rawMin, rawMax) : rawMax;
+                if (minCount !== null && maxCount !== null) {
+                    lines.push(`回复句数要求：请用自然聊天的短句分段发送（每条气泡用空行或换行隔开），本轮回复控制在 ${minCount} 到 ${maxCount} 句之间。`);
+                } else if (minCount !== null) {
+                    lines.push(`回复句数要求：请用自然聊天的短句分段发送（每条气泡用空行或换行隔开），本轮回复至少 ${minCount} 句。`);
+                } else if (maxCount !== null) {
+                    lines.push(`回复句数要求：保持精炼，本轮回复最多不超过 ${maxCount} 句（每条气泡用空行或换行隔开）。`);
+                }
             }
 
             if (lines.length === 0) return null;
@@ -103,4 +114,21 @@ export function extractAndApplyNicknameTag(
         }
     }
     return text.replace(regex, "").trim();
+}
+
+/** 根据「输出设定 → 自定义打字速度」计算下一条气泡的停顿毫秒数（关闭时回退默认 800ms） */
+export function computeTypingDelayMs(characterId: string, text: string): number {
+    if (!characterId) return 800;
+    const settings = loadChatSettings(characterId);
+    if (!settings.customTypingSpeed) return 800;
+
+    const charCount = Math.max(1, (text || "").trim().length);
+    const secPerChar = Math.max(0.03, Math.min(2, settings.secPerChar || 0.15));
+    const msgIntervalSec = Math.max(0.1, Math.min(10, settings.msgIntervalSec || 1.4));
+    const maxWaitSec = Math.max(1, Math.min(60, settings.maxWaitSec || 12));
+
+    // 轻微自然节奏波动（0.82 ~ 1.18），避免机械等距
+    const jitter = 0.82 + Math.random() * 0.36;
+    const sec = Math.min(maxWaitSec, (charCount * secPerChar + msgIntervalSec) * jitter);
+    return Math.max(200, Math.round(sec * 1000));
 }

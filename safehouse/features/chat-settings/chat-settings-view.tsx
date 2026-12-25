@@ -81,14 +81,17 @@ const SECTION_METAS: Record<ChatSettingsSectionId, SectionMeta> = {
         id: "mood",
         title: "心情系统",
         keywords: "心情 情绪 演技 还没解决 待办",
-        getSubtitle: (d) => d.mood.currentMoodText || `${d.mood.entries.length} 条情绪余温`,
+        getSubtitle: (d) =>
+            d.mood.entries.length > 0
+                ? `${d.mood.entries[0].label}${d.mood.entries.length > 1 ? ` 等 ${d.mood.entries.length} 条` : ""}`
+                : "平静 · 按需记录",
         getQuickToggle: (d) => d.mood.enabled,
         setQuickToggle: (d, v) => ({ mood: { ...d.mood, enabled: v } }),
     },
     output: { id: "output", title: "输出设定", keywords: "句数 打字 速度 一次发出" },
     memory: { id: "memory", title: "记忆卡片（黑匣子）", keywords: "记忆 黑匣子 宫殿", badge: "黑匣子" },
     worldbook: { id: "worldbook", title: "世界书与自定义供稿", keywords: "世界书 自定义 app 供稿" },
-    call: { id: "call", title: "电话设置", keywords: "电话 语音通话 视频通话", badge: "入口" },
+    call: { id: "call", title: "电话设置", keywords: "电话 语音通话 视频通话 沉默 挂断" },
     vision: { id: "vision", title: "视觉能力 (Vision)", keywords: "图片 质量 识图 头像" },
     scenario: { id: "scenario", title: "场景与玩法 (Scenario)", keywords: "文件 动作 npc 线下 延迟 回复 名片 潜台词 特效 拍一拍" },
     autonomy: { id: "autonomy", title: "角色自主行为", keywords: "日程 emoji 分享歌 键盘 反复删除 社交模拟" },

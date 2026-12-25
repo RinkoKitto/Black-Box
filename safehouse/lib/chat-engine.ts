@@ -89,6 +89,8 @@ import { getActiveAppTags } from "./content-tag-utils";
 import { collectAppChatMacros } from "./core/app-chat-context";
 import { emitAppEvent } from "@/lib/core/event-bus";
 import { ensureChatSettingsBridgeRegistered, estimateMessagesTokens, extractAndApplyNicknameTag } from "@/features/chat-settings/chat-settings-bridge";
+import { processMoodAfterReply } from "@/features/chat-settings/mood-engine";
+import { ensureMessageActionsBridgeRegistered, extractAndApplyAiFavoriteTag, filterHiddenMessagesForAI } from "@/features/message-actions/store";
 import { ensureRosterRelationsBridgeRegistered } from "@/components/character/roster-relations-store";
 import { buildCalendarScheduleMarker, clockForCalendarOwner, getCurrentCalendarScheduleForPrompt } from "./calendar-storage";
 import { formatPresenceForPrompt, resolveCharacterPresence } from "./presence-engine";
@@ -1795,6 +1797,7 @@ export async function buildChatPromptMessages(
     const config = apiConfigs.find(c => c.id === activeSlot.apiConfigId);
     if (!config) throw new ChatEngineError(`API Configuration not found for ${character.name}.`);
     ensureChatSettingsBridgeRegistered();
+    ensureMessageActionsBridgeRegistered();
     ensureRosterRelationsBridgeRegistered();
 
     const presets = loadPresets();
@@ -1819,9 +1822,10 @@ export async function buildChatPromptMessages(
 
     const userIdentity = resolveUserIdentity(character.id, resolvedAppId);
     const attachedImages = config.enableImageRecognition === true ? options?.attachedImages : undefined;
+    const visibleHistory = filterHiddenMessagesForAI(history);
     const historyForPrompt: ChatMessage[] = attachedImages?.length
         ? [
-            ...history,
+            ...visibleHistory,
             ...attachedImages.map((imageUrl, index): ChatMessage => ({
                 id: `video-frame-${Date.now()}-${index}`,
                 sessionId: session.id,
@@ -1834,7 +1838,7 @@ export async function buildChatPromptMessages(
                 mediaData: { label: "视频通话当前画面" },
             })),
         ]
-        : history;
+        : visibleHistory;
 
     // 复读折叠：历史里同一句话被反复发过时只留最早的一条——否则模型会把
     // "我上一句就是这个"当成续写锚点，越滚越复读（存储↔提示词自我强化回路）。
@@ -2222,7 +2226,7 @@ async function generateNativeChatCompletion(
 
         const { cleanText: rawActionStrip, actions } = parseActionTags(result.content);
         const afterActionStrip = !session.isGroup
-            ? extractAndApplyNicknameTag(character.id, session.id, character.name, rawActionStrip)
+            ? extractAndApplyAiFavoriteTag(character.id, session.id, character.name, processMoodAfterReply(character.id, extractAndApplyNicknameTag(character.id, session.id, character.name, rawActionStrip)))
             : rawActionStrip;
         if (actions.length > 0) {
             throwIfAborted(options?.signal);
@@ -2473,7 +2477,7 @@ async function generateChatCompletionCore(
         // Parse actions (朋友圈 etc) — strip from display text but keep tool tags
         const { cleanText: rawActionStrip, actions } = parseActionTags(filteredOutput);
         const afterActionStrip = !session.isGroup
-            ? extractAndApplyNicknameTag(character.id, session.id, character.name, rawActionStrip)
+            ? extractAndApplyAiFavoriteTag(character.id, session.id, character.name, processMoodAfterReply(character.id, extractAndApplyNicknameTag(character.id, session.id, character.name, rawActionStrip)))
             : rawActionStrip;
         if (actions.length > 0) {
             throwIfAborted(options?.signal);

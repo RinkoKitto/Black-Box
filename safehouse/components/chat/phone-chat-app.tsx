@@ -5,7 +5,8 @@ import { ChatMessageList } from "./chat-message-list";
 import { ChatContactsList } from "./chat-contacts-list";
 import { ChatRoom } from "./chat-room";
 import { UserProfilePanel } from "./user-profile-panel";
-import { MessageCircle, Users, Aperture, UserRound } from "lucide-react";
+import { MessageCircle, Users, Aperture, UserRound, Star } from "lucide-react";
+import { FavoritesTab } from "@/features/message-actions/favorites-tab";
 import { ChatSession, loadChatSessions, pushChatMessage, hydrateChatStorage, markChatSessionRead, setActiveChatSessionId } from "@/lib/chat-storage";
 import { loadCharacters } from "@/lib/character-storage";
 import { SessionCustomCSS } from "@/components/ui/session-custom-css";
@@ -15,7 +16,7 @@ import { CHAT_OPEN_SESSION_EVENT, CHAT_OPEN_ADD_CONTACT_EVENT } from "@/lib/chat
 import { CHAT_SESSIONS_MERGED_EVENT, type ChatSessionsMergedDetail } from "@/lib/chat-session-merge";
 import "@/styles/chat.css";
 
-type TabKey = "messages" | "contacts" | "feeds" | "me";
+type TabKey = "messages" | "contacts" | "favorites" | "feeds" | "me";
 
 export type PhoneChatAppProps = {
     onClose: () => void;
@@ -262,6 +263,7 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
                         }}
                     />
                 )}
+                {activeTab === "favorites" && <FavoritesTab onCloseApp={onClose} />}
                 {activeTab === "feeds" && <div style={{ padding: 24, textAlign: "center", opacity: 0.6 }}>朋友圈模块已移除，等待后续以通用底座重构。</div>}
                 {activeTab === "me" && <UserProfilePanel onClose={() => setActiveTab("messages")} />}
             </div>
@@ -281,6 +283,13 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
                 >
                     <UsersIcon active={activeTab === "contacts"} />
                     <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", color: activeTab === "contacts" ? undefined : "var(--c-text)" }}>联系人</span>
+                </button>
+                <button
+                    className={`chat-tab ${activeTab === "favorites" ? "chat-tab-active" : ""}`}
+                    onClick={() => setActiveTab("favorites")}
+                >
+                    <Star fill="none" stroke="currentColor" strokeWidth={activeTab === "favorites" ? 1.8 : 1.7} size={20} style={{ transform: activeTab === "favorites" ? "scale(1.1)" : "scale(1)", transition: "all 0.4s cubic-bezier(0.34, 1.56, 0.64, 1)" }} />
+                    <span style={{ fontSize: "calc(10px*var(--app-text-scale,1))", color: activeTab === "favorites" ? undefined : "var(--c-text)" }}>收藏</span>
                 </button>
                 <button
                     className={`chat-tab ${activeTab === "feeds" ? "chat-tab-active" : ""}`}

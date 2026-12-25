@@ -27,8 +27,6 @@ export function createDefaultMoodConfig(): MoodSystemConfig {
         enabled: true,
         decaySpeed: "standard",
         maxActive: 0,
-        lastScene: "",
-        currentMoodText: "",
         entries: [],
         unresolved: [],
         archive: [],
@@ -66,7 +64,6 @@ export function createDefaultChatSettings(): SafehouseChatSettingsData {
         minSentences: 2,
         maxSentencesEnabled: false,
         maxSentences: 6,
-        sendAllAtOnce: false,
         customTypingSpeed: false,
         secPerChar: 0.15,
         msgIntervalSec: 1.4,
@@ -76,7 +73,8 @@ export function createDefaultChatSettings(): SafehouseChatSettingsData {
 
         callEnabled: true,
         callTtsEnabled: true,
-        preventAiHangup: true,
+        allowAiHangup: true,
+        callSilenceMode: "random",
 
         imageQuality: "auto",
         saveVisionSummary: true,

@@ -209,6 +209,7 @@ export function MemoryPalacePanel({
             const parts = [];
             if (result.created > 0) parts.push(`新增 ${result.created} 条`);
             if (result.updated > 0) parts.push(`更新 ${result.updated} 条`);
+            if (result.releasedMoods > 0) parts.push(`释怀深层心情 ${result.releasedMoods} 条`);
             if (result.skippedLocked > 0) parts.push(`锁定拦截 ${result.skippedLocked} 条`);
             onNotify?.(parts.length > 0 ? `已入库：${parts.join("，")}` : "未勾选条目，已推进整理断点");
         } catch (err) {
@@ -517,7 +518,7 @@ export function MemoryPalacePanel({
                         </div>
                     ) : (
                         <>
-                            {proposal.newMemories.length === 0 && proposal.updates.length === 0 && (
+                            {proposal.newMemories.length === 0 && proposal.updates.length === 0 && (proposal.moodReleases?.length || 0) === 0 && (
                                 <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
                                     本轮对话没有提取出必须长期记住的新内容（遵守“无新事则留空”原则）。
                                 </div>
@@ -587,6 +588,39 @@ export function MemoryPalacePanel({
                                         </div>
                                         <div style={{ fontSize: 11.5, color: "var(--text-secondary)", textDecoration: "line-through" }}>{upd.previousContent}</div>
                                         <div style={{ color: "var(--text-primary)", whiteSpace: "pre-wrap", marginTop: 2 }}>{upd.nextContent}</div>
+                                    </div>
+                                </label>
+                            ))}
+
+                            {(proposal.moodReleases || []).map(mr => (
+                                <label
+                                    key={mr.moodId}
+                                    style={{
+                                        display: "flex",
+                                        gap: 8,
+                                        alignItems: "flex-start",
+                                        padding: 8,
+                                        borderRadius: 10,
+                                        background: "rgba(244, 63, 94, 0.06)",
+                                        fontSize: 12.5,
+                                        cursor: "pointer",
+                                    }}
+                                >
+                                    <input
+                                        type="checkbox"
+                                        checked={mr.selected}
+                                        onChange={e => setProposal(prev => prev ? {
+                                            ...prev,
+                                            moodReleases: (prev.moodReleases || []).map(x => x.moodId === mr.moodId ? { ...x, selected: e.target.checked } : x),
+                                        } : null)}
+                                        style={{ marginTop: 3 }}
+                                    />
+                                    <div style={{ flex: 1 }}>
+                                        <div style={{ fontSize: 11, color: "#be123c", marginBottom: 2 }}>
+                                            [深层心情转换 · 移入归档]
+                                        </div>
+                                        <div style={{ color: "var(--text-primary)", fontWeight: 500 }}>放下「{mr.label}」</div>
+                                        <div style={{ fontSize: 11.5, color: "var(--text-secondary)", marginTop: 2 }}>{mr.reason}</div>
                                     </div>
                                 </label>
                             ))}

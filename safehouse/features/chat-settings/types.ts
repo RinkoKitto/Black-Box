@@ -67,8 +67,6 @@ export type MoodSystemConfig = {
     enabled: boolean;
     decaySpeed: MoodDecaySpeed;
     maxActive: number;
-    lastScene: string;
-    currentMoodText: string;
     entries: MoodEntry[];
     unresolved: UnresolvedItem[];
     archive: MoodEntry[];
@@ -135,7 +133,6 @@ export type SafehouseChatSettingsData = {
     minSentences: number;
     maxSentencesEnabled: boolean;
     maxSentences: number;
-    sendAllAtOnce: boolean;
     customTypingSpeed: boolean;
     secPerChar: number;
     msgIntervalSec: number;
@@ -144,10 +141,11 @@ export type SafehouseChatSettingsData = {
     // 5. 世界书与自定义 App 供稿
     customAppFeedEnabled: boolean;
 
-    // 6. 电话设置（精简入口）
+    // 6. 电话设置
     callEnabled: boolean;
     callTtsEnabled: boolean;
-    preventAiHangup: boolean;
+    allowAiHangup: boolean;
+    callSilenceMode: "off" | "30s" | "1m" | "2m" | "5m" | "10m" | "random";
 
     // 7. 视觉能力
     imageQuality: "auto" | "low" | "high";

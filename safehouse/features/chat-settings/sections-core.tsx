@@ -3,8 +3,9 @@
 // features/chat-settings/sections-core.tsx — 聊天设定核心分组接口（进阶控制、心情系统、输出、黑匣子记忆、世界书、电话入口、视觉）
 
 import { useEffect, useState } from "react";
-import { Eye, EyeOff, Plus, Trash2, CheckCircle2, Circle, RotateCcw, ChevronDown, ChevronRight } from "lucide-react";
+import { Eye, EyeOff, Plus, Trash2, CheckCircle2, Circle, RotateCcw } from "lucide-react";
 import type { MoodDecaySpeed, MoodDepth, SafehouseChatSettingsData } from "./types";
+import { CALL_SILENCE_OPTIONS } from "@/features/phone-call/types";
 import { createDefaultMoodConfig } from "./store";
 import { loadApiConfigs, loadPresets, loadWorldBooks } from "@/lib/settings-storage";
 import { getMemoryCount } from "@/lib/memory-storage";
@@ -192,9 +193,8 @@ export function AdvancedSection({ data, onChange }: SectionProps) {
 export function MoodSection({ data, onChange }: SectionProps) {
     const mood = data.mood;
     const [newMoodLabel, setNewMoodLabel] = useState("");
-    const [newMoodDepth, setNewMoodDepth] = useState<MoodDepth>("medium");
+    const [newMoodDepth, setNewMoodDepth] = useState<MoodDepth>("shallow");
     const [newTodoText, setNewTodoText] = useState("");
-    const [showArchive, setShowArchive] = useState(false);
 
     const updateMood = (patch: Partial<typeof mood>) => onChange({ mood: { ...mood, ...patch } });
 
@@ -238,7 +238,7 @@ export function MoodSection({ data, onChange }: SectionProps) {
     ];
     const depthBadge: Record<MoodDepth, { label: string; cls: string }> = {
         shallow: { label: "浅", cls: "border-sky-300 text-sky-600 bg-sky-50" },
-        medium: { label: "中", cls: "border-amber-300 text-amber-700 bg-amber-50" },
+        medium: { label: "浅", cls: "border-sky-300 text-sky-600 bg-sky-50" },
         deep: { label: "深", cls: "border-rose-300 text-rose-700 bg-rose-50" },
     };
 
@@ -246,8 +246,7 @@ export function MoodSection({ data, onChange }: SectionProps) {
         <>
             <SettingSwitchRow
                 label="开启心情系统"
-                desc="每回合顺带记录当下心情与余温，按浅/中/深自然减淡（不额外多调 API）"
-                badge="待接入引擎"
+                desc="按需记录：浅层随聊天自然减淡，深层留在心底、在黑匣子整理记忆时顺带审视是否转换"
                 checked={mood.enabled}
                 onChange={(v) => updateMood({ enabled: v })}
             />
@@ -270,7 +269,7 @@ export function MoodSection({ data, onChange }: SectionProps) {
                     </div>
 
                     <div>
-                        <div className="text-[12px] text-slate-500 mb-1.5">情绪消散快慢</div>
+                        <div className="text-[12px] text-slate-500 mb-1.5">浅层情绪消散快慢</div>
                         <div className="grid grid-cols-4 gap-1.5">
                             {decayOptions.map((opt) => (
                                 <button
@@ -286,29 +285,6 @@ export function MoodSection({ data, onChange }: SectionProps) {
                     </div>
 
                     <div className="space-y-2 pt-1 border-t border-slate-100">
-                        <div>
-                            <label className="text-[11.5px] text-slate-400">上一轮场景</label>
-                            <input
-                                type="text"
-                                value={mood.lastScene}
-                                onChange={(e) => updateMood({ lastScene: e.target.value })}
-                                placeholder="例如：深夜催睡"
-                                className="w-full mt-0.5 text-[12.5px] bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-1.5 text-slate-800"
-                            />
-                        </div>
-                        <div>
-                            <label className="text-[11.5px] text-slate-400">当前情绪基调</label>
-                            <textarea
-                                rows={2}
-                                value={mood.currentMoodText}
-                                onChange={(e) => updateMood({ currentMoodText: e.target.value })}
-                                placeholder="TA 当下的实时心情"
-                                className="w-full mt-0.5 text-[12.5px] bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-1.5 text-slate-800 resize-none"
-                            />
-                        </div>
-                    </div>
-
-                    <div className="space-y-2">
                         <div className="text-[12px] font-medium text-slate-600">当前持续情绪</div>
                         {mood.entries.map((item) => (
                             <div key={item.id} className="bg-slate-50/90 rounded-xl px-3 py-2">
@@ -319,19 +295,20 @@ export function MoodSection({ data, onChange }: SectionProps) {
                                         </span>
                                         <span className="text-[12.5px] text-slate-700 truncate">{item.label}</span>
                                     </div>
-                                    <button type="button" onClick={() => updateMood({ entries: mood.entries.filter((e) => e.id !== item.id) })} className="text-slate-300 hover:text-rose-500">
+                                    <button type="button" onClick={() => updateMood({ entries: mood.entries.filter((e) => e.id !== item.id) })} className="text-slate-300 hover:text-rose-500 shrink-0">
                                         <Trash2 className="w-3.5 h-3.5" />
                                     </button>
                                 </div>
-                                <div className="mt-1.5 h-1 bg-slate-200/80 rounded-full overflow-hidden">
-                                    <div className="h-full bg-[#576b95] rounded-full" style={{ width: `${Math.max(5, Math.min(100, item.strength))}%` }} />
-                                </div>
+                                {item.depth !== "deep" && (
+                                    <div className="mt-1.5 h-1 bg-slate-200/80 rounded-full overflow-hidden">
+                                        <div className="h-full bg-[#576b95] rounded-full" style={{ width: `${Math.max(5, Math.min(100, item.strength))}%` }} />
+                                    </div>
+                                )}
                             </div>
                         ))}
                         <div className="flex items-center gap-1.5">
-                            <select value={newMoodDepth} onChange={(e) => setNewMoodDepth(e.target.value as MoodDepth)} className="text-[12px] bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5">
+                            <select value={newMoodDepth === "deep" ? "deep" : "shallow"} onChange={(e) => setNewMoodDepth(e.target.value as MoodDepth)} className="text-[12px] bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5">
                                 <option value="shallow">浅</option>
-                                <option value="medium">中</option>
                                 <option value="deep">深</option>
                             </select>
                             <input
@@ -378,11 +355,7 @@ export function MoodSection({ data, onChange }: SectionProps) {
                         </div>
                     </div>
 
-                    <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                        <button type="button" onClick={() => setShowArchive((s) => !s)} className="flex items-center gap-1 text-[12px] text-slate-500">
-                            {showArchive ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                            情绪存档 ({mood.archive.length})
-                        </button>
+                    <div className="flex items-center justify-end pt-2 border-t border-slate-100">
                         <button
                             type="button"
                             onClick={() => updateMood({ ...createDefaultMoodConfig(), enabled: mood.enabled, decaySpeed: mood.decaySpeed, maxActive: mood.maxActive })}
@@ -412,21 +385,16 @@ export function OutputSection({ data, onChange }: SectionProps) {
             {data.maxSentencesEnabled && (
                 <SettingSliderRow label="最多句数" value={data.maxSentences} min={1} max={20} step={1} displayValue={`${data.maxSentences} 句`} onChange={(v) => onChange({ maxSentences: v })} />
             )}
-            <SettingSwitchRow label="消息一次全部发出" desc="关闭则逐条停顿打字" checked={data.sendAllAtOnce} onChange={(v) => onChange({ sendAllAtOnce: v })} />
-            {!data.sendAllAtOnce && (
-                <>
-                    <SettingSwitchRow label="自定义打字速度" checked={data.customTypingSpeed} onChange={(v) => onChange({ customTypingSpeed: v })} />
-                    {data.customTypingSpeed && (
-                        <div className="bg-slate-50/70 divide-y divide-slate-100">
-                            <SettingSliderRow label="每个字" value={data.secPerChar} min={0.03} max={1.2} step={0.01} displayValue={`${data.secPerChar.toFixed(2)} 秒`} onChange={(v) => onChange({ secPerChar: v })} />
-                            <SettingSliderRow label="消息间隔" value={data.msgIntervalSec} min={0.2} max={6} step={0.1} displayValue={`${data.msgIntervalSec.toFixed(1)} 秒`} onChange={(v) => onChange({ msgIntervalSec: v })} />
-                            <SettingSliderRow label="单条最长等待" value={data.maxWaitSec} min={2} max={30} step={1} displayValue={`${data.maxWaitSec} 秒`} onChange={(v) => onChange({ maxWaitSec: v })} />
-                            <div className="px-4 py-2.5 text-[11.5px] text-slate-400">
-                                例：10 字消息约等 —— 脱口而出 {fastEx}s · 普通 {normEx}s · 犹豫 {hesiEx}s
-                            </div>
-                        </div>
-                    )}
-                </>
+            <SettingSwitchRow label="自定义打字速度" desc="按字数与间隔模拟真实停顿打字" checked={data.customTypingSpeed} onChange={(v) => onChange({ customTypingSpeed: v })} />
+            {data.customTypingSpeed && (
+                <div className="bg-slate-50/70 divide-y divide-slate-100">
+                    <SettingSliderRow label="每个字" value={data.secPerChar} min={0.03} max={1.2} step={0.01} displayValue={`${data.secPerChar.toFixed(2)} 秒`} onChange={(v) => onChange({ secPerChar: v })} />
+                    <SettingSliderRow label="消息间隔" value={data.msgIntervalSec} min={0.2} max={6} step={0.1} displayValue={`${data.msgIntervalSec.toFixed(1)} 秒`} onChange={(v) => onChange({ msgIntervalSec: v })} />
+                    <SettingSliderRow label="单条最长等待" value={data.maxWaitSec} min={2} max={30} step={1} displayValue={`${data.maxWaitSec} 秒`} onChange={(v) => onChange({ maxWaitSec: v })} />
+                    <div className="px-4 py-2.5 text-[11.5px] text-slate-400">
+                        例：10 字消息约等 —— 脱口而出 {fastEx}s · 普通 {normEx}s · 犹豫 {hesiEx}s
+                    </div>
+                </div>
             )}
         </>
     );
@@ -493,11 +461,26 @@ export function WorldbookSection({ data, onChange, worldBookIds, onToggleWorldBo
 export function CallSection({ data, onChange }: SectionProps) {
     return (
         <>
-            <SettingSwitchRow label="启用语音 / 视频通话" desc="精简入口，通话模块后续独立完善" badge="入口" checked={data.callEnabled} onChange={(v) => onChange({ callEnabled: v })} />
+            <SettingSwitchRow label="启用语音 / 视频通话" desc="开启后可在聊天 + 号菜单中拨打语音或视频电话" checked={data.callEnabled} onChange={(v) => onChange({ callEnabled: v })} />
             {data.callEnabled && (
                 <>
-                    <SettingSwitchRow label="通话开启语音生成 (TTS)" checked={data.callTtsEnabled} onChange={(v) => onChange({ callTtsEnabled: v })} />
-                    <SettingSwitchRow label="禁止 AI 主动挂断" checked={data.preventAiHangup} onChange={(v) => onChange({ preventAiHangup: v })} />
+                    <SettingSwitchRow label="通话开启语音生成 (TTS)" desc="自动用 TA 专属音色朗读，未配音色时自动纯字幕" checked={data.callTtsEnabled} onChange={(v) => onChange({ callTtsEnabled: v })} />
+                    <SettingSwitchRow label="允许 AI 主动挂断" desc="根据语境自然判断是否结束通话（如道别或有急事）" checked={data.allowAiHangup} onChange={(v) => onChange({ allowAiHangup: v })} />
+                    <div className="px-4 py-3 flex items-center justify-between gap-3">
+                        <div>
+                            <div className="text-[13.5px] font-medium text-slate-800">沉默自动接话</div>
+                            <p className="text-[11px] text-slate-400 mt-0.5">单纯挂着电话不说话时，过多久由 TA 自然接话</p>
+                        </div>
+                        <select
+                            value={data.callSilenceMode || "random"}
+                            onChange={(e) => onChange({ callSilenceMode: e.target.value as SafehouseChatSettingsData["callSilenceMode"] })}
+                            className="text-[12.5px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700"
+                        >
+                            {CALL_SILENCE_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>{opt.label}</option>
+                            ))}
+                        </select>
+                    </div>
                 </>
             )}
         </>
