@@ -1,14 +1,49 @@
-/* styles/tokens.css — Base design tokens (restored after *token* .gitignore exclusion) */
+/* styles/tokens.css — Base design tokens (light & dark mode) */
 :root {
   --app-font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --app-text-scale: 1;
+
+  /* Core surfaces & text */
   --c-bg: #f4f6f9;
+  --c-page-body-bg: #f4f6f9;
   --c-surface: #ffffff;
+  --c-card: #ffffff;
+  --c-card-bg: #ffffff;
+  --c-card-border: rgba(15, 23, 42, 0.08);
+  --c-panel: #ffffff;
+  --c-panel-border: rgba(15, 23, 42, 0.1);
   --c-input: #eef2f6;
+  --c-input-border: rgba(15, 23, 42, 0.14);
   --c-border: rgba(15, 23, 42, 0.1);
+  --ctx-menu-bg: rgba(255, 255, 255, 0.96);
+
+  /* Typography */
   --c-text: #1e293b;
   --c-text-title: #0f172a;
   --c-text-muted: #64748b;
+  --c-muted: #94a3b8;
+
+  /* Brand, semantic & icons */
+  --c-primary: #3b82f6;
+  --c-action-blue: #2563eb;
   --c-accent: #475569;
+  --c-icon: #475569;
+  --c-icon-active: #3b82f6;
+  --c-success: #16a34a;
+  --c-danger: #ef4444;
+
+  /* Chat bubbles */
+  --c-bubble-self: #3b82f6;
+  --c-bubble-other: #ffffff;
+  --chat-bubble-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+
+  /* UI radii & glass */
+  --ui-radius: 12px;
+  --ui-radius-card: 16px;
+  --ui-blur: 16px;
+  --ui-saturate: 160%;
+
+  /* App icon accents */
   --c-icon-green: #22c55e;
   --c-icon-violet: #8b5cf6;
   --c-icon-coral: #f97316;
@@ -18,4 +53,35 @@
   --c-icon-rose: #f43f5e;
   --c-icon-slate: #64748b;
   --c-icon-lilac: #a855f7;
+}
+
+html.dark,
+[data-theme="dark"] {
+  --c-bg: #0f1115;
+  --c-page-body-bg: #0f1115;
+  --c-surface: #181b22;
+  --c-card: #1c2028;
+  --c-card-bg: #1c2028;
+  --c-card-border: rgba(255, 255, 255, 0.08);
+  --c-panel: #1a1e26;
+  --c-panel-border: rgba(255, 255, 255, 0.1);
+  --c-input: #232833;
+  --c-input-border: rgba(255, 255, 255, 0.14);
+  --c-border: rgba(255, 255, 255, 0.1);
+  --ctx-menu-bg: rgba(28, 32, 40, 0.96);
+
+  --c-text: #e2e8f0;
+  --c-text-title: #f8fafc;
+  --c-text-muted: #94a3b8;
+  --c-muted: #64748b;
+
+  --c-primary: #3b82f6;
+  --c-action-blue: #60a5fa;
+  --c-accent: #cbd5e1;
+  --c-icon: #cbd5e1;
+  --c-icon-active: #60a5fa;
+
+  --c-bubble-self: #2563eb;
+  --c-bubble-other: #232833;
+  --chat-bubble-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
 }

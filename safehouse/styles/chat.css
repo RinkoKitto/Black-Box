@@ -881,13 +881,13 @@
 }
 
 .chat-system-instruction-card {
-  width: min(90%, 520px);
-  color: var(--c-text);
-  background: color-mix(in srgb, var(--c-card) 92%, var(--c-icon-active) 8%);
-  border: 1px solid color-mix(in srgb, var(--c-border) 72%, var(--c-icon-active) 28%);
-  border-radius: 8px;
-  padding: 10px 12px;
-  box-shadow: var(--chat-bubble-shadow, 0 2px 6px rgba(0,0,0,0.02));
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  padding: 0;
+  box-shadow: none;
   user-select: text;
   -webkit-user-select: text;
   overflow: visible;

@@ -13,6 +13,16 @@ export interface SafehouseEventMap {
   "custom-apps-updated": void;
   "moments-updated": void;
   "memory-updated": { characterId?: string };
+  "chat-settings-updated": { characterId: string };
+  "chat-token-usage": {
+    sessionId?: string;
+    characterId?: string;
+    localSentTokens: number;
+    promptTokens?: number;
+    completionTokens?: number;
+    totalTokens?: number;
+    model?: string;
+  };
 }
 
 export type SafehouseEventName = keyof SafehouseEventMap;

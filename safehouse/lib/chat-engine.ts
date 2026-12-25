@@ -87,6 +87,9 @@ import type { ToolCall, ToolResult } from "./tool-executor";
 import { getCustomStickerNames, getCustomStickerExample } from "./custom-sticker-storage";
 import { getActiveAppTags } from "./content-tag-utils";
 import { collectAppChatMacros } from "./core/app-chat-context";
+import { emitAppEvent } from "@/lib/core/event-bus";
+import { ensureChatSettingsBridgeRegistered, estimateMessagesTokens, extractAndApplyNicknameTag } from "@/features/chat-settings/chat-settings-bridge";
+import { ensureRosterRelationsBridgeRegistered } from "@/components/character/roster-relations-store";
 import { buildCalendarScheduleMarker, clockForCalendarOwner, getCurrentCalendarScheduleForPrompt } from "./calendar-storage";
 import { formatPresenceForPrompt, resolveCharacterPresence } from "./presence-engine";
 
@@ -893,6 +896,14 @@ export async function sendLLMStreamRequest(
         logs.push(logEntry);
         while (logs.length > MAX_API_LOGS) logs.shift();
         _saveLogs(logs);
+        emitAppEvent("chat-token-usage", {
+            sessionId: (options as { debugSessionId?: string } | undefined)?.debugSessionId,
+            localSentTokens: estimateMessagesTokens(request.messagesForLog),
+            promptTokens: logEntry.usage?.prompt_tokens,
+            completionTokens: logEntry.usage?.completion_tokens,
+            totalTokens: logEntry.usage?.total_tokens,
+            model: config.defaultModel,
+        });
 
         if (!options?.skipOutputRegex) {
             const macroEngine = new MacroEngine(meta?.characterName ?? "", meta?.userName ?? "用户");
@@ -1044,6 +1055,14 @@ export async function sendLLMRequest(
         logs.push(logEntry);
         while (logs.length > MAX_API_LOGS) logs.shift();
         _saveLogs(logs);
+        emitAppEvent("chat-token-usage", {
+            sessionId: (options as { debugSessionId?: string } | undefined)?.debugSessionId,
+            localSentTokens: estimateMessagesTokens(request.messagesForLog),
+            promptTokens: logEntry.usage?.prompt_tokens,
+            completionTokens: logEntry.usage?.completion_tokens,
+            totalTokens: logEntry.usage?.total_tokens,
+            model: config.defaultModel,
+        });
 
         if (options?.skipOutputRegex) {
             return rawOutput;
@@ -1268,6 +1287,14 @@ export async function sendLLMToolStreamRequest(
         logs.push(logEntry);
         while (logs.length > MAX_API_LOGS) logs.shift();
         _saveLogs(logs);
+        emitAppEvent("chat-token-usage", {
+            sessionId: (options as { debugSessionId?: string } | undefined)?.debugSessionId,
+            localSentTokens: estimateMessagesTokens(request.messagesForLog),
+            promptTokens: logEntry.usage?.prompt_tokens,
+            completionTokens: logEntry.usage?.completion_tokens,
+            totalTokens: logEntry.usage?.total_tokens,
+            model: config.defaultModel,
+        });
 
         if (!content && toolCalls.length === 0 && truncatedNames.length === 0) {
             throw new ChatEngineError("原生动作流式响应没有解析到文本或动作。");
@@ -1379,6 +1406,14 @@ export async function sendLLMToolRequest(
         logs.push(logEntry);
         while (logs.length > MAX_API_LOGS) logs.shift();
         _saveLogs(logs);
+        emitAppEvent("chat-token-usage", {
+            sessionId: (options as { debugSessionId?: string } | undefined)?.debugSessionId,
+            localSentTokens: estimateMessagesTokens(request.messagesForLog),
+            promptTokens: logEntry.usage?.prompt_tokens,
+            completionTokens: logEntry.usage?.completion_tokens,
+            totalTokens: logEntry.usage?.total_tokens,
+            model: config.defaultModel,
+        });
 
         if (!options?.skipOutputRegex && rawOutput) {
             const macroEngine = new MacroEngine(meta?.characterName ?? "", meta?.userName ?? "用户");
@@ -1759,6 +1794,8 @@ export async function buildChatPromptMessages(
     const apiConfigs = loadApiConfigs();
     const config = apiConfigs.find(c => c.id === activeSlot.apiConfigId);
     if (!config) throw new ChatEngineError(`API Configuration not found for ${character.name}.`);
+    ensureChatSettingsBridgeRegistered();
+    ensureRosterRelationsBridgeRegistered();
 
     const presets = loadPresets();
     let preset = activeSlot.presetId ? presets.find(p => p.id === activeSlot.presetId) || null : null;
@@ -1871,14 +1908,7 @@ export async function buildChatPromptMessages(
         dailyWorld,
     ].filter(Boolean).join("\n");
     const currentSchedule = getCurrentCalendarScheduleForPrompt("character", character.id, now);
-    const pluginPrompt = await runChatPluginTransform("prompt.system", {
-        sessionId: session.id,
-        isGroup: !!session.isGroup,
-        characterId: character.id,
-        hint: buildChatPluginPromptFragments(session.id),
-    });
-    const pluginPromptHint = pluginPrompt.hint?.trim() ? `\n\n### 扩展插件\n${pluginPrompt.hint.trim()}\n` : "";
-    const customAppRichMediaDirectives = buildScreenEffectPromptHint() + pluginPromptHint;
+    const customAppRichMediaDirectives = "";
     const toolsPrompt = toolsEnabled && !usesNativeActions ? formatToolsForPrompt(enabledTools) : "";
     const chatBilingualInstruction = !session.isGroup
         ? buildChatBilingualInstruction(session.bilingualTranslationEnabled !== false, "single", session.bilingualTranslationPrompt)
@@ -2190,7 +2220,10 @@ async function generateNativeChatCompletion(
         }
         throwIfAborted(options?.signal);
 
-        const { cleanText: afterActionStrip, actions } = parseActionTags(result.content);
+        const { cleanText: rawActionStrip, actions } = parseActionTags(result.content);
+        const afterActionStrip = !session.isGroup
+            ? extractAndApplyNicknameTag(character.id, session.id, character.name, rawActionStrip)
+            : rawActionStrip;
         if (actions.length > 0) {
             throwIfAborted(options?.signal);
             dispatchActions(actions, actionContext).catch(err => console.warn("[ChatEngine] Action dispatch failed:", err));
@@ -2438,7 +2471,10 @@ async function generateChatCompletionCore(
         throwIfAborted(options?.signal);
 
         // Parse actions (朋友圈 etc) — strip from display text but keep tool tags
-        const { cleanText: afterActionStrip, actions } = parseActionTags(filteredOutput);
+        const { cleanText: rawActionStrip, actions } = parseActionTags(filteredOutput);
+        const afterActionStrip = !session.isGroup
+            ? extractAndApplyNicknameTag(character.id, session.id, character.name, rawActionStrip)
+            : rawActionStrip;
         if (actions.length > 0) {
             throwIfAborted(options?.signal);
             dispatchActions(actions, actionContext).catch(err => console.warn("[ChatEngine] Action dispatch failed:", err));

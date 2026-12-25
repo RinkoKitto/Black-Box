@@ -69,7 +69,32 @@
     object-fit: cover;
 }
 
-/* ── Music App Page ── */
+/* ── Music App Page (自包含网易云暗夜中性系配色，不依赖全局主题变量) ── */
+
+.music-app,
+.music-player-overlay {
+    --c-music-bg: #121214;
+    --c-music-panel: #1a1a1f;
+    --c-music-surface: rgba(255, 255, 255, 0.08);
+    --c-music-surface-solid: rgba(255, 255, 255, 0.13);
+    --c-music-glass-dim: rgba(255, 255, 255, 0.06);
+    --c-music-text: #f2f2f5;
+    --c-music-white: #ffffff;
+    --c-music-accent: rgba(255, 255, 255, 0.62);
+    --c-music-accent-dim: rgba(255, 255, 255, 0.12);
+    --c-music-primary: #ff5468;
+    --c-music-primary-dim: rgba(255, 84, 104, 0.16);
+    --c-music-liked: #ff5468;
+    --c-music-overlay: rgba(0, 0, 0, 0.45);
+    --c-music-gold: rgba(244, 181, 164, 0.35);
+    --c-music-bg-mint: rgba(255, 255, 255, 0.04);
+    --c-music-bg-mint-dim: rgba(255, 255, 255, 0.02);
+    --c-music-bg-cream: rgba(255, 255, 255, 0.03);
+    --c-music-bg-lime: rgba(255, 255, 255, 0.02);
+    --c-music-bg-center: rgba(255, 255, 255, 0.025);
+    --c-music-bg-glow: rgba(255, 84, 104, 0.08);
+    --c-music-bg-mist: rgba(255, 255, 255, 0.04);
+}
 
 .music-app {
     position: absolute;

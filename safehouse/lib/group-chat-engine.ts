@@ -495,13 +495,7 @@ async function buildGroupChatPromptMessages(
         ? activeMemberSchedules.map(item => `${item.name}：${item.schedule}`).join("；")
         : "无";
     const musicOnlineHint = appMacros.musicOnlineHint ?? "\n";
-    const pluginPrompt = await runChatPluginTransform("prompt.system", {
-        sessionId: session.id,
-        isGroup: true,
-        hint: buildChatPluginPromptFragments(session.id),
-    });
-    const pluginPromptHint = pluginPrompt.hint?.trim() ? `\n\n### 扩展插件\n${pluginPrompt.hint.trim()}\n` : "";
-    const customAppRichMediaDirectives = buildScreenEffectPromptHint() + pluginPromptHint;
+    const customAppRichMediaDirectives = "";
     const toolsPrompt = usesNativeActions
         ? "需要动作时使用可用动作接口。"
         : formatToolsForPrompt(enabledTools);

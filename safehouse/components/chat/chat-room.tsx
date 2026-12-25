@@ -32,7 +32,17 @@ import { createPortal } from "react-dom";
 import { CHARACTERS_UPDATED_EVENT, loadCharacters } from "@/lib/character-storage";
 import { Character } from "@/lib/character-types";
 
-import { ChatSettingsPanel } from "./chat-settings-panel";
+import { SafehouseChatSettings } from "@/features/chat-settings/chat-settings-view";
+import { ChatConsoleDrawer } from "@/features/chat-settings/chat-console-drawer";
+import { loadChatSettings } from "@/features/chat-settings/store";
+import {
+    appendNewRerollVersion,
+    getRerollSlot,
+    savePreviousVersionBeforeReroll,
+    selectRerollVersion,
+    type RerollSlotState,
+} from "@/features/chat-settings/reroll-versions";
+import { onAppEvent } from "@/lib/core/event-bus";
 import { ConfirmDialog } from "@/components/ui/modal";
 import { loadBindingConfig, loadPresets, loadRegexes, resolveBinding, resolveUserIdentity, USER_IDENTITIES_UPDATED_EVENT } from "@/lib/settings-storage";
 import { generateGroupChatCompletion, parseGroupChatResponse, buildEditableGroupRoundText } from "@/lib/group-chat-engine";
@@ -425,18 +435,16 @@ function MemoryWriteRequestCard({
 
 function SystemInstructionCard({ content }: { content: string }) {
     return (
-        <>
-            <div className="chat-system-instruction-head">
-                <span className="chat-system-instruction-title">系统指令</span>
-            </div>
-            <div className="chat-system-instruction-body">{content}</div>
-        </>
+        <div className="safehouse-chat-notice inline-flex items-center justify-center px-3 py-1 rounded-full bg-slate-200/65 text-slate-500 text-[11.5px] leading-none whitespace-nowrap max-w-[92%] truncate">
+            {content}
+        </div>
     );
 }
 
 const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     characterName: string;
     characterId: string;
+    sessionId?: string;
     stickerCharacterIds?: string[];
     isGroup: boolean;
     isSpectator: boolean;
@@ -456,13 +464,15 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     onToggleTheaterMode: () => void;
     onCloseTheaterMode: () => void;
     onOpenRichModal: (modal: RichModalKind) => void;
-    onSendText: (text: string) => boolean;
+    onRerollLastReply?: () => void;
+    onSendText: (text: string, options?: { autoReply?: boolean }) => boolean;
     onStopGeneration: () => void;
     onTriggerAIResponse: () => void;
 	onSendSticker: (name: string, url?: string) => void;
 }>(function ChatTextInputBar({
     characterName,
     characterId,
+    sessionId,
     stickerCharacterIds,
     isGroup,
     isSpectator,
@@ -482,6 +492,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     onToggleTheaterMode,
     onCloseTheaterMode,
     onOpenRichModal,
+    onRerollLastReply,
     onSendText,
     onStopGeneration,
     onTriggerAIResponse,
@@ -524,17 +535,31 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
         },
     }), [appendText]);
 
-    const handleSubmit = () => {
+    const handleEnterSend = () => {
+        if (inputLocked || isGenerating) return;
+        const trimmed = inputText.trim();
+        if (!trimmed) return;
+        if (!onSendText(trimmed)) return;
+        setInputText("");
+        resetTextareaHeight();
+        onClosePanels();
+    };
+
+    const handlePlaneClick = () => {
         if (inputLocked) return;
         if (isGenerating) {
             onStopGeneration();
             return;
         }
         const trimmed = inputText.trim();
-        if (!trimmed) return;
-        if (!onSendText(trimmed)) return;
-        setInputText("");
-        resetTextareaHeight();
+        if (trimmed) {
+            if (!onSendText(trimmed, { autoReply: true })) return;
+            setInputText("");
+            resetTextareaHeight();
+            onClosePanels();
+            return;
+        }
+        onTriggerAIResponse();
         onClosePanels();
     };
 
@@ -547,7 +572,14 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     const plusMenuItems = [
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></svg>, label: "照片墙", onClick: () => onOpenRichModal("photo") },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><line x1="7" y1="8" x2="17" y2="8" /><line x1="7" y1="12" x2="14" y2="12" /><line x1="7" y1="16" x2="11" y2="16" /></svg>, label: "文字图片", onClick: () => onOpenRichModal("text_photo") },
-        { icon: <AlertCircle size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "系统指令", onClick: () => onOpenRichModal("system_instruction") },
+        { icon: <AlertCircle size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "提示", onClick: () => onOpenRichModal("system_instruction") },
+        ...(onRerollLastReply
+            ? [{
+                icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></svg>,
+                label: "重 Roll",
+                onClick: onRerollLastReply,
+            }]
+            : []),
         { icon: <Clapperboard size={22} strokeWidth={1.5} color={theaterMode ? "var(--c-icon-active)" : "var(--c-text)"} />, label: "番外指令模式", active: theaterMode, onClick: onToggleTheaterMode },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="5" width="20" height="14" rx="2" /><line x1="2" y1="10" x2="22" y2="10" /></svg>, label: "红包", onClick: () => onOpenRichModal("red_packet") },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><text x="12" y="16" textAnchor="middle" fontSize="12" fill="var(--c-text)" stroke="none">¥</text></svg>, label: "转账", onClick: () => onOpenRichModal("transfer") },
@@ -557,6 +589,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
 
     return (
         <div className="chat-input-bar chat-room-main-pane flex flex-col" data-ui="input">
+            {!isGroup && <ChatConsoleDrawer characterId={characterId} sessionId={sessionId} />}
             {theaterMode && (
                 <div className="chat-theater-mode-strip" role="status">
                     <span className="chat-theater-mode-icon" aria-hidden="true">
@@ -616,12 +649,12 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                         setSuggestClosed(true);
                         return;
                     }
-                    if (shouldSendChatInputOnEnter(e, enterToSendEnabled)) {
+                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                         e.preventDefault();
-                        handleSubmit();
+                        handleEnterSend();
                     }
                 }}
-                enterKeyHint={enterToSendEnabled ? "send" : "enter"}
+                enterKeyHint="send"
                 className="chat-input-textarea"
                 disabled={inputLocked}
                 placeholder={inputLocked
@@ -640,12 +673,12 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" /></svg>
                 </button>
                 <button
-                    onClick={handleSubmit}
-                    disabled={!isGenerating && (inputLocked || !inputText.trim())}
+                    onClick={handlePlaneClick}
+                    disabled={inputLocked && !isGenerating}
                     style={inputLocked && !isGenerating ? { opacity: 0.35 } : undefined}
                     className="ui-bare-btn text-[var(--c-text)]"
-                    aria-label={isGenerating ? "停止本轮生成" : "发送"}
-                    title={isGenerating ? "停止本轮生成" : "发送"}
+                    aria-label={isGenerating ? "停止本轮生成" : "让对方回复"}
+                    title={isGenerating ? "停止本轮生成" : "发送并让对方回复（回车仅发消息可连发）"}
                 >
                     {isGenerating ? (
                         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -656,14 +689,6 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>
                     )}
                 </button>
-                {!isGenerating && (
-                    <button className="ui-bare-btn text-[var(--c-text)]" onClick={() => { onTriggerAIResponse(); onClosePanels(); }}>
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.582a.5.5 0 0 1 0 .963L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
-                            <path d="M20 3v4" /><path d="M22 5h-4" />
-                        </svg>
-                    </button>
-                )}
             </div>
 
             {showPlusMenu && (
@@ -806,6 +831,19 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [selectedMessageIds, setSelectedMessageIds] = useState<Set<string>>(new Set());
     const [showConfirmMultiDelete, setShowConfirmMultiDelete] = useState(false);
     const [expandedMonologueId, setExpandedThinkingId] = useState<string | null>(null);
+    const [showThinkingChain, setShowThinkingChain] = useState<boolean>(() =>
+        !session.isGroup && session.contactId ? loadChatSettings(session.contactId).showThinkingChain : true
+    );
+    const [rerollSlot, setRerollSlot] = useState<RerollSlotState | null>(() => getRerollSlot(session.id));
+
+    useEffect(() => {
+        if (session.isGroup || !session.contactId) return;
+        const sync = () => setShowThinkingChain(loadChatSettings(session.contactId).showThinkingChain);
+        sync();
+        return onAppEvent("chat-settings-updated", (detail) => {
+            if (detail.characterId === session.contactId) sync();
+        });
+    }, [session.isGroup, session.contactId]);
     // 思维链底部弹窗：存当前查看的 reasoning 文本，null = 关闭
     const [reasoningSheetText, setReasoningSheetText] = useState<string | null>(null);
     // 思维链翻译（弹窗内点击翻译按钮生成，切换弹窗内容时重置）
@@ -3289,6 +3327,13 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         if (msgIndex === -1 || messages[msgIndex].role !== "assistant") return;
 
         const contextMessages = messages.slice(0, msgIndex);
+        const oldTail = messages.slice(msgIndex);
+        const anchorId = contextMessages[contextMessages.length - 1]?.id || "__root__";
+        const useVersionPicker = !session.isGroup && loadChatSettings(session.contactId).rerollVersionPicker;
+
+        if (useVersionPicker) {
+            savePreviousVersionBeforeReroll(session.id, anchorId, oldTail);
+        }
 
         // Delete this message and everything after it
         deleteChatMessagesFrom(msgId);
@@ -3304,6 +3349,45 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             onDecline: triggerReply,
             regenerationHint,
         });
+
+        if (useVersionPicker) {
+            const latestAll = loadChatMessages(session.id);
+            const anchorIdx = anchorId === "__root__" ? -1 : latestAll.findIndex(m => m.id === anchorId);
+            const newTail = anchorIdx >= 0 ? latestAll.slice(anchorIdx + 1) : latestAll;
+            const updatedSlot = appendNewRerollVersion(session.id, anchorId, newTail);
+            setRerollSlot(updatedSlot ? { ...updatedSlot } : null);
+        }
+    };
+
+    const handleSwitchRerollVersion = (nextIndex: number) => {
+        const slot = getRerollSlot(session.id);
+        if (!slot) return;
+        const targetVersion = selectRerollVersion(session.id, nextIndex);
+        if (!targetVersion || targetVersion.length === 0) return;
+
+        const allStored = loadChatMessages(session.id);
+        const anchorIdx = slot.anchorMessageId === "__root__" ? -1 : allStored.findIndex(m => m.id === slot.anchorMessageId);
+        const firstAfterAnchor = anchorIdx >= 0 ? allStored[anchorIdx + 1] : allStored[0];
+        if (firstAfterAnchor) {
+            deleteChatMessagesFrom(firstAfterAnchor.id);
+        }
+        const reInserted = targetVersion.map((m) =>
+            pushChatMessage({
+                sessionId: session.id,
+                role: m.role,
+                content: m.content,
+                mediaType: m.mediaType,
+                mediaUrl: m.mediaUrl,
+                mediaData: m.mediaData,
+                reasoningText: m.reasoningText,
+                innerMonologue: m.innerMonologue,
+                statusPanel: m.statusPanel,
+                stateValues: m.stateValues,
+            })
+        );
+        slot.versions[slot.activeIndex] = reInserted.map((m) => ({ ...m }));
+        setRerollSlot({ ...slot });
+        syncMessagesFromStorage();
     };
 
     const handleRetractMessage = (msgId: string) => {
@@ -4565,8 +4649,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                     </span>
                                 </div>
                             )}
-                            {/* 思维链触发条（Claude app 风格）：点击打开底部弹窗 */}
-                            {renderMsg.reasoningText && msg.role !== "user" && uiRole(msg) !== "system" && (
+                            {/* 思维链触发条（纯原生 reasoningText，受「显示思维链」开关控制） */}
+                            {showThinkingChain && renderMsg.reasoningText && msg.role !== "user" && uiRole(msg) !== "system" && (
                                 <div className="chat-msg-wrapper" data-role={uiRole(msg)} data-reasoning-row="" style={{ marginBottom: -8 }}>
                                     <div className="w-[40px] shrink-0" />
                                     <button
@@ -4934,11 +5018,36 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     </button>
                 </div>
             )}
+            {!isMultiSelectMode && rerollSlot && rerollSlot.versions.length > 1 && !isGenerating && (
+                <div className="flex items-center justify-center gap-3 py-1.5 px-3 bg-white/85 backdrop-blur border-t border-slate-200/70 text-[12px] text-slate-600">
+                    <button
+                        type="button"
+                        disabled={rerollSlot.activeIndex <= 0}
+                        onClick={() => handleSwitchRerollVersion(rerollSlot.activeIndex - 1)}
+                        className="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 disabled:opacity-35"
+                    >
+                        ‹ 上一版
+                    </button>
+                    <span className="font-mono text-[11.5px] text-slate-500">
+                        重 Roll 版本 {rerollSlot.activeIndex + 1} / {rerollSlot.versions.length}
+                    </span>
+                    <button
+                        type="button"
+                        disabled={rerollSlot.activeIndex >= rerollSlot.versions.length - 1}
+                        onClick={() => handleSwitchRerollVersion(rerollSlot.activeIndex + 1)}
+                        className="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 disabled:opacity-35"
+                    >
+                        下一版 ›
+                    </button>
+                </div>
+            )}
+
             {!isMultiSelectMode && (
             <ChatTextInputBar
                 ref={chatTextInputRef}
                 characterName={character?.name || "对方"}
                 characterId={session.contactId}
+                sessionId={session.id}
                 stickerCharacterIds={session.isGroup ? session.participantIds : undefined}
                 isGroup={!!session.isGroup}
                 isSpectator={!!session.isGroup && !!session.isSpectator}
@@ -4958,6 +5067,15 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 onToggleTheaterMode={toggleTheaterMode}
                 onCloseTheaterMode={closeTheaterMode}
                 onOpenRichModal={(modal) => { setShowPlusMenu(false); setRichModal(modal); }}
+                onRerollLastReply={() => {
+                    setShowPlusMenu(false);
+                    const lastAssistant = [...messages].reverse().find(m => m.role === "assistant" && !m.isRetracted);
+                    if (lastAssistant) {
+                        setRetryHintTargetId(lastAssistant.id);
+                    } else {
+                        void triggerAIResponse();
+                    }
+                }}
                 onSendText={handleSendText}
                 onStopGeneration={clearStuckGeneration}
                 onTriggerAIResponse={triggerAIResponse}
@@ -4985,7 +5103,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             {/* Settings Panel — portaled outside session-scoped CSS, preserves chat room mount */}
             {showSettings && wrapperRef.current?.parentElement && createPortal(
                 <div className="chat-settings-layer absolute inset-0 z-50">
-                    <ChatSettingsPanel
+                    <SafehouseChatSettings
                         session={session}
                         onClose={() => {
                             setShowSettings(false);

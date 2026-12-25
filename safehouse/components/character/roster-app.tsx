@@ -9,10 +9,13 @@ import {
   FileText,
   FolderPlus,
   Image as ImageIcon,
+  Loader2,
   Maximize2,
+  Network,
   Plus,
   RotateCcw,
   Search,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -29,12 +32,15 @@ import {
 } from "@/lib/character-storage";
 import {
   createCharacterWorldGroup,
+  deleteCharacterWorldGroup,
   getCharacterWorldGroupId,
   loadCharacterWorldGroups,
   moveCharacterToWorld,
   DEFAULT_CHARACTER_WORLD_ID,
   type CharacterWorldGroup,
 } from "@/lib/character-world-storage";
+import { RosterWallView } from "./roster-wall-view";
+import { generateRandomCharacterDraft } from "./random-char-gen";
 import { isNpcCharacter } from "@/lib/character-tier";
 import {
   getCharacterBinding,
@@ -98,8 +104,71 @@ export function RosterApp({
   const [personaFullscreen, setPersonaFullscreen] = useState(false);
   const [wbSearch, setWbSearch] = useState("");
   const [confirmDeleteChar, setConfirmDeleteChar] = useState<Character | null>(null);
+  const [confirmDeleteGroup, setConfirmDeleteGroup] = useState<CharacterWorldGroup | null>(null);
   const [newGroupModal, setNewGroupModal] = useState(false);
   const [newGroupName, setNewGroupName] = useState("");
+  const [groupPlaceholder, setGroupPlaceholder] = useState("例如：深夜书店 / 雾港旧街");
+  const [showRosterWall, setShowRosterWall] = useState(false);
+
+  // 随机生成角色弹窗
+  const [showRandomGenModal, setShowRandomGenModal] = useState(false);
+  const [randomGenHint, setRandomGenHint] = useState("");
+  const [randomGenBusy, setRandomGenBusy] = useState(false);
+  const [randomGenError, setRandomGenError] = useState("");
+  const groupLongPressTimerRef = useRef<number | null>(null);
+
+  const pickRandomGroupPlaceholder = () => {
+    const samples = [
+      "例如：深夜书店 / 街角咖啡馆",
+      "例如：星际快递 / 轨道站",
+      "例如：旧城茶馆 / 邻居们",
+      "例如：雨夜剧团 / 后台",
+      "例如：山间民宿 / 旅途偶遇",
+      "例如：复古唱片店 / 乐队",
+    ];
+    return samples[Math.floor(Math.random() * samples.length)];
+  };
+
+  const handleConfirmDeleteGroup = () => {
+    if (!confirmDeleteGroup) return;
+    if (confirmDeleteGroup.id === DEFAULT_CHARACTER_WORLD_ID) {
+      onNotice("默认分组不可删除");
+      setConfirmDeleteGroup(null);
+      return;
+    }
+    deleteCharacterWorldGroup(confirmDeleteGroup.id);
+    if (selectedGroup === confirmDeleteGroup.id) setSelectedGroup("all");
+    setWorldGroups(loadCharacterWorldGroups());
+    onNotice(`已删除分组「${confirmDeleteGroup.name}」（角色保留在默认组）`);
+    setConfirmDeleteGroup(null);
+  };
+
+  const handleRunRandomCharGen = async () => {
+    setRandomGenBusy(true);
+    setRandomGenError("");
+    try {
+      const gen = await generateRandomCharacterDraft(randomGenHint);
+      const base = createCharacter({
+        name: gen.name,
+        persona: gen.persona,
+        avatar: null,
+        tags: gen.role ? [gen.role] : undefined,
+        onlineOpenings: gen.firstMessage ? [gen.firstMessage] : undefined,
+        tier: "main",
+        tierPinned: true,
+      });
+      setShowRandomGenModal(false);
+      setRandomGenHint("");
+      setEditingDraft(base);
+      setEditingGroupId(selectedGroup !== "all" ? selectedGroup : DEFAULT_CHARACTER_WORLD_ID);
+      setIsCreatingNew(true);
+      onNotice(`已生成角色「${gen.name}」，可微调后保存`);
+    } catch (err) {
+      setRandomGenError(err instanceof Error ? err.message : "随机生成失败，请重试");
+    } finally {
+      setRandomGenBusy(false);
+    }
+  };
 
   // Past event editor
   const [addingPast, setAddingPast] = useState(false);
@@ -365,11 +434,24 @@ export function RosterApp({
           </button>
           <button
             type="button"
-            onClick={() => setNewGroupModal(true)}
+            onClick={() => setShowRosterWall(true)}
             className="p-2 rounded-full active:bg-black/5"
             style={{ color: ACCENT }}
-            title="新增分组"
-            aria-label="新增分组"
+            title="档案墙"
+            aria-label="档案墙"
+          >
+            <Network className="w-[19px] h-[19px]" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setGroupPlaceholder(pickRandomGroupPlaceholder());
+              setNewGroupModal(true);
+            }}
+            className="p-2 rounded-full active:bg-black/5"
+            style={{ color: ACCENT }}
+            title="分组管理"
+            aria-label="分组管理"
           >
             <FolderPlus className="w-[19px] h-[19px]" />
           </button>
@@ -414,12 +496,38 @@ export function RosterApp({
           </button>
           {worldGroups.map(g => {
             const active = selectedGroup === g.id;
+            const canDelete = g.id !== DEFAULT_CHARACTER_WORLD_ID;
             return (
               <button
                 key={g.id}
                 type="button"
                 onClick={() => setSelectedGroup(g.id)}
-                className="px-3.5 py-1 rounded-full text-[12.5px] font-medium shrink-0 transition"
+                onPointerDown={() => {
+                  if (!canDelete) return;
+                  groupLongPressTimerRef.current = window.setTimeout(() => {
+                    groupLongPressTimerRef.current = null;
+                    setConfirmDeleteGroup(g);
+                  }, 520);
+                }}
+                onPointerUp={() => {
+                  if (groupLongPressTimerRef.current) {
+                    window.clearTimeout(groupLongPressTimerRef.current);
+                    groupLongPressTimerRef.current = null;
+                  }
+                }}
+                onPointerLeave={() => {
+                  if (groupLongPressTimerRef.current) {
+                    window.clearTimeout(groupLongPressTimerRef.current);
+                    groupLongPressTimerRef.current = null;
+                  }
+                }}
+                onContextMenu={(e) => {
+                  if (!canDelete) return;
+                  e.preventDefault();
+                  setConfirmDeleteGroup(g);
+                }}
+                title={canDelete ? "长按删除此分组" : undefined}
+                className="px-3.5 py-1 rounded-full text-[12.5px] font-medium shrink-0 transition select-none"
                 style={{
                   background: active ? ACCENT : "#e7e8eb",
                   color: active ? "#ffffff" : "#555555",
@@ -518,14 +626,14 @@ export function RosterApp({
       )}
       {fabMenuOpen && (
         <div
-          className="absolute right-4 bottom-20 z-40 w-44 rounded-xl bg-white border border-black/10 shadow-xl overflow-hidden divide-y divide-black/5"
+          className="absolute right-4 bottom-20 z-40 min-w-[176px] rounded-xl bg-white border border-black/10 shadow-xl overflow-hidden divide-y divide-black/5"
         >
           <button
             type="button"
             onClick={() => openNewEditor(false)}
-            className="w-full px-4 py-3 flex items-center gap-3 text-[14px] text-[#1a1a1a] hover:bg-neutral-50"
+            className="w-full px-4 py-3 flex items-center gap-2.5 text-[13.5px] text-[#1a1a1a] hover:bg-neutral-50 whitespace-nowrap"
           >
-            <span className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ background: ACCENT_SOFT, color: ACCENT }}>
+            <span className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ background: ACCENT_SOFT, color: ACCENT }}>
               <Plus className="w-4 h-4" />
             </span>
             新建主角
@@ -533,19 +641,33 @@ export function RosterApp({
           <button
             type="button"
             onClick={() => openNewEditor(true)}
-            className="w-full px-4 py-3 flex items-center gap-3 text-[14px] text-[#1a1a1a] hover:bg-neutral-50"
+            className="w-full px-4 py-3 flex items-center gap-2.5 text-[13.5px] text-[#1a1a1a] hover:bg-neutral-50 whitespace-nowrap"
           >
-            <span className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ background: ACCENT_SOFT, color: ACCENT }}>
+            <span className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ background: ACCENT_SOFT, color: ACCENT }}>
               <Plus className="w-4 h-4" />
             </span>
-            新建 NPC / 配角
+            新建 NPC
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setFabMenuOpen(false);
+              setRandomGenError("");
+              setShowRandomGenModal(true);
+            }}
+            className="w-full px-4 py-3 flex items-center gap-2.5 text-[13.5px] text-[#1a1a1a] hover:bg-neutral-50 whitespace-nowrap"
+          >
+            <span className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ background: ACCENT_SOFT, color: ACCENT }}>
+              <Sparkles className="w-4 h-4" />
+            </span>
+            随机生成角色
           </button>
           <button
             type="button"
             onClick={() => importCardRef.current?.click()}
-            className="w-full px-4 py-3 flex items-center gap-3 text-[14px] text-[#1a1a1a] hover:bg-neutral-50"
+            className="w-full px-4 py-3 flex items-center gap-2.5 text-[13.5px] text-[#1a1a1a] hover:bg-neutral-50 whitespace-nowrap"
           >
-            <span className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ background: ACCENT_SOFT, color: ACCENT }}>
+            <span className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ background: ACCENT_SOFT, color: ACCENT }}>
               <Upload className="w-4 h-4" />
             </span>
             导入角色卡
@@ -1318,17 +1440,18 @@ export function RosterApp({
         </div>
       )}
 
-      {/* 新增分组弹窗 */}
+      {/* 分组管理与新增弹窗 */}
       {newGroupModal && (
         <div className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4" onClick={() => setNewGroupModal(false)}>
           <div className="w-full max-w-xs rounded-2xl bg-white p-4 space-y-3 shadow-xl" onClick={e => e.stopPropagation()}>
-            <div className="text-[15px] font-semibold text-[#1a1a1a]">新增角色分组</div>
+            <div className="text-[15px] font-semibold text-[#1a1a1a]">分组管理</div>
             <input
               type="text"
               autoFocus
               value={newGroupName}
               onChange={e => setNewGroupName(e.target.value)}
-              placeholder="例如：TF141 / 暗影 / 其他"
+              onKeyDown={e => { if (e.key === "Enter") handleCreateGroup(); }}
+              placeholder={groupPlaceholder}
               className="w-full rounded-xl bg-[#f5f6f8] px-3 py-2 text-[13.5px] outline-none"
             />
             <div className="flex gap-2">
@@ -1348,8 +1471,96 @@ export function RosterApp({
                 创建
               </button>
             </div>
+            {worldGroups.filter(g => g.id !== DEFAULT_CHARACTER_WORLD_ID).length > 0 && (
+              <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                <div className="text-[11.5px] text-slate-400">已有自定义分组（也可在顶栏长按删除）</div>
+                <div className="max-h-32 overflow-y-auto space-y-1">
+                  {worldGroups
+                    .filter(g => g.id !== DEFAULT_CHARACTER_WORLD_ID)
+                    .map(g => (
+                      <div key={g.id} className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-50 text-[12.5px]">
+                        <span className="truncate text-slate-700">{g.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteGroup(g)}
+                          className="text-slate-400 hover:text-rose-500 p-0.5"
+                          title="删除分组"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
+      )}
+
+      {/* 随机生成角色弹窗 */}
+      {showRandomGenModal && (
+        <div className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4" onClick={() => !randomGenBusy && setShowRandomGenModal(false)}>
+          <div className="w-full max-w-sm rounded-2xl bg-white p-4 space-y-3 shadow-xl" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <div className="text-[15px] font-semibold text-[#1a1a1a] flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4" style={{ color: ACCENT }} /> 随机生成角色
+              </div>
+              <button type="button" disabled={randomGenBusy} onClick={() => setShowRandomGenModal(false)} className="text-slate-400">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-[12px] text-slate-400">可填一句想要的性格/职业方向，留空则由 AI 纯随机生成：</p>
+            <textarea
+              rows={3}
+              value={randomGenHint}
+              onChange={e => setRandomGenHint(e.target.value)}
+              disabled={randomGenBusy}
+              placeholder="例如：嘴硬心软的深夜电台主播，养了一只挑食的黑猫..."
+              className="w-full rounded-xl bg-[#f5f6f8] px-3 py-2 text-[13px] outline-none resize-none"
+            />
+            {randomGenError && <div className="text-[12px] text-rose-500">{randomGenError}</div>}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={randomGenBusy}
+                onClick={() => setShowRandomGenModal(false)}
+                className="flex-1 py-2 rounded-xl text-[13px] bg-[#eef1f7] text-[#576b95]"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={randomGenBusy}
+                onClick={() => void handleRunRandomCharGen()}
+                className="flex-1 py-2 rounded-xl text-[13px] text-white font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                style={{ background: ACCENT }}
+              >
+                {randomGenBusy ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> 生成中...</> : "开始生成"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 档案墙双向关系图 */}
+      {showRosterWall && (
+        <RosterWallView
+          characters={characters}
+          worldGroups={worldGroups}
+          onClose={() => setShowRosterWall(false)}
+        />
+      )}
+
+      {/* 删除分组确认 */}
+      {confirmDeleteGroup && (
+        <ConfirmDialog
+          title="删除分组"
+          message={`确定删除分组「${confirmDeleteGroup.name}」吗？该分组内的角色不会被删除，会自动移回默认分组。`}
+          confirmLabel="确认删除"
+          variant="danger"
+          onConfirm={handleConfirmDeleteGroup}
+          onCancel={() => setConfirmDeleteGroup(null)}
+        />
       )}
 
       {confirmDeleteChar && (
