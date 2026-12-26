@@ -110,6 +110,14 @@ export function createDefaultChatSettings(): SafehouseChatSettingsData {
         streakEnabled: true,
         shipThreshold: DEFAULT_SHIP_THRESHOLD,
         streakIcon: "🔥",
+        interactionBadges: {
+            spark: { enabled: true },
+            big_spark: { enabled: true },
+            hot_chat: { enabled: false },
+            boat: { enabled: false },
+            ship: { enabled: true },
+            bond_space: { enabled: false },
+        },
 
         stickersEnabled: true,
         stickerScope: "all",
@@ -179,7 +187,7 @@ export function createDefaultChatSettings(): SafehouseChatSettingsData {
         quoteShowMyName: true,
         fontSize: 15,
         avatarSize: 38,
-        avatarShape: "circle",
+        showChatAvatars: false,
     };
 }
 
@@ -189,6 +197,7 @@ function currentSettings<T extends Partial<SafehouseChatSettingsData>>(input: T)
     delete (result as Record<string, unknown>).autoTranslateMyMsg;
     delete (result as Record<string, unknown>).streakDays;
     delete (result as Record<string, unknown>).lastChatDate;
+    delete (result as Record<string, unknown>).avatarShape;
     return result;
 }
 
@@ -201,6 +210,11 @@ export function loadChatSettings(characterId: string): SafehouseChatSettingsData
     return {
         ...def,
         ...currentSettings(raw),
+        shipThreshold: DEFAULT_SHIP_THRESHOLD,
+        interactionBadges: {
+            ...def.interactionBadges,
+            ...(raw.interactionBadges || {}),
+        },
         mood: {
             ...def.mood,
             ...(raw.mood || {}),

@@ -191,6 +191,10 @@ export type SafehouseChatSettingsData = {
     streakEnabled: boolean;
     shipThreshold: number;
     streakIcon: string;
+    interactionBadges: Record<
+        "spark" | "big_spark" | "hot_chat" | "boat" | "ship" | "bond_space",
+        { enabled: boolean; customIcon?: string }
+    >;
 
     // 11. 表情包库
     stickersEnabled: boolean;
@@ -264,7 +268,7 @@ export type SafehouseChatSettingsData = {
     quoteShowMyName: boolean;
     fontSize: number;
     avatarSize: number;
-    avatarShape: "circle" | "rounded";
+    showChatAvatars: boolean;
 };
 
 export type ChatSettingsPreset = {

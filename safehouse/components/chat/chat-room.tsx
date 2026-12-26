@@ -197,6 +197,11 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [onlineActionDesc, setOnlineActionDesc] = useState<boolean>(() =>
         !session.isGroup && session.contactId ? loadChatSettings(session.contactId).onlineActionDesc : false
     );
+    const [appearanceCfg, setAppearanceCfg] = useState<{ showChatAvatars: boolean; fontSize: number; avatarSize: number }>(() => {
+        if (session.isGroup || !session.contactId) return { showChatAvatars: false, fontSize: 15, avatarSize: 38 };
+        const s = loadChatSettings(session.contactId);
+        return { showChatAvatars: !!s.showChatAvatars, fontSize: s.fontSize || 15, avatarSize: s.avatarSize || 38 };
+    });
     const [rerollSlot, setRerollSlot] = useState<RerollSlotState | null>(() => getRerollSlot(session.id));
 
     useEffect(() => {
@@ -205,6 +210,11 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             const s = loadChatSettings(session.contactId);
             setShowThinkingChain(s.showThinkingChain);
             setOnlineActionDesc(s.onlineActionDesc);
+            setAppearanceCfg({
+                showChatAvatars: !!s.showChatAvatars,
+                fontSize: s.fontSize || 15,
+                avatarSize: s.avatarSize || 38,
+            });
         };
         sync();
         return onAppEvent("chat-settings-updated", (detail) => {
@@ -692,16 +702,20 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         reactionsMap, setReactionsMap, appendMessages,
     });
 
-    const chatRoomBackgroundStyle = bgImageResolved ? {
-        backgroundColor: "#fff",
-        backgroundImage: `url(${bgImageResolved})`,
-        backgroundPosition: "center",
-        backgroundSize: "cover",
-        backgroundRepeat: "no-repeat",
-    } : undefined;
+    const chatRoomRootStyle = {
+        ...(bgImageResolved ? {
+            backgroundColor: "#fff",
+            backgroundImage: `url(${bgImageResolved})`,
+            backgroundPosition: "center",
+            backgroundSize: "cover",
+            backgroundRepeat: "no-repeat",
+        } : {}),
+        "--chat-bubble-font-size": `${appearanceCfg.fontSize}px`,
+        "--chat-avatar-size": `${appearanceCfg.avatarSize}px`,
+    } as React.CSSProperties;
 
     return (
-        <div ref={wrapperRef} className={`session-${session.id} chat-room-wrapper im-chat-room page-shell inset-0 flex flex-col z-20`} style={chatRoomBackgroundStyle} {...(!session.isGroup ? { "data-imessage-private": "" } : {})} {...(bgLoading ? { "data-loading": "" } : {})} {...(bgImageResolved ? { "data-has-bg-image": "" } : {})} {...(timeline.historyDay ? { "data-history-open": "" } : {})} {...(showSettings && !timeline.historyDay ? { "data-settings-open": "" } : {})}>
+        <div ref={wrapperRef} className={`session-${session.id} chat-room-wrapper im-chat-room page-shell inset-0 flex flex-col z-20`} style={chatRoomRootStyle} {...(!session.isGroup ? { "data-imessage-private": "" } : {})} {...(!session.isGroup && appearanceCfg.showChatAvatars ? { "data-show-avatars": "1" } : {})} {...(bgLoading ? { "data-loading": "" } : {})} {...(bgImageResolved ? { "data-has-bg-image": "" } : {})} {...(timeline.historyDay ? { "data-history-open": "" } : {})} {...(showSettings && !timeline.historyDay ? { "data-settings-open": "" } : {})}>
             {/* CSS priority: session > global chat info > homepage appearance CSS. */}
             {globalChatCSS && (
                 <SessionCustomCSS css={globalChatCSS} scope={`.session-${session.id}`} />
@@ -730,6 +744,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 activeMessageId={activeMessageId} editingMessageId={editor.editingMessageId}
                 isGenerating={isGenerating} showThinkingChain={showThinkingChain}
                 onlineActionDesc={onlineActionDesc}
+                showChatAvatars={appearanceCfg.showChatAvatars}
                 effectiveUserAvatar={effectiveUserAvatar} statusRegionCfg={statusRegionCfg}
                 rerollSlot={rerollSlot} handleSwitchRerollVersion={handleSwitchRerollVersion}
                 isMultiSelectMode={isMultiSelectMode} selectedMessageIds={selectedMessageIds}

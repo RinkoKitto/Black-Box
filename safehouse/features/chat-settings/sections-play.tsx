@@ -2,8 +2,8 @@
 
 // features/chat-settings/sections-play.tsx — 场景与玩法、自主行为、续火花、表情包、一起听、翻译、异地天气、语音进阶、翻手机、桌宠、外观接口
 
-import { useState } from "react";
-import { Bookmark, Trash2, Upload, Lock } from "lucide-react";
+import { useRef, useState } from "react";
+import { Bookmark, Flame, Heart, MessageCircleHeart, Sailboat, Ship, Trash2, Upload, Lock } from "lucide-react";
 import type { ChatSettingsUiState, SafehouseChatSettingsData, VoiceLibraryItem } from "./types";
 import { loadChatSessions, loadChatContacts } from "@/lib/chat-storage";
 import { loadCharacters } from "@/lib/character-storage";
@@ -94,38 +94,186 @@ export function AutonomySection({ data, onChange }: PlaySectionProps) {
     );
 }
 
+type BadgeKey = keyof SafehouseChatSettingsData["interactionBadges"];
+
+const INTERACTION_BADGE_DEFS: Array<{
+    key: BadgeKey;
+    label: string;
+    hint: string;
+    color: string;
+    bg: string;
+}> = [
+    { key: "spark", label: "火花", hint: "连续互动 ≥ 1 天", color: "#f97316", bg: "rgba(249,115,22,0.1)" },
+    { key: "big_spark", label: "大火花", hint: "连续互动 ≥ 30 天", color: "#ef4444", bg: "rgba(239,68,68,0.1)" },
+    { key: "hot_chat", label: "聊得火热", hint: "今日双方互动 ≥ 30 句", color: "#ec4899", bg: "rgba(236,72,153,0.1)" },
+    { key: "boat", label: "友谊的小船", hint: "连续互动 ≥ 7 天", color: "#0ea5e9", bg: "rgba(14,165,233,0.1)" },
+    { key: "ship", label: "友谊的巨轮", hint: "今日双方互动满 100 句（固定）", color: "#2563eb", bg: "rgba(37,99,235,0.1)" },
+    { key: "bond_space", label: "羁绊空间", hint: "已开启羁绊空间", color: "#b98a82", bg: "rgba(185,138,130,0.14)" },
+];
+
+function renderDefaultBadgeGlyph(key: BadgeKey, color: string) {
+    switch (key) {
+        case "spark":
+            return <Flame className="w-5 h-5" style={{ color }} fill="currentColor" />;
+        case "big_spark":
+            return <Flame className="w-5 h-5" style={{ color }} fill="currentColor" />;
+        case "hot_chat":
+            return <MessageCircleHeart className="w-5 h-5" style={{ color }} />;
+        case "boat":
+            return <Sailboat className="w-5 h-5" style={{ color }} />;
+        case "ship":
+            return <Ship className="w-5 h-5" style={{ color }} />;
+        case "bond_space":
+            return <Heart className="w-5 h-5" style={{ color }} fill="currentColor" />;
+    }
+}
+
+async function compressBadgeIcon(file: File): Promise<string | null> {
+    if (!file.type.startsWith("image/")) return null;
+    return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onerror = () => resolve(null);
+        reader.onload = () => {
+            const img = new Image();
+            img.onerror = () => resolve(null);
+            img.onload = () => {
+                const size = 64;
+                const canvas = document.createElement("canvas");
+                canvas.width = size;
+                canvas.height = size;
+                const ctx = canvas.getContext("2d");
+                if (!ctx) { resolve(String(reader.result || "")); return; }
+                const scale = Math.min(size / img.width, size / img.height);
+                const w = img.width * scale;
+                const h = img.height * scale;
+                ctx.clearRect(0, 0, size, size);
+                ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+                resolve(canvas.toDataURL("image/png"));
+            };
+            img.src = String(reader.result || "");
+        };
+        reader.readAsDataURL(file);
+    });
+}
+
 export function StreakSection({ data, onChange, sessionId }: PlaySectionProps & { sessionId: string }) {
-    const icons = ["🔥", "❤️‍🔥", "✨", "⛵", "🚢", "💫"];
+    const fileInputRef = useRef<HTMLInputElement | null>(null);
+    const [uploadingKey, setUploadingKey] = useState<BadgeKey | null>(null);
+
+    const updateBadge = (key: BadgeKey, patch: { enabled?: boolean; customIcon?: string | undefined }) => {
+        const cur = data.interactionBadges[key] || { enabled: false };
+        const nextItem = { ...cur, ...patch };
+        if (nextItem.customIcon === undefined) delete nextItem.customIcon;
+        onChange({
+            interactionBadges: {
+                ...data.interactionBadges,
+                [key]: nextItem,
+            },
+        });
+    };
+
+    const handlePickIcon = (key: BadgeKey) => {
+        setUploadingKey(key);
+        if (fileInputRef.current) {
+            fileInputRef.current.value = "";
+            fileInputRef.current.click();
+        }
+    };
+
+    const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        const key = uploadingKey;
+        setUploadingKey(null);
+        if (!file || !key) return;
+        const dataUrl = await compressBadgeIcon(file);
+        if (dataUrl) {
+            updateBadge(key, { customIcon: dataUrl });
+        }
+    };
+
     return (
         <>
-            <SettingSwitchRow label="开启续火花与互动标识" checked={data.streakEnabled} onChange={(v) => onChange({ streakEnabled: v })} />
+            <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => void handleFileChange(e)}
+            />
+            <SettingSwitchRow
+                label="开启续火花与互动标识"
+                desc="按真实日期统计。开启后名字旁显示火花等标识，角色也会知道你们的火花天数、今天续了没"
+                checked={data.streakEnabled}
+                onChange={(v) => onChange({ streakEnabled: v })}
+            />
             {data.streakEnabled && (
-                <div className="px-4 py-3 space-y-2.5 bg-slate-50/70">
-                    <div className="flex items-center justify-between text-[13px]">
-                        <span className="text-slate-700">当前已连续互动</span>
-                        <span className="font-semibold text-amber-600">{data.streakIcon} <StreakCount sessionId={sessionId} /></span>
+                <div className="bg-slate-50/50">
+                    <div className="px-4 py-2.5 flex items-center justify-between text-[12px] text-slate-500 border-b border-slate-100">
+                        <span>开关决定要显示哪些标识；点图标可以换成自己的图片</span>
+                        <span className="font-semibold text-amber-600 shrink-0 ml-2">
+                            <StreakCount sessionId={sessionId} />
+                        </span>
                     </div>
-                    <label className="flex items-center justify-between gap-2 text-[13px] text-slate-700">
-                        双方互动且当日超过此条数点亮巨轮
-                        <input type="number" min="1" inputMode="numeric" className="w-20 bg-white rounded-lg px-2 py-2"
-                            key={data.shipThreshold} defaultValue={shipThreshold(data.shipThreshold)}
-                            onBlur={e => {
-                                const n = shipThreshold(e.currentTarget.valueAsNumber);
-                                e.currentTarget.value = String(n);
-                                onChange({ shipThreshold: n });
-                            }}/>
-                    </label>
-                    <div className="flex gap-2">
-                        {icons.map((ic) => (
-                            <button
-                                key={ic}
-                                type="button"
-                                onClick={() => onChange({ streakIcon: ic })}
-                                className={`w-9 h-9 rounded-xl text-[17px] border ${data.streakIcon === ic ? "bg-white border-[#576b95] shadow-sm" : "bg-slate-100/70 border-transparent"}`}
-                            >
-                                {ic}
-                            </button>
-                        ))}
+                    <div className="divide-y divide-slate-100 bg-white">
+                        {INTERACTION_BADGE_DEFS.map((item) => {
+                            const cfg = data.interactionBadges[item.key] || { enabled: false };
+                            return (
+                                <div key={item.key} className="px-4 py-3 flex items-center justify-between gap-3">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                        <button
+                                            type="button"
+                                            onClick={() => handlePickIcon(item.key)}
+                                            title={`更换「${item.label}」图标`}
+                                            className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 overflow-hidden cursor-pointer active:scale-95 transition-transform"
+                                            style={{ backgroundColor: item.bg }}
+                                        >
+                                            {cfg.customIcon ? (
+                                                <img src={cfg.customIcon} alt={item.label} className="w-full h-full object-cover" />
+                                            ) : (
+                                                renderDefaultBadgeGlyph(item.key, item.color)
+                                            )}
+                                        </button>
+                                        <div className="min-w-0">
+                                            <div className="text-[14px] font-medium text-slate-900 leading-tight">{item.label}</div>
+                                            <div className="mt-0.5 flex items-center gap-2 text-[11.5px]">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handlePickIcon(item.key)}
+                                                    className="text-[#007aff] hover:underline cursor-pointer"
+                                                >
+                                                    换图标
+                                                </button>
+                                                {cfg.customIcon && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => updateBadge(item.key, { customIcon: undefined })}
+                                                        className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                                                    >
+                                                        恢复默认
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={cfg.enabled}
+                                        aria-label={item.label}
+                                        onClick={() => updateBadge(item.key, { enabled: !cfg.enabled })}
+                                        className={`w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 ${
+                                            cfg.enabled ? "bg-slate-900" : "bg-slate-200"
+                                        }`}
+                                    >
+                                        <span
+                                            className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                                                cfg.enabled ? "translate-x-5" : "translate-x-0"
+                                            }`}
+                                        />
+                                    </button>
+                                </div>
+                            );
+                        })}
                     </div>
                 </div>
             )}
@@ -328,8 +476,6 @@ export function AppearanceSection({ data, onChange, charAvatarUrl, backgroundIma
         reader.readAsDataURL(file);
         e.target.value = "";
     };
-    const avatarRadius = data.avatarShape === "circle" ? "9999px" : "10px";
-
     return (
         <>
             <SettingSwitchRow label="显示已读状态" checked={data.showReadStatus} onChange={(v) => onChange({ showReadStatus: v })} />
@@ -349,18 +495,25 @@ export function AppearanceSection({ data, onChange, charAvatarUrl, backgroundIma
             <div className="px-4 py-3 space-y-3">
                 <div className="text-[13px] font-medium text-slate-700">气泡样式预览</div>
                 <div className="rounded-xl border border-slate-200/80 p-3 space-y-2.5 bg-slate-50" style={backgroundImage ? { backgroundImage: `url(${backgroundImage})`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}>
-                    <div className="flex items-start gap-2">
-                        <div className="bg-slate-200 shrink-0 overflow-hidden" style={{ width: data.avatarSize, height: data.avatarSize, borderRadius: avatarRadius }}>
-                            {charAvatarUrl && <img src={charAvatarUrl} alt="" className="w-full h-full object-cover" />}
-                        </div>
+                    <div className="flex items-end gap-2">
+                        {data.showChatAvatars && (
+                            <div className="bg-slate-200 shrink-0 overflow-hidden rounded-full" style={{ width: data.avatarSize, height: data.avatarSize }}>
+                                {charAvatarUrl && <img src={charAvatarUrl} alt="" className="w-full h-full object-cover" />}
+                            </div>
+                        )}
                         <div className="px-3 py-2 rounded-2xl shadow-sm max-w-[75%]" style={{ backgroundColor: data.theirBubbleBg, color: data.theirBubbleText, fontSize: `${data.fontSize}px` }}>
                             期待我们下次见面 ✨
                         </div>
                     </div>
-                    <div className="flex justify-end">
+                    <div className="flex items-end justify-end gap-2">
                         <div className="px-3 py-2 rounded-2xl shadow-sm max-w-[75%]" style={{ backgroundColor: data.myBubbleBg, color: data.myBubbleText, fontSize: `${data.fontSize}px` }}>
                             我也很期待！
                         </div>
+                        {data.showChatAvatars && (
+                            <div className="bg-slate-300 text-slate-600 shrink-0 overflow-hidden rounded-full flex items-center justify-center text-[12px] font-semibold" style={{ width: data.avatarSize, height: data.avatarSize }}>
+                                我
+                            </div>
+                        )}
                     </div>
                 </div>
 
@@ -402,15 +555,9 @@ export function AppearanceSection({ data, onChange, charAvatarUrl, backgroundIma
             </div>
 
             <SettingSwitchRow label="引用显示我的名称" checked={data.quoteShowMyName} onChange={(v) => onChange({ quoteShowMyName: v })} />
+            <SettingSwitchRow label="显示聊天头像" desc="开启后在每组连续消息最下方显示双方圆形头像" checked={data.showChatAvatars} onChange={(v) => onChange({ showChatAvatars: v })} />
             <SettingSliderRow label="字体大小" value={data.fontSize} min={12} max={24} step={1} displayValue={`${data.fontSize}px`} onChange={(v) => onChange({ fontSize: v })} onReset={() => onChange({ fontSize: 15 })} />
             <SettingSliderRow label="头像大小" value={data.avatarSize} min={28} max={56} step={2} displayValue={`${data.avatarSize}px`} onChange={(v) => onChange({ avatarSize: v })} onReset={() => onChange({ avatarSize: 38 })} />
-            <div className="px-4 py-3 space-y-2">
-                <div className="text-[13px] font-medium text-slate-700">头像形状</div>
-                <div className="grid grid-cols-2 gap-2">
-                    <button type="button" onClick={() => onChange({ avatarShape: "circle" })} className={`py-2 rounded-xl border text-[12.5px] font-medium ${data.avatarShape === "circle" ? "border-[#576b95] bg-blue-50/60 text-[#576b95]" : "border-slate-200 text-slate-600"}`}>正圆形 (QQ)</button>
-                    <button type="button" onClick={() => onChange({ avatarShape: "rounded" })} className={`py-2 rounded-xl border text-[12.5px] font-medium ${data.avatarShape === "rounded" ? "border-[#576b95] bg-blue-50/60 text-[#576b95]" : "border-slate-200 text-slate-600"}`}>圆角方形 (微信)</button>
-                </div>
-            </div>
         </>
     );
 }

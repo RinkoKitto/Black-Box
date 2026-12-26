@@ -76,6 +76,7 @@ type StageProps = {
     isGenerating: boolean;
     showThinkingChain: boolean;
     onlineActionDesc?: boolean;
+    showChatAvatars?: boolean;
     effectiveUserAvatar?: string | null;
     statusRegionCfg: ReturnType<typeof getStatusRegionConfig>;
     rerollSlot: RerollSlotState | null;
@@ -107,7 +108,7 @@ type StageProps = {
 export function ChatStage({
     expandTranslation,
     session, character, userIdentity, display, projection, timeline, menu, actions,
-    activeMessageId, editingMessageId, isGenerating, showThinkingChain, onlineActionDesc = false, effectiveUserAvatar,
+    activeMessageId, editingMessageId, isGenerating, showThinkingChain, onlineActionDesc = false, showChatAvatars = false, effectiveUserAvatar,
     statusRegionCfg, rerollSlot, handleSwitchRerollVersion, isMultiSelectMode, selectedMessageIds,
     toggleMultiSelectedMessage, startMultiSelectFromMessage, reactionsMap, setReactionsMap,
     setReasoningSheetText, setQuotingMessage, setMediaDetailMsg, showChatToast, closePanels, onOpenCallNote,
@@ -386,7 +387,7 @@ export function ChatStage({
                         {/* 思维链触发条（纯原生 reasoningText，受「显示思维链」开关控制） */}
                         {showThinkingChain && renderMsg.reasoningText && msg.role !== "user" && uiRole(msg) !== "system" && (
                             <div className="chat-msg-wrapper" data-role={uiRole(msg)} data-reasoning-row="" style={{ marginBottom: -8 }}>
-                                <div className="w-[40px] shrink-0" />
+                                <div className="chat-msg-avatar shrink-0" style={{ width: "var(--chat-avatar-size, 38px)", height: 1 }} aria-hidden="true" />
                                 <button
                                     type="button"
                                     className="chat-reasoning-trigger"
@@ -558,6 +559,8 @@ export function ChatStage({
                                                 <span className="chat-monologue-heart ts-18 leading-none inline-block" {...(expandedMonologueId === msg.id ? { "data-active": "" } : {})}><svg viewBox="0 0 16 16" width="18" height="18" style={{display:"block"}}><path d="M8 14s-6-4-6-8c0-2.5 1.5-4 3.5-4 1 0 2 .5 2.5 1.5C8.5 2.5 9.5 2 10.5 2 12.5 2 14 3.5 14 6c0 4-6 8-6 8z" fill="currentColor"/></svg></span>
                                                 {activeMessageId === msg.id && renderDeleteOnlyContextMenu(() => handleDeleteMessage(getStoredActionMessageId(msg)), () => startMultiSelectFromMessage(msg))}
                                             </div>
+                                        ) : !session.isGroup && showChatAvatars && !isLastInSenderRun ? (
+                                            <div className="chat-msg-avatar shrink-0" style={{ width: "var(--chat-avatar-size, 38px)", height: 1 }} aria-hidden="true" />
                                         ) : (
                                             <div className="chat-msg-avatar flex flex-col items-center gap-1 shrink-0">
                                                 {(() => {
@@ -571,7 +574,7 @@ export function ChatStage({
                                                         ? groupCharMap.get(msg.senderCharacterId) || character
                                                         : character;
                                                     if (targetChar) sendRichMessage("poke", { pokeTarget: targetChar.name });
-                                                }} className="w-[40px] h-[40px] rounded-[20px] bg-[var(--c-input)] overflow-hidden cursor-pointer">
+                                                }} className="rounded-full bg-[var(--c-input)] overflow-hidden cursor-pointer" style={{ width: "var(--chat-avatar-size, 38px)", height: "var(--chat-avatar-size, 38px)" }}>
                                                     {senderChar?.avatar ? (
                                                         <img decoding="async" src={senderChar.avatar} className="w-full h-full object-cover" alt="" />
                                                     ) : (
@@ -731,13 +734,17 @@ export function ChatStage({
                                         </span>
                                     )}
                                     {msg.role === "user" && !isEmptyBubble && (
-                                        <div className="chat-msg-avatar w-[40px] h-[40px] rounded-[20px] bg-[var(--c-page-body-bg)] shrink-0 flex items-center justify-center overflow-hidden">
-                                            {effectiveUserAvatar ? (
-                                                <img decoding="async" src={effectiveUserAvatar} alt="Me" className="w-full h-full object-cover rounded-[20px]" />
-                                            ) : (
-                                                <User size={20} color="var(--c-text)" />
-                                            )}
-                                        </div>
+                                        !session.isGroup && showChatAvatars && !isLastInSenderRun ? (
+                                            <div className="chat-msg-avatar shrink-0" style={{ width: "var(--chat-avatar-size, 38px)", height: 1 }} aria-hidden="true" />
+                                        ) : (
+                                            <div className="chat-msg-avatar rounded-full bg-[var(--c-page-body-bg)] shrink-0 flex items-center justify-center overflow-hidden" style={{ width: "var(--chat-avatar-size, 38px)", height: "var(--chat-avatar-size, 38px)" }}>
+                                                {effectiveUserAvatar ? (
+                                                    <img decoding="async" src={effectiveUserAvatar} alt="Me" className="w-full h-full object-cover rounded-full" />
+                                                ) : (
+                                                    <ChatFallbackAvatar name={userIdentity?.name || "我"} className="rounded-full" />
+                                                )}
+                                            </div>
+                                        )
                                     )}
                                 </>
                             )}

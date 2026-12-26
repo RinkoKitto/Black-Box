@@ -686,11 +686,8 @@ export const BilingualTextBlock = memo(function BilingualTextBlock({
     /** 长按菜单手动翻译出的译文：模型没输出 |双语 格式时的兜底展示 */
     manualTranslation?: string;
 }) {
+    void defaultExpanded;
     const bilingual = splitBilingualText(text);
-    const [expanded, setExpanded] = useState(defaultExpanded);
-    useEffect(() => {
-        setExpanded(defaultExpanded);
-    }, [text, defaultExpanded, manualTranslation]);
     const renderContent = (content: string, extraClass?: string) => {
         if (mode === "plain") return <PlainTextContent content={content} className={extraClass} />;
         return (
@@ -710,22 +707,9 @@ export const BilingualTextBlock = memo(function BilingualTextBlock({
             <div className="chat-bilingual-section">
                 {renderContent(pair.original, "chat-bilingual-content")}
             </div>
-            {expanded && (
-                <div className="chat-bilingual-section chat-bilingual-section-translation">
-                    {renderContent(pair.translated, "chat-bilingual-content")}
-                </div>
-            )}
-            <button
-                type="button"
-                className="chat-bilingual-toggle"
-                onClick={(e) => {
-                    e.stopPropagation();
-                    setExpanded(v => !v);
-                }}
-                aria-expanded={expanded}
-            >
-                {expanded ? "收起译文" : "展开译文"}
-            </button>
+            <div className="chat-bilingual-section chat-bilingual-section-translation">
+                {renderContent(pair.translated, "chat-bilingual-content")}
+            </div>
         </div>
     );
 });
