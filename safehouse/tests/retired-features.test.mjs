@@ -27,11 +27,13 @@ new Function("require", "module", "exports", outputFiles[0].text)(
 );
 const { UserProfilePanel, MessageBubble, parseActionTags, dispatchActions } = mod.exports;
 
-test("profile renders without wallet data and keeps active settings", () => {
+test("profile renders without retired/duplicate settings and keeps active settings", () => {
     const html = renderToStaticMarkup(createElement(UserProfilePanel, { onClose() {} }));
-    assert.match(html, /表情包仓储/);
+    assert.match(html, /追发规则与延迟控制/);
     assert.match(html, /全局聊天信息/);
-    assert.doesNotMatch(html, /余额管理|扩展插件|朋友圈互动/);
+    assert.match(html, /回车发送/);
+    assert.match(html, /底层调用大模型日志/);
+    assert.doesNotMatch(html, /表情包仓储|外观CSS|定时主动消息|来电振动|浏览器后台通知|余额管理|扩展插件|朋友圈互动/);
 });
 
 test("legacy plugin messages render a safe placeholder with no plugin runtime", () => {

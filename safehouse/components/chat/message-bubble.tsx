@@ -883,33 +883,10 @@ function AppCardBubble({ msg, characterId, characterName }: { msg: ChatMessage; 
         ...(layout.accentColor ? { "--chat-app-card-accent": layout.accentColor } : {}),
         ...(layout.background ? { "--chat-app-card-bg": layout.background } : {}),
     } as React.CSSProperties;
+    // Legacy custom-app runner has been retired; historical app_card messages remain readable
+    // in chat history without dispatching dead `custom_app:*` launchContext events.
     const openApp = () => {
         if (cardOpenDisabled) return;
-        if (!d?.appId || typeof window === "undefined") return;
-        window.dispatchEvent(new CustomEvent("open-app", {
-            detail: {
-                appId: `custom_app:${d.appId}`,
-                launchContext: {
-                    source: d.appDirectiveId ? "chat_directive" : "chat_card",
-                    messageId: msg.id,
-                    sessionId: msg.sessionId,
-                    characterId,
-                    characterName,
-                    appId: d.appId,
-                    appName: d.appName,
-                    directiveId: d.appDirectiveId,
-                    directiveLabel: d.appDirectiveLabel,
-                    directiveArgs: d.appDirectiveArgs,
-                    directiveRaw: d.appDirectiveRaw,
-                    sceneId: d.appSceneId,
-                    sceneTag: d.appSceneTag,
-                    appTags: d.appTags,
-                    historyText: d.appHistoryText || msg.content,
-                    historyRole: d.appHistoryRole,
-                    summary: d.appCardSummary || msg.content,
-                },
-            },
-        }));
     };
 
     if (layout.html) {

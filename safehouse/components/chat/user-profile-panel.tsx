@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect, useRef, type CSSProperties } from "react";
-import CSSSchemeBar from "@/components/ui/css-scheme-picker";
 import {
     loadFollowUpConfig,
     saveFollowUpConfig,
@@ -10,41 +9,25 @@ import {
     resolveUserIdentity,
     saveUserIdentities,
     USER_IDENTITIES_UPDATED_EVENT,
+    type FollowUpConfig,
 } from "@/lib/settings-storage";
-import { loadPushQuietHours, savePushQuietHours } from "@/lib/quiet-hours";
 import { fileToUserAvatarDataUrl } from "@/lib/user-avatar-image";
-import { loadChatAppSettings, saveChatAppSettings } from "@/lib/chat-storage";
+import { loadChatAppSettings, loadChatContacts, saveChatAppSettings } from "@/lib/chat-storage";
 import type { UserIdentity } from "@/components/settings/user-identity";
 import { getApiLogs, clearApiLogs, type DebugInfo } from "@/lib/chat-engine";
-import type { FollowUpConfig } from "@/lib/settings-storage";
 import { PageShell } from "@/components/ui/page-shell";
-import { CHAT_APP_CSS_EXAMPLE } from "@/lib/css-examples";
 import { Toggle } from "@/components/ui/form";
-import { StickerManager } from "./sticker-manager";
 import { GlobalChatInfoSettings } from "./global-chat-info-settings";
-import { loadChatContacts } from "@/lib/chat-storage";
-import { loadCharacters } from "@/lib/character-storage";
-import { requestNotificationPermission } from "@/lib/browser-notification";
-import { loadTimedWakeSchedules, makeTimedWakeId, removeTimedWakeSchedule, saveTimedWakeSchedule, type TimedWakeSchedule } from "@/lib/timed-wake-storage";
-import { IDLE_RECONNECT_MAX_CONSECUTIVE, isRandomIdleInterval, loadIdleReconnectRules, removeIdleReconnectRule, upsertIdleReconnectRule, type IdleReconnectRule } from "@/lib/idle-reconnect-storage";
-import { addChatContact, createOrGetSession } from "@/lib/chat-storage";
-import { kvGet, kvSet, kvRemove } from "@/lib/kv-db";
 import {
-    Bell,
     Camera,
     ChevronRight,
     Clock,
     FileCode2,
     Heart,
-    Palette,
     Keyboard,
-    Vibrate,
     RotateCcw,
-    Moon,
-    Satellite,
     Send,
     SlidersHorizontal,
-    Sticker,
     Trash2,
     User,
     type LucideIcon,
@@ -114,57 +97,25 @@ function ProfileSettingsSliderItem({
     );
 }
 
-function readBrowserNotificationPermissionHint(): string {
-    if (typeof window === "undefined") return "当前浏览器权限：未知（服务端渲染）";
-    if (!("Notification" in window)) return "当前浏览器权限：不支持 Notification API";
-    const permission = Notification.permission;
-    const secureHint = window.isSecureContext ? "" : "；当前不是 HTTPS/安全上下文";
-    const originHint = `当前站点：${window.location.origin}`;
-    if (permission === "granted") return `${originHint}；浏览器权限：已允许（granted）${secureHint}`;
-    if (permission === "denied") return `${originHint}；浏览器权限：已拒绝（denied）${secureHint}`;
-    return `${originHint}；浏览器权限：未授权（default）${secureHint}`;
-}
-
-function isBrowserNotificationGranted(): boolean {
-    return typeof window !== "undefined"
-        && "Notification" in window
-        && Notification.permission === "granted";
-}
-
 /* ══════════════════════════════════════════
    Main export
    ══════════════════════════════════════════ */
 export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) {
     const [showFollowUpEditor, setShowFollowUpEditor] = useState(false);
-    const [showApiLog, setShowApiLog] = useState(false);
-    const [showStickerManager, setShowStickerManager] = useState(false);
-    const [showCSSEditor, setShowCSSEditor] = useState(false);
-    const [identity, setIdentity] = useState<UserIdentity | null>(null);
-    const [notifEnabled, setNotifEnabled] = useState(false);
-    const [notifHint, setNotifHint] = useState<string | null>(null);
-    const [notifChecking, setNotifChecking] = useState(false);
-    const [showPushSettings, setShowPushSettings] = useState(false);
     const [showGlobalChatInfo, setShowGlobalChatInfo] = useState(false);
+    const [showApiLog, setShowApiLog] = useState(false);
+    const [identity, setIdentity] = useState<UserIdentity | null>(null);
     const profileAvatarInputRef = useRef<HTMLInputElement>(null);
     const [enterToSendEnabled, setEnterToSendEnabled] = useState(false);
-    const [callVibrationEnabled, setCallVibrationEnabled] = useState(true);
     const [contactsCount, setContactsCount] = useState(0);
 
     useEffect(() => {
         setIdentity(resolveUserIdentity());
         const settings = loadChatAppSettings();
-        const browserGranted = isBrowserNotificationGranted();
-        setNotifEnabled(settings.browserNotificationsEnabled === true && browserGranted);
         setEnterToSendEnabled(settings.enterToSendEnabled === true);
-        setCallVibrationEnabled(settings.callVibrationEnabled !== false);
-        if (settings.browserNotificationsEnabled === true && !browserGranted) {
-            setNotifHint(readBrowserNotificationPermissionHint());
-        }
-
-        // Fetch dynamic user stats
         try {
             setContactsCount(loadChatContacts().length);
-        } catch (e) { }
+        } catch { /* ignore */ }
     }, []);
 
     useEffect(() => {
@@ -192,62 +143,19 @@ export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) 
         }
     };
 
-    const handleNotificationToggle = async (enabled: boolean) => {
-        if (notifChecking) return;
-
-        if (!enabled) {
-            setNotifEnabled(false);
-            saveChatAppSettings({ ...loadChatAppSettings(), browserNotificationsEnabled: false });
-            setNotifHint(`已关闭。${readBrowserNotificationPermissionHint()}`);
-            return;
-        }
-
-        setNotifChecking(true);
-        setNotifHint("正在检查浏览器通知权限...");
-        try {
-            const granted = await requestNotificationPermission();
-            const permissionHint = readBrowserNotificationPermissionHint();
-            if (granted && isBrowserNotificationGranted()) {
-                setNotifEnabled(true);
-                saveChatAppSettings({ ...loadChatAppSettings(), browserNotificationsEnabled: true });
-                setNotifHint(permissionHint);
-            } else {
-                setNotifEnabled(false);
-                saveChatAppSettings({ ...loadChatAppSettings(), browserNotificationsEnabled: false });
-                setNotifHint(permissionHint);
-            }
-        } finally {
-            setNotifChecking(false);
-        }
-    };
-
     const handleEnterToSendToggle = (enabled: boolean) => {
         setEnterToSendEnabled(enabled);
         saveChatAppSettings({ ...loadChatAppSettings(), enterToSendEnabled: enabled });
     };
 
-    const handleCallVibrationToggle = (enabled: boolean) => {
-        setCallVibrationEnabled(enabled);
-        saveChatAppSettings({ ...loadChatAppSettings(), callVibrationEnabled: enabled });
-    };
-
     if (showFollowUpEditor) {
         return <FollowUpSettingsEditor onBack={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: false })); setShowFollowUpEditor(false); }} />;
-    }
-    if (showPushSettings) {
-        return <OfflinePushSettingsPage onBack={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: false })); setShowPushSettings(false); }} />;
     }
     if (showGlobalChatInfo) {
         return <GlobalChatInfoSettings onBack={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: false })); setShowGlobalChatInfo(false); }} />;
     }
     if (showApiLog) {
         return <ApiLogViewer onBack={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: false })); setShowApiLog(false); }} />;
-    }
-    if (showCSSEditor) {
-        return <ChatCSSEditor onBack={() => { setShowCSSEditor(false); }} />;
-    }
-    if (showStickerManager) {
-        return <StickerManager onBack={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: false })); setShowStickerManager(false); }} />;
     }
 
     return (
@@ -291,10 +199,8 @@ export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) 
             `}</style>
             <PageShell title="" onBack={onClose} className={`user-profile-page-root ${className || ""}`}>
                 <div className="relative z-[1] w-full max-w-2xl mx-auto flex flex-col pb-8">
-                    
                     {/* User Info & Stats Block */}
                     <div className="flex items-center gap-5 px-6 pt-2 pb-4">
-                        {/* Avatar */}
                         <div className="relative shrink-0">
                             <button
                                 type="button"
@@ -326,9 +232,7 @@ export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) 
                             />
                         </div>
 
-                        {/* Info & Stats */}
                         <div className="flex flex-col flex-1 justify-center gap-2">
-                            {/* Top Row: Name and Identity Badge */}
                             <div className="flex items-center justify-between w-full mb-0.5">
                                 <div className="ts-22 font-bold text-[var(--c-text-title)] leading-none truncate">{identity?.name || "未设置身份"}</div>
                                 <div className="flex items-center gap-1.5 ts-11 font-medium bg-black/5 dark:bg-white/10 px-2 py-0.5 rounded-full shrink-0 text-[var(--c-text)] opacity-80">
@@ -336,32 +240,13 @@ export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) 
                                     手机在线
                                 </div>
                             </div>
-
-                            {/* Data Stats inline */}
                             <div className="flex items-center justify-between w-full ts-12 text-[var(--c-text-title)] font-medium mt-0.5">
                                 <span className="opacity-80">Chatting <span className="font-bold opacity-100">{contactsCount}</span></span>
                             </div>
                         </div>
                     </div>
 
-                    {/* Quick Features Row */}
-                    <div className="mx-4 mb-4 bg-[var(--c-card)] rounded-2xl flex items-center justify-between p-4 px-6"
-                         style={{ boxShadow: "0 8px 24px rgba(0,0,0,0.025)" }}>
-                        <button className="flex flex-col items-center gap-2 flex-1" onClick={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: true })); setShowStickerManager(true); }}>
-                            <div className="w-[42px] h-[42px] rounded-[14px] bg-[#10b981]/15 text-[#10b981] flex items-center justify-center">
-                                <Sticker size={22} strokeWidth={2} />
-                            </div>
-                            <span className="ts-12 font-semibold text-[var(--c-text-title)]">表情包仓储</span>
-                        </button>
-                        <button className="flex flex-col items-center gap-2 flex-1" onClick={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: true })); setShowCSSEditor(true); }}>
-                            <div className="w-[42px] h-[42px] rounded-[14px] bg-[color-mix(in_srgb,var(--c-danger)_15%,transparent)] text-[var(--c-danger)] flex items-center justify-center">
-                                <Palette size={22} strokeWidth={2} />
-                            </div>
-                            <span className="ts-12 font-semibold text-[var(--c-text-title)]">外观CSS</span>
-                        </button>
-                    </div>
-
-                    {/* 主动消息 */}
+                    {/* 聊天专属规则 */}
                     <div className="mx-4 mb-4 bg-[var(--c-card)] rounded-2xl px-4 py-1 flex flex-col"
                          style={{ boxShadow: "0 8px 24px rgba(0,0,0,0.025)" }}>
                         <button className="flex items-center gap-3 py-3.5 w-full" onClick={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: true })); setShowFollowUpEditor(true); }}>
@@ -369,14 +254,6 @@ export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) 
                             <div className="flex flex-col flex-1 text-left gap-0.5">
                                 <span className="ts-14 font-semibold text-[var(--c-text-title)]">追发规则与延迟控制</span>
                                 <span className="ts-11 text-[var(--c-text)] opacity-70">设定角色的主动回复频率与时间间隔</span>
-                            </div>
-                            <ChevronRight size={16} className="text-[var(--c-icon)] opacity-50" />
-                        </button>
-                        <button className="flex items-center gap-3 py-3.5 w-full" onClick={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: true })); setShowPushSettings(true); }}>
-                            <Satellite size={18} className="text-[var(--c-icon)] opacity-70" strokeWidth={1.25}/>
-                            <div className="flex flex-col flex-1 text-left gap-0.5">
-                                <span className="ts-14 font-semibold text-[var(--c-text-title)]">定时主动消息</span>
-                                <span className="ts-11 text-[var(--c-text)] opacity-70">安静时段、定时主动消息</span>
                             </div>
                             <ChevronRight size={16} className="text-[var(--c-icon)] opacity-50" />
                         </button>
@@ -390,10 +267,10 @@ export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) 
                         </button>
                     </div>
 
-                    {/* 输入与提醒 */}
+                    {/* 输入交互 */}
                     <div className="mx-4 mb-4 bg-[var(--c-card)] rounded-2xl px-4 py-1 flex flex-col"
                          style={{ boxShadow: "0 8px 24px rgba(0,0,0,0.025)" }}>
-                        <div className="flex items-center gap-3 py-3 w-full border-b border-[color-mix(in_srgb,var(--c-card-border)_20%,transparent)]">
+                        <div className="flex items-center gap-3 py-3 w-full">
                             <Keyboard size={18} className="text-[var(--c-icon)] opacity-70" strokeWidth={1.25}/>
                             <div className="flex flex-col flex-1 text-left gap-0.5">
                                 <span className="ts-14 font-semibold text-[var(--c-text-title)]">回车发送</span>
@@ -401,30 +278,11 @@ export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) 
                             </div>
                             <Toggle checked={enterToSendEnabled} onChange={handleEnterToSendToggle} />
                         </div>
-
-                        <div className="flex items-center gap-3 py-3 w-full border-b border-[color-mix(in_srgb,var(--c-card-border)_20%,transparent)]">
-                            <Vibrate size={18} className="text-[var(--c-icon)] opacity-70" strokeWidth={1.25}/>
-                            <div className="flex flex-col flex-1 text-left gap-0.5">
-                                <span className="ts-14 font-semibold text-[var(--c-text-title)]">语音/视频来电振动</span>
-                                <span className="ts-11 text-[var(--c-text)] opacity-70">角色来电等待接听时手机振动（iOS 网页不支持振动）</span>
-                            </div>
-                            <Toggle checked={callVibrationEnabled} onChange={handleCallVibrationToggle} />
-                        </div>
-
-                        <div className="flex items-center gap-3 py-3 w-full">
-                            <Bell size={18} className="text-[var(--c-icon)] opacity-70" strokeWidth={1.25}/>
-                            <div className="flex flex-col flex-1 text-left gap-0.5">
-                                <span className="ts-14 font-semibold text-[var(--c-text-title)]">浏览器后台通知</span>
-                                <span className="ts-11 text-[var(--c-text)] opacity-70">{notifHint || "允许网页在后台时弹出新消息横幅提醒"}</span>
-                            </div>
-                            <Toggle checked={notifEnabled} disabled={notifChecking} onChange={handleNotificationToggle} />
-                        </div>
                     </div>
 
-                    {/* 高级工具 */}
+                    {/* 调试日志 */}
                     <div className="mx-4 bg-[var(--c-card)] rounded-2xl px-4 py-1 flex flex-col"
                          style={{ boxShadow: "0 8px 24px rgba(0,0,0,0.025)" }}>
-
                         <button className="flex items-center gap-3 py-3.5 w-full" onClick={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: true })); setShowApiLog(true); }}>
                             <FileCode2 size={18} className="text-[var(--c-icon)] opacity-70" strokeWidth={1.25}/>
                             <div className="flex flex-col flex-1 text-left gap-0.5">
@@ -437,49 +295,6 @@ export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) 
                 </div>
             </PageShell>
         </>
-    );
-}
-
-/* ══════════════════════════════════════════
-   Chat CSS Editor (sub-page)
-   ══════════════════════════════════════════ */
-function ChatCSSEditor({ onBack }: { onBack: () => void }) {
-    const [css, setCss] = useState(() => kvGet("chat-app-custom-css") || "");
-
-    const handleApply = () => {
-        const trimmed = css.trim();
-        if (trimmed) kvSet("chat-app-custom-css", trimmed);
-        else kvRemove("chat-app-custom-css");
-        window.dispatchEvent(new CustomEvent("chat-app-css-updated"));
-    };
-
-    const handleClear = () => {
-        setCss("");
-        kvRemove("chat-app-custom-css");
-        window.dispatchEvent(new CustomEvent("chat-app-css-updated"));
-    };
-
-    return (
-        <PageShell title="自定义 CSS" onBack={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: false })); onBack(); }}>
-            <div className="p-4 flex flex-col gap-3 flex-1">
-                <div className="ts-12 text-[var(--c-text)] opacity-70">
-                    在此输入 CSS 自定义聊天页面样式（联系人列表、朋友圈、聊天室默认样式等）。单独聊天室的 CSS 优先级更高。
-                </div>
-                <textarea
-                    value={css}
-                    onChange={(e) => setCss(e.target.value)}
-                    placeholder="/* 输入 CSS 自定义聊天页面样式... */"
-                    className="ui-textarea font-mono ts-13 leading-relaxed flex-1"
-                    style={{ minHeight: 280, resize: "none", scrollbarWidth: "none" }}
-                />
-                <div className="flex gap-2 items-center">
-                    <CSSSchemeBar target="chat_app" currentCSS={css} onLoad={setCss} />
-                    <button type="button" className="ui-btn ui-btn-outline flex-1" onClick={() => setCss(CHAT_APP_CSS_EXAMPLE)}>示例</button>
-                    <button type="button" className="ui-btn ui-btn-outline flex-1" onClick={handleClear}>清除</button>
-                    <button type="button" className="ui-btn ui-btn-soft-action flex-1" onClick={handleApply}>应用</button>
-                </div>
-            </div>
-        </PageShell>
     );
 }
 
@@ -564,14 +379,12 @@ function FollowUpSettingsEditor({ onBack }: { onBack: () => void }) {
                     />
                 </div>
 
-                {/* Reset button */}
                 <div className="menu-group">
                     <button className="menu-item" onClick={handleResetDefaults}>
                         <ProfileSettingsIcon icon={RotateCcw} color={BINDING_ACCENTS.regex} />
                         <div className="menu-label-group"><span className="menu-label menu-label-danger">恢复默认</span></div>
                     </button>
                 </div>
-
             </div>
         </PageShell>
     );
@@ -618,11 +431,6 @@ function ApiLogViewer({ onBack }: { onBack: () => void }) {
                                         >
                                             <div className="menu-label-group">
                                                 <div className="flex items-center gap-2 flex-wrap">
-                                                    {log.characterName && (
-                                                        <span className="ts-11 font-semibold text-white bg-[var(--c-icon-active)] rounded-[4px] px-[6px] py-[1px] shrink-0">
-                                                            {log.characterName}
-                                                        </span>
-                                                    )}
                                                     <span className="menu-label font-semibold">{formatTime(log.timestamp)}</span>
                                                     <span className="menu-desc">{log.messages.length} 条消息</span>
                                                 </div>
@@ -677,7 +485,6 @@ function ApiLogViewer({ onBack }: { onBack: () => void }) {
                             })}
                         </div>
 
-                        {/* Clear button */}
                         <div className="menu-group mt-4">
                             <button className="menu-item" onClick={handleClear}>
                                 <div className="menu-icon"><Trash2 size={18} color="var(--c-icon)" /></div>
@@ -686,322 +493,7 @@ function ApiLogViewer({ onBack }: { onBack: () => void }) {
                         </div>
                     </>
                 )}
-
             </div>
         </PageShell>
-    );
-}
-
-/* ══════════════════════════════════════════
-   Offline Push & Timed Messages (sub-page)
-   ══════════════════════════════════════════ */
-function OfflinePushSettingsPage({ onBack }: { onBack: () => void }) {
-    const storedQuiet = loadPushQuietHours().match(/^(\d{1,2}):(\d{2})\s*[-~—]\s*(\d{1,2}):(\d{2})$/);
-    const [quietEnabled, setQuietEnabled] = useState(Boolean(storedQuiet));
-    const [quietStart, setQuietStart] = useState(storedQuiet ? `${storedQuiet[1].padStart(2, "0")}:${storedQuiet[2]}` : "23:00");
-    const [quietEnd, setQuietEnd] = useState(storedQuiet ? `${storedQuiet[3].padStart(2, "0")}:${storedQuiet[4]}` : "08:00");
-    const [timedSchedules, setTimedSchedules] = useState<TimedWakeSchedule[]>([]);
-    const [idleRules, setIdleRules] = useState<IdleReconnectRule[]>([]);
-    const [tmMode, setTmMode] = useState<"idle" | "once">("idle");
-    const [tmCharId, setTmCharId] = useState("");
-    const [tmValue, setTmValue] = useState("60");
-    const [tmUnit, setTmUnit] = useState<"minute" | "hour" | "day">("minute");
-    const [tmIdleValue, setTmIdleValue] = useState("5");
-    const [tmIdleValueMax, setTmIdleValueMax] = useState("");
-    const [tmIdleUnit, setTmIdleUnit] = useState<"minute" | "hour" | "day">("minute");
-    const [tmHint, setTmHint] = useState<string | null>(null);
-
-    const refreshTimedSchedules = () => {
-        setTimedSchedules(loadTimedWakeSchedules().slice().sort((a, b) => a.fireAt - b.fireAt));
-        setIdleRules(loadIdleReconnectRules().slice().sort((a, b) => a.createdAt - b.createdAt));
-    };
-
-    useEffect(() => {
-        refreshTimedSchedules();
-    }, []);
-
-    const persistQuietHours = (enabled: boolean, start: string, end: string) => {
-        savePushQuietHours(enabled && start && end ? `${start}-${end}` : "");
-    };
-
-    const UNIT_MS = { minute: 60_000, hour: 3_600_000, day: 86_400_000 } as const;
-    const UNIT_LABEL = { minute: "分钟", hour: "小时", day: "天" } as const;
-
-    const handleCreateIdleRule = async () => {
-        if (!tmCharId) { setTmHint("请选择角色。"); return; }
-        const amount = Number(tmIdleValue);
-        if (!Number.isFinite(amount) || amount <= 0) { setTmHint("请填写有效的沉默时长。"); return; }
-        const totalMinutes = Math.max(1, Math.round(amount * UNIT_MS[tmIdleUnit] / 60000));
-        if (totalMinutes < 1) { setTmHint("沉默阈值至少 1 分钟。"); return; }
-        if (totalMinutes > 72 * 60) { setTmHint("最长 72 小时。"); return; }
-        // 区间上限可空：空 = 固定间隔；填了且 > 下限 = 每周期在该区间内随机
-        const amountMax = tmIdleValueMax.trim() ? Number(tmIdleValueMax) : NaN;
-        let maxMinutes: number | undefined;
-        if (Number.isFinite(amountMax)) {
-            if (amountMax <= 0) { setTmHint("区间上限请填写有效数字。"); return; }
-            maxMinutes = Math.round(amountMax * UNIT_MS[tmIdleUnit] / 60000);
-            if (maxMinutes > 72 * 60) { setTmHint("最长 72 小时。"); return; }
-            if (maxMinutes <= totalMinutes) { setTmHint("随机区间上限要大于下限。"); return; }
-        }
-        addChatContact(tmCharId);
-        const session = createOrGetSession(tmCharId);
-        const rule: IdleReconnectRule = {
-            id: `idle_${tmCharId}_${Date.now().toString(36)}`,
-            characterId: tmCharId,
-            sessionId: session.id,
-            intervalMinutes: totalMinutes,
-            intervalMaxMinutes: maxMinutes,
-            intent: "",
-            consecutiveCount: 0,
-            createdAt: Date.now(),
-        };
-        upsertIdleReconnectRule(rule);
-        setTmHint(maxMinutes
-            ? `已创建：沉默 ${amount}~${amountMax}${UNIT_LABEL[tmIdleUnit]} 间随机，TA 会主动来找你。`
-            : `已创建：超过 ${amount}${UNIT_LABEL[tmIdleUnit]}没消息时，TA 会主动来找你。`);
-        refreshTimedSchedules();
-    };
-
-    const handleDeleteIdleRule = (rule: IdleReconnectRule) => {
-        removeIdleReconnectRule(rule.id);
-        refreshTimedSchedules();
-    };
-
-    const handleCreateTimedMsg = async () => {
-        if (!tmCharId) { setTmHint("请选择角色。"); return; }
-        const amount = Number(tmValue);
-        if (!Number.isFinite(amount) || amount <= 0) { setTmHint("请填写有效的时间间隔。"); return; }
-        const delayMs = amount * UNIT_MS[tmUnit];
-        if (delayMs < 60_000) { setTmHint("间隔至少 1 分钟。"); return; }
-        if (delayMs > 7 * 86_400_000) { setTmHint("间隔最长 7 天。"); return; }
-        addChatContact(tmCharId);
-        const session = createOrGetSession(tmCharId);
-        const now = Date.now();
-        const schedule: TimedWakeSchedule = {
-            id: makeTimedWakeId(session.id),
-            sessionId: session.id,
-            characterId: tmCharId,
-            createdAt: now,
-            fireAt: now + delayMs,
-            delayMinutes: Math.max(1, Math.round(delayMs / 60000)),
-            intent: "主动联系",
-            source: "user",
-        };
-        saveTimedWakeSchedule(schedule);
-        setTmHint(`已创建：${amount}${UNIT_LABEL[tmUnit]}后 TA 会主动来找你。`);
-        refreshTimedSchedules();
-    };
-
-    const handleDeleteTimedMsg = (schedule: TimedWakeSchedule) => {
-        removeTimedWakeSchedule(schedule.id);
-        refreshTimedSchedules();
-    };
-
-    const formatFireAt = (fireAt: number) => {
-        const remainMinutes = Math.max(0, Math.round((fireAt - Date.now()) / 60000));
-        const remain = remainMinutes >= 1440
-            ? `${Math.round(remainMinutes / 1440 * 10) / 10} 天后`
-            : remainMinutes >= 60
-                ? `${Math.round(remainMinutes / 60 * 10) / 10} 小时后`
-                : `${remainMinutes} 分钟后`;
-        const absolute = new Date(fireAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-        return `${remain}（${absolute}）`;
-    };
-
-    return (
-      <>
-        <PageShell title="定时消息" onBack={onBack} className="absolute inset-0 z-[100]">
-            <div className="page-menu profile-settings-menu">
-                {(
-                    <>
-                        <p className="menu-group-desc mx-2">安静时段</p>
-                        <div className="menu-group">
-                            <div className="menu-item">
-                                <ProfileSettingsIcon icon={Moon} color={BINDING_ACCENTS.memory} />
-                                <div className="menu-label-group">
-                                    <span className="menu-label">安静时段</span>
-                                    <span className="menu-desc">时段内角色不主动推送，回复你的消息不受影响</span>
-                                </div>
-                                <Toggle
-                                    checked={quietEnabled}
-                                    onChange={enabled => { setQuietEnabled(enabled); persistQuietHours(enabled, quietStart, quietEnd); }}
-                                />
-                            </div>
-                            {quietEnabled && (
-                                <div className="menu-item">
-                                    <div className="menu-label-group">
-                                        <span className="menu-label">时段</span>
-                                    </div>
-                                    <div className="menu-right flex items-center gap-1">
-                                        <input
-                                            type="time"
-                                            className="border-none outline-none bg-transparent ts-13 text-[var(--c-text)]"
-                                            value={quietStart}
-                                            onChange={e => { setQuietStart(e.target.value); persistQuietHours(true, e.target.value, quietEnd); }}
-                                        />
-                                        <span className="ts-13 opacity-60">至</span>
-                                        <input
-                                            type="time"
-                                            className="border-none outline-none bg-transparent ts-13 text-[var(--c-text)]"
-                                            value={quietEnd}
-                                            onChange={e => { setQuietEnd(e.target.value); persistQuietHours(true, quietStart, e.target.value); }}
-                                        />
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-                    </>
-                )}
-                <p className="menu-group-desc mx-2">定时主动消息</p>
-                <div className="menu-group">
-                    <div className="menu-item">
-                        <ProfileSettingsIcon icon={Send} color={BINDING_ACCENTS.preset} />
-                        <div className="menu-label-group">
-                            <span className="menu-label">触发方式</span>
-                        </div>
-                        <div className="menu-right">
-                            <select
-                                className="text-right border-none outline-none ts-13 text-[var(--c-text)] bg-transparent"
-                                value={tmMode}
-                                onChange={e => setTmMode(e.target.value as "idle" | "once")}
-                            >
-                                <option value="idle">长时间没消息时（可重复）</option>
-                                <option value="once">固定时间后（一次）</option>
-                            </select>
-                        </div>
-                    </div>
-                    <div className="menu-item">
-                        <ProfileSettingsIcon icon={User} color={BINDING_ACCENTS.identity} />
-                        <div className="menu-label-group">
-                            <span className="menu-label">角色</span>
-                        </div>
-                        <div className="menu-right">
-                            <select
-                                className="text-right border-none outline-none ts-13 text-[var(--c-text)] bg-transparent"
-                                value={tmCharId}
-                                onChange={e => setTmCharId(e.target.value)}
-                            >
-                                <option value="">选择角色...</option>
-                                {loadCharacters().map(character => (
-                                    <option key={character.id} value={character.id}>{character.name}</option>
-                                ))}
-                            </select>
-                        </div>
-                    </div>
-                    {tmMode === "once" ? (
-                        <div className="menu-item">
-                            <ProfileSettingsIcon icon={Clock} color={BINDING_ACCENTS.voice} />
-                            <div className="menu-label-group">
-                                <span className="menu-label">多久之后</span>
-                            </div>
-                            <div className="menu-right flex items-center gap-1">
-                                <input
-                                    type="number"
-                                    min={1}
-                                    className="w-[64px] text-right border-none outline-none ts-13 text-[var(--c-text)] bg-transparent"
-                                    value={tmValue}
-                                    onChange={e => setTmValue(e.target.value)}
-                                />
-                                <select
-                                    className="border-none outline-none ts-13 text-[var(--c-text)] bg-transparent"
-                                    value={tmUnit}
-                                    onChange={e => setTmUnit(e.target.value as "minute" | "hour" | "day")}
-                                >
-                                    <option value="minute">分钟</option>
-                                    <option value="hour">小时</option>
-                                    <option value="day">天</option>
-                                </select>
-                            </div>
-                        </div>
-                    ) : (
-                        <div className="menu-item">
-                            <ProfileSettingsIcon icon={Clock} color={BINDING_ACCENTS.voice} />
-                            <div className="menu-label-group">
-                                <span className="menu-label">沉默超过</span>
-                                <span className="menu-desc">填两个数则在该区间内随机</span>
-                            </div>
-                            <div className="menu-right flex items-center gap-1 ts-13">
-                                <input
-                                    type="number"
-                                    min={1}
-                                    className="w-[48px] text-right border-none outline-none ts-13 text-[var(--c-text)] bg-transparent"
-                                    value={tmIdleValue}
-                                    onChange={e => setTmIdleValue(e.target.value)}
-                                />
-                                <span className="ts-13 opacity-60">~</span>
-                                <input
-                                    type="number"
-                                    min={1}
-                                    placeholder="固定"
-                                    className="w-[48px] text-right border-none outline-none ts-13 text-[var(--c-text)] bg-transparent"
-                                    value={tmIdleValueMax}
-                                    onChange={e => setTmIdleValueMax(e.target.value)}
-                                />
-                                <select
-                                    className="border-none outline-none ts-13 text-[var(--c-text)] bg-transparent"
-                                    value={tmIdleUnit}
-                                    onChange={e => setTmIdleUnit(e.target.value as "minute" | "hour" | "day")}
-                                >
-                                    <option value="minute">分钟</option>
-                                    <option value="hour">小时</option>
-                                    <option value="day">天</option>
-                                </select>
-                            </div>
-                        </div>
-                    )}
-                    <div className="menu-item" style={{ alignItems: "stretch", flexDirection: "column", gap: 8 }}>
-                        <button className="ui-btn ui-btn-soft-action w-full" onClick={tmMode === "idle" ? handleCreateIdleRule : handleCreateTimedMsg}>
-                            创建
-                        </button>
-                    </div>
-                </div>
-                <p className="menu-group-desc mx-2">
-                    {tmHint || (tmMode === "idle"
-                        ? `你长时间不发消息时 TA 会主动来找你；不回复最多连发 ${IDLE_RECONNECT_MAX_CONSECUTIVE} 次，回复后重新开始计。每个角色一条规则。`
-                        : "每个角色同时仅保留一条，新建会替换旧的。关掉后台由服务端接管生成并推送（需开启离线推送）。")}
-                </p>
-
-                {(timedSchedules.length > 0 || idleRules.length > 0) && (
-                    <>
-                        <p className="menu-group-desc mx-2">已排期</p>
-                        <div className="menu-group">
-                            {idleRules.map(rule => {
-                                const charName = loadCharacters().find(c => c.id === rule.characterId)?.name ?? "未知角色";
-                                const formatMin = (mins: number) => {
-                                    const h = Math.floor(mins / 60);
-                                    const m = mins % 60;
-                                    return `${h ? `${h}小时` : ""}${m ? `${m}分钟` : h ? "" : "0分钟"}`;
-                                };
-                                const intervalLabel = isRandomIdleInterval(rule)
-                                    ? `${formatMin(rule.intervalMinutes)}~${formatMin(rule.intervalMaxMinutes!)}·随机`
-                                    : formatMin(rule.intervalMinutes);
-                                return (
-                                    <div key={rule.id} className="menu-item">
-                                        <div className="menu-label-group" style={{ minWidth: 0, flex: 1 }}>
-                                            <span className="menu-label">{charName} · 沉默超过 {intervalLabel}（连发 {rule.consecutiveCount}/{IDLE_RECONNECT_MAX_CONSECUTIVE}）</span>
-                                            <span className="menu-desc" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>长时间没消息时主动来找你</span>
-                                        </div>
-                                        <button className="ui-btn ui-btn-outline py-1 px-3 ts-12" style={{ whiteSpace: "nowrap", color: "var(--c-danger)" }} onClick={() => handleDeleteIdleRule(rule)}>删除</button>
-                                    </div>
-                                );
-                            })}
-                            {timedSchedules.map(schedule => {
-                                const charName = loadCharacters().find(c => c.id === schedule.characterId)?.name ?? "未知角色";
-                                return (
-                                    <div key={schedule.id} className="menu-item">
-                                        <div className="menu-label-group" style={{ minWidth: 0, flex: 1 }}>
-                                            <span className="menu-label">{charName} · {formatFireAt(schedule.fireAt)}</span>
-                                            <span className="menu-desc" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>固定时间后主动来找你</span>
-                                        </div>
-                                        <button className="ui-btn ui-btn-outline py-1 px-3 ts-12" style={{ whiteSpace: "nowrap", color: "var(--c-danger)" }} onClick={() => handleDeleteTimedMsg(schedule)}>删除</button>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    </>
-                )}
-            </div>
-        </PageShell>
-      </>
     );
 }
