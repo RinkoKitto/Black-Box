@@ -7,6 +7,7 @@ import type { IconId } from "@/lib/desktop-config";
 export interface SafehouseEventMap {
   "open-app": { appId: IconId | string; subPage?: string };
   "safehouse-achievement-unlocked": { id: string; title: string; description?: string };
+  "chat-messages-updated": { sessionId: string };
   "chat-message-pushed": { sessionId: string; messageId?: string };
   "chat-request-reply": { sessionId: string };
   "theme-package-installed": { packageId?: string };

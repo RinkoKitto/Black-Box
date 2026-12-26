@@ -20,37 +20,15 @@ import {
   Wallpaper,
 } from "lucide-react";
 import CSSSchemeBar from "@/components/ui/css-scheme-picker";
-import { GlassIcon } from "@/components/ui/glass-icon";
-import { normalizeThemeProfile, resolveActiveIconSkins, DEFAULT_THEME_PROFILE, type ThemeProfile } from "@/lib/theme-types";
+import { normalizeThemeProfile, resolveActiveIconSkins, type ThemeProfile } from "@/lib/theme-types";
 import type { DesktopIconId, IconId } from "@/lib/desktop-config";
 import { DOCK_DEFAULT, PAGE_1_DEFAULT, PAGE_2_DEFAULT, PAGE_3_DEFAULT, ICONS } from "@/lib/desktop-config";
 import type { DesktopFolderMap, DesktopIconLayout } from "@/lib/desktop-layout-storage";
 import { PageShell } from "@/components/ui/page-shell";
 import { readPwaDisplayPreference, writePwaDisplayPreference } from "@/lib/pwa-display-mode";
-import {
-  getBootSplashStyle,
-  setBootSplashStyle,
-  triggerBootSplashPreview,
-  type BootSplashStyle,
-} from "@/components/boot-splash";
-import {
-  GRID_COLS,
-  GRID_ROWS,
-  WIDGET_CATALOG,
-  WIDGET_SIZE_CELLS,
-  type WidgetInstance,
-  type WidgetType,
-} from "@/lib/widget-types";
-import {
-  buildOccupancyGrid,
-  canPlaceWidget,
-  placeWidget,
-  removeWidget,
-  loadDIYTemplates,
-  saveDIYTemplates,
-} from "@/lib/widget-storage";
+import { WIDGET_CATALOG, type WidgetInstance, type WidgetType } from "@/lib/widget-types";
+import { loadDIYTemplates, saveDIYTemplates } from "@/lib/widget-storage";
 import { WidgetRenderer } from "@/components/widgets/widget-renderer";
-import { isSmoothModeEnabled, setSmoothMode } from "@/lib/perf-mode";
 import { IconGlyph } from "@/components/icon-glyph";
 import {
   saveThemeAssetFromBlob,
@@ -109,14 +87,6 @@ type PhoneThemeAppProps = {
   iconSkins: Record<string, string | null>;
   wallpaperStyle?: CSSProperties;
 };
-
-function IconChevronRight() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-      <polyline points="9 18 15 12 9 6" />
-    </svg>
-  );
-}
 
 function IconPalette() {
   return <PaintBucket size={22} strokeWidth={1.75} />;

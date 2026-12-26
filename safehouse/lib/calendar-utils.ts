@@ -70,32 +70,6 @@ export function getWeekdayLabel(dateOrIso: Date | string): string {
   return WEEKDAY_LABELS[date.getDay()];
 }
 
-export function formatMonthDay(dateOrIso: Date | string): string {
-  const date = typeof dateOrIso === "string" ? parseIsoDate(dateOrIso) : dateOrIso;
-  return `${date.getMonth() + 1}/${date.getDate()}`;
-}
-
-export function getMonthMatrix(anchorDate: string): string[][] {
-  const focus = parseIsoDate(anchorDate);
-  const firstDay = new Date(focus.getFullYear(), focus.getMonth(), 1);
-  const gridStart = startOfWeek(firstDay);
-  return Array.from({ length: 6 }, (_, weekIdx) =>
-    Array.from({ length: 7 }, (_, dayIdx) => {
-      const current = new Date(gridStart);
-      current.setDate(gridStart.getDate() + weekIdx * 7 + dayIdx);
-      return formatIsoDate(current);
-    }),
-  );
-}
-
-export function isSameMonth(dateA: string, dateB: string): boolean {
-  return dateA.slice(0, 7) === dateB.slice(0, 7);
-}
-
-export function isDateInWeek(date: string, weekStart: string): boolean {
-  return getWeekDates(weekStart).includes(date);
-}
-
 export function timeToMinutes(value: string): number {
   const match = value.match(/^(\d{1,2}):(\d{2})$/);
   if (!match) return NaN;
@@ -142,13 +116,6 @@ export function sortScheduleItems(items: CalendarScheduleItem[]): CalendarSchedu
     if (a.endTime !== b.endTime) return a.endTime.localeCompare(b.endTime);
     return a.title.localeCompare(b.title);
   });
-}
-
-export function formatWeekRangeLabel(weekStart: string): string {
-  const dates = getWeekDates(weekStart);
-  const start = parseIsoDate(dates[0]);
-  const end = parseIsoDate(dates[6]);
-  return `${start.getMonth() + 1}月${start.getDate()}日 - ${end.getMonth() + 1}月${end.getDate()}日`;
 }
 
 export function getOwnerStorageKey(ownerType: string, ownerId: string): string {

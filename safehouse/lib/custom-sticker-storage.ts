@@ -161,10 +161,6 @@ export async function deleteStickerPack(packId: string): Promise<void> {
     writeAssignments(assignments);
 }
 
-export function renameStickerPack(packId: string, newName: string): void {
-    updateStickerPackInfo(packId, { name: newName });
-}
-
 /** 一次写完名称与备注：分两次读改写会在中途失败时留下「名字改了、备注没改」的半更新状态。 */
 export function updateStickerPackInfo(packId: string, info: { name?: string; note?: string }): void {
     const packs = readPacks();

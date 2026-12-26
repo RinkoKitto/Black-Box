@@ -1,3 +1,4 @@
+import { forModel } from "@/lib/ai-history";
 // lib/friend-request-engine.ts
 // Handles AI reaction when a user deletes a friend.
 // The AI can choose to send a friend request (up to 3 rounds) or give up.
@@ -27,33 +28,6 @@ import type { ContentAppId } from "./settings-types";
 import { kvSet, registerDynamicPrefix } from "./kv-db";
 
 const MAX_ROUNDS = 3;
-
-/**
- * Trigger AI reaction after user deletes a friend.
- * Fire-and-forget — call from settings panel, results appear in "新的朋友" UI.
- */
-export async function triggerDeleteFriendReaction(characterId: string): Promise<void> {
-    const chars = loadCharacters();
-    const char = chars.find(c => c.id === characterId);
-    if (!char) return;
-
-    const userName = resolveUserIdentity(characterId, "chat")?.name ?? "用户";
-
-    // Find the session (still exists after contact removal)
-    const sessions = loadChatSessions();
-    const session = sessions.find(s => !s.isGroup && s.contactId === characterId);
-    if (!session) return;
-
-    // Push system message recording the deletion
-    pushChatMessage({
-        sessionId: session.id,
-        role: "system",
-        content: `${char.name}已被${userName}删除好友`,
-    });
-
-    // Call LLM for AI reaction
-    await generateAndStoreFriendRequest(session, characterId, 1);
-}
 
 /**
  * Trigger AI reaction after user rejects a friend request.
@@ -138,7 +112,7 @@ async function generateAndStoreFriendRequest(
     round: number,
 ): Promise<void> {
     try {
-        const messages = loadChatMessages(session.id);
+        const messages = forModel(loadChatMessages(session.id));
 
         // Inject virtual round-info message (not saved to storage)
         const augmented = [...messages, {

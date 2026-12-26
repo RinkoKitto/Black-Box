@@ -1,4 +1,48 @@
-**最新交接请先读本页顶部（Safehouse + Black Box）与 [blackbox/NEXT_SESSION.md](blackbox/NEXT_SESSION.md)（黑匣子 0.4.0 明细）。** 旧版本段落仅作历史。
+# Safehouse、Cloud 与 Black Box 开发交接 · 2026-12-25
+
+**接手后先处理聊天通话残留，再处理云消息落盘确认。** 两项分开提交。本文记录审查结论和建议施工顺序，下面未勾选的事项尚未实施。旧交接中的初始化、改名等任务不自动续做。
+
+正式工作区为 `D:\11我的\Safehouse`。交接时本地和 GitHub main 均为 [3be14bd](https://github.com/RinkoKitto/Black-Box/tree/3be14bd6ac351457b726d6356aaba16188eccb16)，对照版本为 `3a14bc4`。接手先运行 `git status --short` 和 `git log -1 --oneline`。若版本已变，按下文符号重新定位，跳过已完成事项，保留用户未提交改动。
+
+先读根目录 AGENTS.md、STATUS.md、docs/ARCHITECTURE.md，再读所改子系统的约定。黑匣子细节见 blackbox/NEXT_SESSION.md。以当前源码和复跑证据为准。
+
+## 已完成及验证边界
+
+| 子系统 | 已确认 | 仍需注意 |
+| --- | --- | --- |
+| Safehouse | TS/TSX 从 345 个文件、140,216 行降至 284 个、115,080 行。聊天小窗已移到 components/ui，新增 lib/clipboard.ts。音乐工具注册、Prompt 收集已有调用 | 聊天室仍有 6,760 行。删除的页面留下了空实现和触发路径。提交说明记录类型检查与 Vite 构建通过，审查时未独立复跑前端、打包 APK 或真机验收 |
+| Cloud | 拉取和 SSE 已改为等待 /sync/ack。审查复跑 4 项测试通过，含未确认重拉和确认后停止重拉 | 测试没有证明手机成功落盘后才发确认。未在 H618 联调 |
+| Black Box | organizer.py 已通过 Store 公开方法获取批次、提交和记录失败。审查复跑 69 项测试通过 | 暂不重写存储层，不改数据库格式。旧交接的测试数属于其他版本 |
+
+## 第一批 · 先关闭仍可触发的通话路径
+
+- [ ] 从 safehouse/lib/follow-up-service.ts 的 `ai-call-trigger`、消息解析、聊天按钮和会话恢复入口追踪到 components/chat/chat-room.tsx。检查 `showVoiceCall`、`showVideoCall`、`triggerCall` 和 `GroupCallScreen`。约 69–73 行的组件返回 null，约 5411–5434 行群聊分支仍提前返回它。若进入该分支，聊天室可能空白。此为静态风险，尚未真机复现。
+- [ ] 删除已下线通话功能的入口、活动状态、监听、触发、提前返回、空组件和专属提示词。旧消息仅需可读，旧会话恢复时忽略失效的通话状态。保留普通语音消息、正常群聊与聊天小窗。
+- [ ] 用虚构角色 Keith 测试私聊、群聊、历史通话卡片和旧来电事件。确认不出现空页、无效按钮或残留来电条，仍可收发消息、切换会话、关闭及重新打开小窗。保存修复前后结果。
+
+## 第二批 · 让云端确认以本地持久化为准
+
+- [ ] 追踪 safehouse/lib/cloud-sync.ts 的 `deliverToLocalChat` → chat-storage.ts 的 `pushChatMessage` → chat-db.ts 的 `dbPutMessage`。当前最后一步返回 void，异步失败只记日志。去重 ID 和 ACK 可能先于写盘成功。保留现有服务端确认协议。
+- [ ] 给云消息增加可等待的写入接口，使用稳定云消息 ID，在同一 IndexedDB 事务保存消息和去重依据。成功提交后再通知和确认。收到重复消息时只补确认。失败时不确认、不提前标记成功。不要仅对返回 void 的函数加 await。
+- [ ] 拉取和 SSE 共用相同路径。分别模拟写盘失败、提交后断网、确认请求丢失、重启重投、两路并发和超过 50 条积压。验收要求为失败能重试、已提交消息只保留一份、通知不重复。保留旧去重记录，无法核实的历史 ID 不批量重放或清除。
+
+## 后续步骤 · 每批独立验收
+
+1. **逐功能清理空实现。** 依次检查离线模式、聊天插件、钱包与礼物、屏幕特效及朋友圈。用 `rg -n 'loadChatOfflineTurns|emitChatPluginEvent|GroupCallScreen|\.\.\._a: any\[\]' safehouse` 定位。基线中最后一种写法出现 59 次，属于排查线索。逐个核实调用方和历史读取需求，不能全局替换或搬到统一空壳文件。移除旧功能时保留仍在使用的自定义桌面组件。
+2. **用音乐做可移除性试点。** 保留音乐产品能力。把 tool-executor.ts 中的音乐处理器和注册迁入音乐模块，核对 `ensureMusicToolsRegistered` 与 `isMusicControlToolName` 两条路径，完成权限和私聊、群聊上下文对照后再删旧分派。临时分支移除模块和注册项，验证桌面、聊天小窗、旧歌曲卡片、工具列表、备份恢复。演练不合入正式分支。
+3. **减少跨层依赖。** 将云通知配置读写移出设置页，解除 cloud-sync.ts 与 notification-cloud-settings.tsx 的双向导入。按实际业务从聊天室、桌面和工具执行器移出职责。避免只切小文件、增加无实际用途的包装层。
+4. **防止回退。** 先检查现有脚本和 CI，优先复用现有工具。对新增空实现、无效引用、跨模块反向依赖做增量检查。先记录存量，按改动逐步消化。不要按行数机械拆文件。
+
+## 验证与交付
+
+- Safehouse 在 safehouse/ 内使用项目锁定依赖，运行 `npx --no-install tsc --noEmit` 和 `npm run build`，再做对应场景验收。删除 CSS 后重点查看聊天、桌面、小组件、音乐及主题在深浅色和窄屏下的表现。
+- Cloud 在 cloud/ 内运行 `python -B -m unittest discover -s tests`。Black Box 在 blackbox/ 内临时设置 PowerShell 的 `$env:PYTHONPATH='src'` 后运行同一命令。使用独立终端，避免环境变量影响其他项目。
+- 仅用虚构数据和本地模拟服务。保留用户聊天、记忆、原始来源、备份、许可证与致谢。IF 线不得写入主线记忆。不调用付费模型，不更改生产设备或清空真实数据。
+- 每批记录改了什么、删除了哪些旧路径、实际运行了哪些检查、尚未验证什么。失败时单独回退对应代码改动，不回滚或清理用户数据。按仓库约定更新 STATUS.md、HANDOFF.md 和适用的 CHANGELOG.md。区分代码完成、构建通过、APK 生成和安卓真机通过。
+
+---
+
+## 历史交接（仅供追溯）
 
 # Safehouse & Black Box 交接 · 2026-12-24
 

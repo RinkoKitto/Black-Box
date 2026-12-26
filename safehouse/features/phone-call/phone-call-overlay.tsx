@@ -18,7 +18,8 @@ import {
 } from "lucide-react";
 import type { Character } from "@/lib/character-types";
 import { createSTTSession, type STTSession } from "@/lib/stt-service";
-import { loadChatSettings, saveChatSettings } from "@/features/chat-settings/store";
+import { getCallPreferences, setCallSilenceMode } from "@/features/chat-settings";
+import { CallBudget } from "./call-budget";
 import { playCallSpeech, requestCallReply } from "./call-engine";
 import {
     CALL_SILENCE_OPTIONS,
@@ -50,7 +51,8 @@ export function PhoneCallOverlay({
     incoming = false,
     onEnded,
 }: PhoneCallOverlayProps) {
-    const initialSettings = loadChatSettings(character.id);
+    const initialSettings = getCallPreferences(character.id);
+    const budget = useRef(new CallBudget());
 
     const [phase, setPhase] = useState<CallPhase>(incoming ? "incoming" : "ringing");
     const [durationSec, setDurationSec] = useState(0);
@@ -141,7 +143,9 @@ export function PhoneCallOverlay({
 
     // 卸载时兜底释放所有硬件与定时器
     useEffect(() => {
+        closedRef.current = false;
         return () => {
+            closedRef.current = true;
             stopAllHardware();
         };
     }, [stopAllHardware]);
@@ -183,6 +187,8 @@ export function PhoneCallOverlay({
     const runAssistantTurn = useCallback(
         async (trigger: "greeting" | "user" | "silence", silenceMinutes?: number) => {
             if (closedRef.current || busyRef.current) return;
+            if (!budget.current.begin(trigger)) return;
+            let succeeded = false;
             busyRef.current = true;
             clearSilenceTimer();
             setIsThinking(true);
@@ -201,6 +207,7 @@ export function PhoneCallOverlay({
                     trigger,
                     silenceMinutes,
                     frameDataUrl,
+                    reserveRequest: () => budget.current.reserveRequest(trigger),
                     signal: controller.signal,
                 });
 
@@ -211,6 +218,7 @@ export function PhoneCallOverlay({
                     return;
                 }
 
+                succeeded = Boolean(res.text || res.shouldHangup);
                 if (res.text) {
                     appendTurn("assistant", res.text);
                     setIsThinking(false);
@@ -232,13 +240,16 @@ export function PhoneCallOverlay({
 
                 if (res.shouldHangup) {
                     setStatusText(`${character.name} 挂断了电话`);
-                    window.setTimeout(() => finishCall("ai"), 900);
+                    finishCall("ai");
                     return;
                 }
 
                 setStatusText("通话中");
                 lastActivityRef.current = Date.now();
+            } catch {
+                if (!closedRef.current) setStatusText("通话请求失败，请稍后再试");
             } finally {
+                budget.current.finish(succeeded);
                 busyRef.current = false;
                 setIsThinking(false);
                 setIsSpeaking(false);
@@ -253,6 +264,10 @@ export function PhoneCallOverlay({
     const scheduleSilenceCheck = useCallback(() => {
         clearSilenceTimer();
         if (closedRef.current || phase !== "connected") return;
+        if (budget.current.paused) {
+            setStatusText("已暂停自动接话，仍可主动说话");
+            return;
+        }
         const delayMs = pickNextSilenceDelayMs(silenceModeRef.current);
         if (!delayMs) return;
 
@@ -272,8 +287,7 @@ export function PhoneCallOverlay({
         setSilenceMode(nextMode);
         silenceModeRef.current = nextMode;
         setShowSilencePicker(false);
-        const cur = loadChatSettings(character.id);
-        saveChatSettings(character.id, { ...cur, callSilenceMode: nextMode });
+        setCallSilenceMode(character.id, nextMode);
         lastActivityRef.current = Date.now();
         scheduleSilenceCheck();
     };

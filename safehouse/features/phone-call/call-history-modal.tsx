@@ -24,6 +24,7 @@ export function CallHistoryModal({
     const [expandedId, setExpandedId] = useState<string | null>(null);
 
     const handleDelete = (id: string) => {
+        if (!window.confirm("仅从通话列表移除这条记录？聊天中的通话摘要和已形成的记忆会保留。")) return;
         deleteCallHistoryRecord(id);
         setRecords(loadCallHistory(characterId));
         if (expandedId === id) setExpandedId(null);
@@ -118,7 +119,7 @@ export function CallHistoryModal({
                                             type="button"
                                             onClick={() => handleDelete(rec.id)}
                                             className="p-1.5 text-slate-300 hover:text-rose-500 shrink-0"
-                                            aria-label="删除记录"
+                                            aria-label="仅从通话列表移除"
                                         >
                                             <Trash2 className="w-3.5 h-3.5" />
                                         </button>

@@ -381,28 +381,3 @@ export function extractLLMContent(data: Record<string, unknown>, provider?: stri
     // Strip non-user-facing model metadata before any downstream processing
     return stripHallucinatedTimestamps(stripReasoningMarkup(raw));
 }
-
-/**
- * Extract reasoning/thinking content from API response (DeepSeek-R1, Anthropic Claude extended thinking).
- * Returns the reasoning text or empty string if none found.
- * Only used by story mode to prepend as <think> block.
- */
-export function extractReasoningContent(data: Record<string, unknown>): string {
-    if (!data) return "";
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const d = data as any;
-
-    // DeepSeek-R1: reasoning_content field
-    const reasoning = d?.choices?.[0]?.message?.reasoning_content;
-    if (reasoning) return String(reasoning).trim();
-
-    // Anthropic: thinking blocks in content array
-    if (Array.isArray(d?.content)) {
-        const thinkingBlocks = d.content
-            .filter((b: any) => b.type === "thinking" && b.thinking)
-            .map((b: any) => String(b.thinking).trim());
-        if (thinkingBlocks.length > 0) return thinkingBlocks.join("\n\n");
-    }
-
-    return "";
-}

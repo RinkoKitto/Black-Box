@@ -135,10 +135,6 @@ export function subscribeDownload(fn: Listener): () => void {
     return () => listeners.delete(fn);
 }
 
-export function getDownloadState(): DownloadState {
-    return state;
-}
-
 function persistResumable() {
     try {
         if (state.phase === "paused" || state.phase === "downloading") {

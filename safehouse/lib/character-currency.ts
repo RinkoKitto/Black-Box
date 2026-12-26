@@ -90,11 +90,6 @@ export function resolveCharacterCurrency(char: Pick<Character, "currency" | "tim
     return CURRENCY_BY_CODE.get(DEFAULT_CURRENCY_CODE)!;
 }
 
-/** 编辑器下拉里所有可选项（含「自动」哨兵之外的目录本身）。 */
-export function currencyDisplayLabel(cur: CharacterCurrency): string {
-    return `${cur.nameCn} ${cur.code} ${cur.symbol}`;
-}
-
 function moneyRuleSuffix(): string {
     return "发红包、转账、代付、报价及一切涉及金额的表述，都按该货币的购买力书写（金额数字即该货币面额），不要按人民币量级换算；消息正文保持原本的语言和格式。";
 }

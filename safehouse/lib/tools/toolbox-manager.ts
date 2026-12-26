@@ -23,14 +23,7 @@ import {
     TOOLBOX_MANAGEMENT_CAPABILITY_ID,
     getInternalCapability,
 } from "../internal-capability-storage";
-import {
-    optionalStringArg,
-    requiredStringArg,
-    stringArrayArg,
-    stringifyLocalDataResult,
-    type ToolCall,
-    type ToolResult,
-} from "./tool-shared";
+import { optionalStringArg, type ToolCall, type ToolResult } from "./tool-shared";
 
 export function isToolboxManagementToolName(name: string): boolean {
     return name === "添加REST套件"
@@ -669,4 +662,3 @@ export async function executeToolboxManagementTool(call: ToolCall): Promise<Tool
         };
     }
 }
-

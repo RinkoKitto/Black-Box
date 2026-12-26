@@ -98,19 +98,6 @@ export function saveRestToolPackages(packages: RestToolPackageConfig[]): void {
     kvSet(REST_TOOL_PACKAGES_KEY, JSON.stringify(normalizeRestPackages(packages)));
 }
 
-export function createRestToolPackage(name: string): RestToolPackageConfig {
-    const now = Date.now();
-    return {
-        id: generateId("rest_pkg"),
-        name,
-        description: "",
-        enabled: true,
-        createdBy: "user",
-        createdAt: now,
-        updatedAt: now,
-    };
-}
-
 // One-time: the web reader still defaults to the server proxy (directFetch:false).
 // Older installs may have stored it with the old direct-fetch default.
 const BUILTIN_PROXY_MIGRATION_KEY = "migrate_builtin_tools_proxy_v1";
@@ -155,23 +142,6 @@ export function saveRestTools(tools: RestToolConfig[]): void {
     if (typeof window === "undefined") return;
     const normalized = ensureBuiltinTools(tools).map(normalizeRestTool);
     kvSet(REST_TOOLS_KEY, JSON.stringify(normalized));
-}
-
-export function createRestTool(name: string, packageId?: string): RestToolConfig {
-    const now = Date.now();
-    return {
-        id: generateId("tool"),
-        packageId,
-        name,
-        description: "",
-        endpoint: "",
-        method: "GET",
-        parameterSchema: '{"type":"object","properties":{}}',
-        enabled: false,
-        createdBy: "user",
-        createdAt: now,
-        updatedAt: now,
-    };
 }
 
 // ── Composite Tools ──────────────────────────
@@ -265,19 +235,6 @@ export function saveCompositeToolPackages(packages: CompositeToolPackageConfig[]
     kvSet(COMPOSITE_TOOL_PACKAGES_KEY, JSON.stringify(mergeBuiltinCompositePackages(normalizeCompositePackages(packages))));
 }
 
-export function createCompositeToolPackage(name: string): CompositeToolPackageConfig {
-    const now = Date.now();
-    return {
-        id: generateId("composite_pkg"),
-        name,
-        description: "",
-        enabled: true,
-        createdBy: "user",
-        createdAt: now,
-        updatedAt: now,
-    };
-}
-
 export function loadCompositeTools(): CompositeToolConfig[] {
     if (typeof window === "undefined") return [];
     try {
@@ -294,23 +251,6 @@ export function loadCompositeTools(): CompositeToolConfig[] {
 export function saveCompositeTools(tools: CompositeToolConfig[]): void {
     if (typeof window === "undefined") return;
     kvSet(COMPOSITE_TOOLS_KEY, JSON.stringify(mergeBuiltinCompositeTools(tools.map(normalizeCompositeTool))));
-}
-
-export function createCompositeTool(name: string, packageId?: string): CompositeToolConfig {
-    const now = Date.now();
-    return {
-        id: generateId("composite"),
-        packageId,
-        name,
-        description: "",
-        parameterSchema: '{"type":"object","properties":{}}',
-        steps: [],
-        outputTemplate: "",
-        enabled: false,
-        createdBy: "user",
-        createdAt: now,
-        updatedAt: now,
-    };
 }
 
 // ── MCP Servers ───────────────────────────────

@@ -11,7 +11,6 @@ import {
 } from "@/lib/settings-storage";
 import type { RegexConfig, RegexRule } from "@/lib/settings-types";
 import { testRegexRule } from "@/lib/llm-prompt-assembler";
-import { MacroEngine } from "@/lib/macro-engine";
 import { areTagsEqual, getTagProfileId, getTagsLabel, type TagProfile } from "@/lib/content-tag-utils";
 import { SettingsContext } from "../phone-settings-app";
 import { BottomSheet, ConfirmDialog, TextExpandModal } from "@/components/ui/modal";

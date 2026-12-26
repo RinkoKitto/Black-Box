@@ -1,4 +1,5 @@
 "use client";
+import { emitAppEvent } from "@/lib/core/event-bus";
 
 // features/message-actions/forward-modal.tsx — 转发消息给其他联系人/群聊
 
@@ -47,7 +48,7 @@ export function ForwardModal({
             role: "user",
             content: text,
         });
-        window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId: target.session.id } }));
+        emitAppEvent("chat-messages-updated", { sessionId: target.session.id });
         onForwarded(target.name, cleanItems.length);
         onClose();
     };

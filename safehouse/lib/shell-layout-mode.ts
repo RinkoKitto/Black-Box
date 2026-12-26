@@ -18,12 +18,6 @@ export function isPhoneShellMobile(): boolean {
     return window.matchMedia(MOBILE_MQ).matches;
 }
 
-/** 主指针是否触摸（原生壳恒真；浏览器看媒体查询）。 */
-export function isTouchPrimary(): boolean {
-    if (Capacitor.isNativePlatform()) return true;
-    return window.matchMedia(TOUCH_MQ).matches;
-}
-
 /**
  * 把判定结果同步成 <html> 上的 class，供 styles/phone-shell.css 使用：
  *   html.phone-shell-mobile  → 手机全屏壳布局（对应原 ≤500px 媒体查询块）

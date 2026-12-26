@@ -3,14 +3,22 @@
 import {
     chatDb,
     initChatDb,
-    dbPutMessage, dbPutCloudMessageAtomic, dbDeleteMessage, dbDeleteMessagesBySession, dbDeleteMessagesByIds,
-    dbPutMessages, dbPutSession, dbPutSessions, dbPutContacts, dbDeleteSession,
-    dbReplaceContacts, dbReplaceSessions, dbBulkPutMessages,
+    dbPutMessage,
+    dbPutCloudMessageAtomic,
+    dbDeleteMessage,
+    dbDeleteMessagesBySession,
+    dbDeleteMessagesByIds,
+    dbPutMessages,
+    dbPutSessions,
+    dbPutContacts,
+    dbDeleteSession,
+    dbReplaceContacts,
+    dbReplaceSessions,
+    dbBulkPutMessages,
 } from "./chat-db";
 import { resolveUserIdentity } from "./settings-storage";
 import { loadCharacters, saveCharacters } from "./character-storage";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
-const emitChatPluginEvent = (..._a: any[]) => {}; const runChatPluginTransformSync = <T,>(_e: string, v: T, ..._a: any[]): T => v;
 import { recordUserInteraction } from "./character-tier";
 import { parseAIResponse } from "./rich-message-parser";
 import { extractTextToolDirectiveText } from "./text-tool-protocol";
@@ -108,6 +116,7 @@ export type NativeToolCallRecord = { id: string; name: string; args: Record<stri
 export type NativeToolResultRecord = { toolCallId: string; name: string; content: string };
 
 export type ChatMessage = {
+    callHistoryId?: string;
     id: string;
     sessionId: string;
     role: ChatMessageRole;
@@ -1450,11 +1459,6 @@ export function pushChatMessage(msg: Omit<ChatMessage, "id" | "createdAt" | "sta
         status: msg.status || "sent"
     };
 
-    // 聊天插件织入点：消息落库前同步改写（全部消息路径都会经过这里）
-    const pluginResult = runChatPluginTransformSync("message.beforePersist", { message: newMsg });
-    if (pluginResult.message && typeof pluginResult.message === "object" && pluginResult.message.id === newMsg.id) {
-        newMsg = pluginResult.message;
-    }
 
     // 仿真拉黑（私聊）：用户把角色拉黑后，角色发出去的消息会被用户拒收——
     // 角色消息标记 rejected（界面上显示仿微信红色感叹号 + 拒收提示）；
@@ -1529,7 +1533,6 @@ export function pushChatMessage(msg: Omit<ChatMessage, "id" | "createdAt" | "sta
     if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent(CHAT_MESSAGE_PUSHED_EVENT, { detail: { message: newMsg } }));
     }
-    emitChatPluginEvent("message.persisted", { message: newMsg });
 
     return newMsg;
 }
@@ -1586,10 +1589,6 @@ export async function persistCloudChatMessage(input: {
             status: "sent",
         };
 
-        const pluginResult = runChatPluginTransformSync("message.beforePersist", { message: newMsg });
-        if (pluginResult.message && typeof pluginResult.message === "object" && pluginResult.message.id === newMsg.id) {
-            newMsg = pluginResult.message;
-        }
 
         const sessionForBlock = _sessionsCache.find(s => s.id === newMsg.sessionId);
         if (sessionForBlock && !sessionForBlock.isGroup && sessionForBlock.isBlacklisted) {
@@ -1647,7 +1646,6 @@ export async function persistCloudChatMessage(input: {
         if (typeof window !== "undefined") {
             window.dispatchEvent(new CustomEvent(CHAT_MESSAGE_PUSHED_EVENT, { detail: { message: committedMsg } }));
         }
-        emitChatPluginEvent("message.persisted", { message: committedMsg });
 
         return { inserted: true, message: committedMsg };
     });
@@ -2120,9 +2118,6 @@ export function clearChatSessionMessages(sessionId: string) {
 function dispatchDeletedMessages(messages: ChatMessage[]): void {
     if (typeof window === "undefined" || messages.length === 0) return;
     window.dispatchEvent(new CustomEvent(CHAT_MESSAGES_DELETED_EVENT, { detail: { messages } }));
-    for (const message of messages) {
-        emitChatPluginEvent("message.deleted", { id: message.id, sessionId: message.sessionId });
-    }
 }
 
 export type ClearChatSessionToolHistoryResult = {
@@ -2407,8 +2402,6 @@ export function updateChatMessage(
         sessions[sessIdx].updatedAt = updated.createdAt;
         saveChatSessions(sessions);
     }
-
-    emitChatPluginEvent("message.updated", { id: messageId, patch });
 
     return updated;
 }

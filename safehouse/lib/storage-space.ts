@@ -23,8 +23,6 @@ import {
   MEDIA_STORE_PROTOCOL,
   restoreMediaTombstones,
 } from "./media-cache-storage";
-const hydrateMomentsDb = async () => {}; const momentsDb: any = { posts: { toArray: async () => [], put: async () => {}, delete: async () => {}, each: async () => {} } }; const getAllMomentPostsFromDb = async (): Promise<any[]> => [];
-const getAllPosts = (): any[] => []; const loadMomentPosts = (): any[] => []; const saveMomentPosts = (..._a: any[]) => {}; const hydrateMomentsStorage = async () => {}; const updateMomentPost = (..._a: any[]): any => false;
 import { deleteTrack, getAudioBlob, loadAllTracks } from "./music-storage";
 
 /**
@@ -272,21 +270,8 @@ export async function scanStorageSpace(onProgress?: (detail: string) => void): P
   stats.push(makeStat("chat_media_files", chatTotals.file.bytes, chatTotals.file.count));
 
   onProgress?.("统计朋友圈图片…");
-  await hydrateMomentsStorage().catch(() => undefined);
-  let momentsBytes = 0;
-  let momentsCount = 0;
-  // 同聊天：游标逐条，避免整表二次进内存
-  await momentsDb.posts.each((post: any) => {
-    if (!post.photoUrl) return;
-    const assetId = themeAssetIdFromUrl(post.photoUrl);
-    const bytes = assetId
-      ? themeBytesById.get(assetId) ?? mediaBytesById.get(assetId) ?? 0
-      : mediaRefBytes(post.photoUrl, new Set(), mediaBytesById);
-    if (bytes <= 0) return;
-    momentsBytes += bytes;
-    momentsCount += 1;
-  }).catch(() => undefined);
-  stats.push(makeStat("moments_images", momentsBytes, momentsCount));
+  // 保留已有存储分类和顺序，旧朋友圈不再产生图片。
+  stats.push(makeStat("moments_images", 0, 0));
 
   stats.push(makeStat("xiaohongshu_images", 0, 0));
 
@@ -392,35 +377,6 @@ async function clearChatCategory(kind: ChatMediaClass, keepDays?: number): Promi
   return { cleared, freedBytes };
 }
 
-async function clearMomentsImages(keepDays?: number): Promise<StorageClearResult> {
-  const cutoff = cutoffMs(keepDays);
-  const nowIso = new Date().toISOString();
-  await hydrateMomentsStorage().catch(() => undefined);
-  const posts = await momentsDb.posts.toArray().catch(() => []);
-  let cleared = 0;
-  let freedBytes = 0;
-  let strippedThemeAssetRefs = false;
-  for (const post of posts) {
-    if (!post.photoUrl) continue;
-    if (!isBeforeCutoff(post.createdAt, cutoff)) continue;
-    if (themeAssetIdFromUrl(post.photoUrl)) strippedThemeAssetRefs = true;
-    else freedBytes += estimateValueBytes(post.photoUrl);
-    const updated = updateMomentPost(post.id, { photoUrl: undefined, photoCleanedAt: nowIso });
-    if (updated) await momentsDb.posts.put(updated);
-    cleared += 1;
-  }
-  if (strippedThemeAssetRefs) {
-    const orphan = await cleanupOrphanThemeAssets().catch(() => ({ deletedAssets: 0, freedBytes: 0 }));
-    freedBytes += orphan.freedBytes;
-    const sweep = await runMediaSweep().catch(() => ({ removed: 0, freedBytes: 0 }));
-    freedBytes += sweep.freedBytes;
-  }
-  if (cleared > 0 && typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent("moments-updated"));
-  }
-  return { cleared, freedBytes };
-}
-
 async function clearXiaohongshuImages(_keepDays?: number): Promise<StorageClearResult> {
   return { cleared: 0, freedBytes: 0 };
 }
@@ -469,7 +425,7 @@ export async function clearStorageCategory(
     case "chat_images": return clearChatCategory("image", options.keepDays);
     case "chat_voice": return clearChatCategory("voice", options.keepDays);
     case "chat_media_files": return clearChatCategory("file", options.keepDays);
-    case "moments_images": return clearMomentsImages(options.keepDays);
+    case "moments_images": return { cleared: 0, freedBytes: 0 };
     case "xiaohongshu_images": return clearXiaohongshuImages(options.keepDays);
     case "local_music": return clearLocalMusic(options.keepDays);
     case "theme_assets": {

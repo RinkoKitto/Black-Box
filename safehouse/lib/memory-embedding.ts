@@ -2,7 +2,6 @@
 // Embedding generation + vector/keyword search for memory retrieval.
 
 import type { ApiConfig } from "./settings-types";
-import type { MemoryEntry, MemorySearchResult } from "./memory-types";
 import { determineBaseUrl, buildRequestHeaders } from "./api-helpers";
 import { httpFetch } from "./native-http";
 
@@ -102,62 +101,7 @@ export function cosineSimilarity(a: number[], b: number[]): number {
 
 // ── Search ──
 
-export async function searchMemories(
-    query: string,
-    memories: MemoryEntry[],
-    apiConfig: ApiConfig | null,
-    topK: number
-): Promise<MemorySearchResult[]> {
-    if (memories.length === 0) return [];
-
-    // Try vector search if the config resolves to an embedding model
-    if (apiConfig && resolveEmbeddingModel(apiConfig)) {
-        const queryEmbedding = await generateEmbedding(query, apiConfig);
-        if (queryEmbedding) {
-            const withEmbeddings = memories.filter(m => m.embedding && m.embedding.length > 0);
-            if (withEmbeddings.length > 0) {
-                const scored = withEmbeddings.map(entry => ({
-                    entry,
-                    score: cosineSimilarity(queryEmbedding, entry.embedding!),
-                }));
-                scored.sort((a, b) => b.score - a.score);
-                return scored.slice(0, topK);
-            }
-        }
-    }
-
-    // Fallback: keyword search
-    return keywordSearch(query, memories, topK);
-}
-
 // ── Keyword fallback ──
-
-export function keywordSearch(
-    query: string,
-    memories: MemoryEntry[],
-    topK: number
-): MemorySearchResult[] {
-    const queryTokens = extractTokens(query);
-    if (queryTokens.length === 0) {
-        // Return most recent
-        return memories.slice(-topK).reverse().map(entry => ({ entry, score: 0.5 }));
-    }
-
-    const scored: MemorySearchResult[] = memories.map(entry => {
-        const entryTokens = extractTokens(entry.content);
-        if (entryTokens.length === 0) return { entry, score: 0 };
-        let matched = 0;
-        for (const qt of queryTokens) {
-            if (entryTokens.some(et => et.includes(qt) || qt.includes(et))) {
-                matched++;
-            }
-        }
-        return { entry, score: matched / queryTokens.length };
-    });
-
-    scored.sort((a, b) => b.score - a.score);
-    return scored.slice(0, topK).filter(r => r.score > 0);
-}
 
 /** Extract tokens: split on punctuation/whitespace, plus CJK bigrams */
 function extractTokens(text: string): string[] {
@@ -174,18 +118,6 @@ function extractTokens(text: string): string[] {
         if (seg.length === 1) bigrams.push(seg);
     }
     return [...words, ...bigrams];
-}
-
-/** Check keyword overlap ratio between two texts */
-export function keywordOverlapRatio(textA: string, textB: string): number {
-    const tokensA = new Set(extractTokens(textA));
-    const tokensB = new Set(extractTokens(textB));
-    if (tokensA.size === 0 || tokensB.size === 0) return 0;
-    let overlap = 0;
-    for (const t of tokensA) {
-        if (tokensB.has(t)) overlap++;
-    }
-    return overlap / Math.min(tokensA.size, tokensB.size);
 }
 
 // ── Lexical relevance (召回的文字检索兜底) ──

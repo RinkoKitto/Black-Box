@@ -2,32 +2,31 @@
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
-  AlertTriangle,
-  Archive,
-  Brain,
-  Database,
-  Download,
-  HardDrive,
-  History,
-  Loader2,
-  MessageCircle,
-  Palette,
-  RotateCcw,
-  Share2,
-  ShieldCheck,
-  Settings2,
-  Smartphone,
-  Sparkles,
-  Store,
-  Trash2,
-  Upload,
-  UserRound,
-  UsersRound,
-  type LucideIcon,
+    AlertTriangle,
+    Archive,
+    Brain,
+    Database,
+    Download,
+    HardDrive,
+    History,
+    Loader2,
+    MessageCircle,
+    Palette,
+    RotateCcw,
+    Share2,
+    ShieldCheck,
+    Settings2,
+    Smartphone,
+    Sparkles,
+    Trash2,
+    Upload,
+    UserRound,
+    UsersRound,
+    type LucideIcon,
 } from "lucide-react";
 import { DATA_MODULES, getLightModuleIds } from "@/lib/data-management/modules";
 import { BINDING_ACCENTS, CONTENT_APP_ACCENTS } from "@/lib/ui-accent-colors";
-import { Select, Toggle } from "@/components/ui/form";
+import { Toggle } from "@/components/ui/form";
 import { ConfirmDialog } from "@/components/ui/modal";
 import { getRuntimePwaDisplayMode } from "@/lib/pwa-display-mode";
 import {

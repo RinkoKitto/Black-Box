@@ -4,7 +4,7 @@
 
 import type { RestToolConfig } from "../settings-types";
 import { detectMediaType, storeMediaBlob } from "../media-cache-storage";
-import { attachAbortSignal, isAbortError, throwIfAborted } from "../abort-utils";
+import { attachAbortSignal, throwIfAborted } from "../abort-utils";
 import { httpFetch } from "../native-http";
 import {
     proxyFetch,
@@ -390,4 +390,3 @@ export function formatHttpToolError(status: number, text: string): string {
 // ══════════════════════════════════════════════
 // MCP Protocol Implementation
 // ══════════════════════════════════════════════
-

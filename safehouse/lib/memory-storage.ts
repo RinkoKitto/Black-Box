@@ -3,7 +3,7 @@
 
 import type { MemoryEntry, MemoryConfig, MemorySurfacedRecord } from "./memory-types";
 import { DEFAULT_MEMORY_BUDGET, DEFAULT_MEMORY_CONFIG, LEGACY_UNBOUNDED_MEMORY_BUDGET, MEMORY_BUDGET_SCHEMA_VERSION } from "./memory-types";
-import { kvGet, kvSet, kvRemove, registerKvMigration, registerDynamicPrefix } from "./kv-db";
+import { kvGet, kvSet, registerKvMigration, registerDynamicPrefix } from "./kv-db";
 import { openIndexedDbAtLeast } from "./idb-open";
 
 // ── Long-term memory DB (unchanged from v1) ──
@@ -119,17 +119,6 @@ export function markMemorySurfaced(entryIds: string[], surfacedAt: string): void
     }
 }
 
-/**
- * 清除一批条目的注入记账。条目被作废/归档/改写后，旧的记账不再有意义——
- * 留着它只会让"新鲜度"这一维继续参考一条已经不作数的历史。
- */
-export function clearMemorySurfacedRecords(entryIds: string[]): void {
-    if (typeof window === "undefined") return;
-    for (const entryId of entryIds) {
-        if (entryId) kvRemove(SURFACED_PREFIX + entryId);
-    }
-}
-
 export async function loadMemoryEntries(characterId: string): Promise<MemoryEntry[]> {
     const db = await openDb();
     if (!db) return [];
@@ -160,21 +149,6 @@ export async function loadMemoryEntriesByType(
     return entries.filter(entry => entry.type === type);
 }
 
-export async function deleteMemoryEntry(id: string): Promise<void> {
-    const db = await openDb();
-    if (!db) return;
-    try {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        tx.objectStore(STORE_NAME).delete(id);
-        await new Promise<void>((res, rej) => {
-            tx.oncomplete = () => res();
-            tx.onerror = () => rej(tx.error);
-        });
-    } finally {
-        db.close();
-    }
-}
-
 export async function deleteMemoryEntries(ids: string[]): Promise<void> {
     if (ids.length === 0) return;
     const db = await openDb();
@@ -199,38 +173,8 @@ export async function deleteCharacterMemories(characterId: string): Promise<void
     await deleteMemoryEntries(entries.map(e => e.id));
 }
 
-export async function deleteCharacterMemoriesByType(
-    characterId: string,
-    type: MemoryEntry["type"],
-): Promise<void> {
-    const entries = await loadMemoryEntriesByType(characterId, type);
-    await deleteMemoryEntries(entries.map(e => e.id));
-}
-
-export async function getAllCharacterIdsWithMemories(): Promise<string[]> {
-    const db = await openDb();
-    if (!db) return [];
-    try {
-        const tx = db.transaction(STORE_NAME, "readonly");
-        const entries: MemoryEntry[] = await runRequest(tx.objectStore(STORE_NAME).getAll());
-        const ids = new Set<string>();
-        for (const e of entries) ids.add(e.characterId);
-        return Array.from(ids);
-    } finally {
-        db.close();
-    }
-}
-
 export async function getMemoryCount(characterId: string): Promise<number> {
     const entries = await loadMemoryEntries(characterId);
-    return entries.length;
-}
-
-export async function getMemoryCountByType(
-    characterId: string,
-    type: MemoryEntry["type"],
-): Promise<number> {
-    const entries = await loadMemoryEntriesByType(characterId, type);
     return entries.length;
 }
 
@@ -306,58 +250,4 @@ export function incrementEventCounter(characterId: string): number {
         kvSet(EVENT_COUNTER_PREFIX + characterId, String(next));
     }
     return next;
-}
-
-export function resetEventCounter(characterId: string): void {
-    if (typeof window === "undefined") return;
-    kvSet(EVENT_COUNTER_PREFIX + characterId, "0");
-}
-
-export function getLastSummarizedTimestamp(characterId: string): string | null {
-    if (typeof window === "undefined") return null;
-    return kvGet(LAST_SUMMARY_TS_PREFIX + characterId) || null;
-}
-
-export function setLastSummarizedTimestamp(characterId: string, ts: string): void {
-    if (typeof window === "undefined") return;
-    kvSet(LAST_SUMMARY_TS_PREFIX + characterId, ts);
-}
-
-export function getCoreMemoryCounter(characterId: string): number {
-    if (typeof window === "undefined") return 0;
-    const val = kvGet(CORE_COUNTER_PREFIX + characterId);
-    return val ? parseInt(val, 10) || 0 : 0;
-}
-
-export function incrementCoreMemoryCounter(characterId: string): number {
-    const next = getCoreMemoryCounter(characterId) + 1;
-    if (typeof window !== "undefined") {
-        kvSet(CORE_COUNTER_PREFIX + characterId, String(next));
-    }
-    return next;
-}
-
-export function resetCoreMemoryCounter(characterId: string): void {
-    if (typeof window === "undefined") return;
-    kvSet(CORE_COUNTER_PREFIX + characterId, "0");
-}
-
-export function getLastCoreSummarizedTimestamp(characterId: string): string | null {
-    if (typeof window === "undefined") return null;
-    return kvGet(LAST_CORE_SUMMARY_TS_PREFIX + characterId) || null;
-}
-
-export function setLastCoreSummarizedTimestamp(characterId: string, ts: string): void {
-    if (typeof window === "undefined") return;
-    kvSet(LAST_CORE_SUMMARY_TS_PREFIX + characterId, ts);
-}
-
-export function getLastConsolidatedTimestamp(characterId: string): string | null {
-    if (typeof window === "undefined") return null;
-    return kvGet(LAST_CONSOLIDATION_TS_PREFIX + characterId) || null;
-}
-
-export function setLastConsolidatedTimestamp(characterId: string, ts: string): void {
-    if (typeof window === "undefined") return;
-    kvSet(LAST_CONSOLIDATION_TS_PREFIX + characterId, ts);
 }

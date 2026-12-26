@@ -49,11 +49,3 @@ export function saveScheme(target: string, name: string, css: string): CSSScheme
 export function deleteScheme(id: string) {
   saveAll(loadAll().filter(s => s.id !== id));
 }
-
-/** Rename a scheme */
-export function renameScheme(id: string, name: string) {
-  const all = loadAll();
-  const s = all.find(x => x.id === id);
-  if (s) s.name = name;
-  saveAll(all);
-}

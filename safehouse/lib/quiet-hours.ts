@@ -58,25 +58,10 @@ export function loadCharQuietHoursMap(): Record<string, string> {
     }
 }
 
-function saveCharQuietHoursMap(map: Record<string, string>): void {
-    if (typeof window === "undefined") return;
-    if (Object.keys(map).length === 0) kvRemove(QUIET_HOURS_BY_CHAR_KV);
-    else kvSet(QUIET_HOURS_BY_CHAR_KV, JSON.stringify(map));
-}
-
 /** null = 跟随全局；"off" = 永不安安静；"HH:MM-HH:MM" = 专属时段。 */
 export function getCharQuietHours(characterId: string): string | null {
     const map = loadCharQuietHoursMap();
     return Object.prototype.hasOwnProperty.call(map, characterId) ? map[characterId] : null;
-}
-
-/** value 传 null 删除覆盖（跟随全局）。 */
-export function setCharQuietHours(characterId: string, value: string | null): void {
-    if (typeof window === "undefined" || !characterId) return;
-    const map = loadCharQuietHoursMap();
-    if (value === null) delete map[characterId];
-    else map[characterId] = value.trim() || "off";
-    saveCharQuietHoursMap(map);
 }
 
 /** 角色感知版安静时段判定：角色有专属设置就用专属（含 "off"=永不），否则用全局。 */

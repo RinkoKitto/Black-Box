@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useRef, type CSSProperties } from "react";
+import { useState, useEffect, useRef, type CSSProperties } from "react";
 import CSSSchemeBar from "@/components/ui/css-scheme-picker";
 import {
     loadFollowUpConfig,
@@ -38,10 +38,8 @@ import { kvGet, kvSet, kvRemove } from "@/lib/kv-db";
 const loadWalletState = (): any => ({ balance: 0, transactions: [] }); const formatWalletCurrency = (v: number) => `¥${Number(v || 0).toFixed(2)}`; const WALLET_UPDATED_EVENT = "wallet-updated"; const formatWalletAmount = (v: number) => `¥${Number(v || 0).toFixed(2)}`; const getWalletBalance = (..._a: any[]) => 0;
 import { ChatFallbackAvatar } from "./chat-fallback-avatar";
 import {
-    Loader2,
     Bell,
     Camera,
-    CloudUpload,
     ChevronRight,
     Clock,
     FileCode2,
@@ -57,7 +55,6 @@ import {
     Moon,
     Satellite,
     Send,
-    X,
     SlidersHorizontal,
     Sticker,
     ThumbsUp,

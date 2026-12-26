@@ -1,39 +1,20 @@
+import { forModel } from "@/lib/ai-history";
 // lib/short-term-assembler.ts
-// Reads native app data (chat messages, moments posts/comments) and provides
+// Reads native app data (direct and group messages) and provides
 // a unified timeline. Replaces the old ShortTermEvent IndexedDB approach.
 // Used by: memory-bank-page (UI display), memory-summarizer (summarization input).
 
 import { isReadingDiscussMessage, isSystemInstructionMessage, loadChatSessions, loadChatMessages, type ChatMessage } from "./chat-storage";
 import { buildGroupAdminBracketText } from "./group-admin";
-const getAllPosts = (): any[] => []; const loadMomentPosts = (): any[] => [];  const loadMomentComments = (..._a: any[]): any[] => [];
 import { loadCharacters } from "./character-storage";
 import { resolveUserIdentity } from "./settings-storage";
 import { loadMemoryConfig } from "./memory-storage";
 import type { MemoryConfig } from "./memory-types";
 import { estimateTokens } from "./token-counter";
-const buildTwoLevelMomentThreads = (..._a: any[]): any[] => [];
 import { formatXiaohongshuShareForPrompt } from "./chat-share";
 import { stripStateAndInnerForPrompt } from "./prompt-sanitizer";
-import { renderUserNameMacro } from "./user-macro";
-const loadChatOfflineProjectionEntries = (..._a: any[]): any[] => [];
-import {
-    canCharacterSeeMomentPost,
-    getVisibleMomentCommentsForCharacter,
-    getVisibleMomentLikesForCharacter,
-} from "./character-world-storage";
-import {
-    formatPromptEventLabel,
-    formatPromptTimestamp,
-    formatStoredPromptEventContent,
-    resolvePromptTimeAware,
-    type PromptTimestampOptions,
-} from "./prompt-time";
-import {
-    excerptSharedPersonalMemory,
-    groupMessageInvolvesCharacter,
-    scopeGroupTextForPersonalMemory,
-    textMentionsCharacter,
-} from "./group-memory-scope";
+import { formatPromptEventLabel, formatPromptTimestamp, resolvePromptTimeAware, type PromptTimestampOptions } from "./prompt-time";
+import { groupMessageInvolvesCharacter, scopeGroupTextForPersonalMemory } from "./group-memory-scope";
 
 function formatPhotoDirectiveForPrompt(msg: ChatMessage): string {
     const description = msg.mediaData?.label?.trim() || "图片";
@@ -52,29 +33,9 @@ export type NativeTimelineEntry = {
     groupName?: string;      // for group chat: display name of the group
     timestamp: string; // ISO date
     content: string;   // formatted content for display / summarization
-    momentsMeta?: NativeMomentMeta;
     customAppId?: string;
     customAppName?: string;
     customAppLabel?: string;
-};
-
-export type NativeMomentComment = {
-    id: string;
-    author: string;
-    content: string;
-    createdAt: string;
-    time: string;
-    replyToCommentId?: string;
-    replyToAuthorName?: string;
-};
-
-export type NativeMomentMeta = {
-    author: string;
-    content: string;
-    location?: string;
-    photoUrl?: string;
-    photoDescription?: string;
-    comments: NativeMomentComment[];
 };
 
 /** A single feature's recent data block for prompt injection. */
@@ -109,19 +70,9 @@ function isPromptHiddenChatMessage(
         || msg.mediaType === "memory_write_request";
 }
 
-function renderCharacterMacro(text: string, charName?: string | null): string {
-    const resolvedName = charName?.trim() || "角色";
-    return String(text ?? "").replace(/\{\{\s*char\s*\}\}/gi, resolvedName);
-}
-
-function clipTimelineText(value: string, maxLength: number): string {
-    const normalized = value.replace(/\s+/g, " ").trim();
-    return normalized.length > maxLength ? `${normalized.slice(0, maxLength)}...` : normalized;
-}
-
 /**
  * Load a unified timeline of native app data for a character.
- * Aggregates chat messages and moments interactions into a single sorted list.
+ * Aggregates direct and group messages into a single sorted list.
  *
  * @param characterId - The character to load data for
  * @param options.afterTimestamp - Only include entries after this ISO timestamp
@@ -161,10 +112,6 @@ export function loadNativeTimeline(
         .filter(character => character.id !== characterId)
         .map(character => character.name.trim())
         .filter(name => name && !partyNames.includes(name));
-    const personalizeShared = (content: string): string | null => {
-        if (!personalMemory) return content;
-        return excerptSharedPersonalMemory(content, partyNames, otherNames);
-    };
     const soloGroupIds = new Set(
         groupSessions
             .filter(gs => (gs.participantIds?.length ?? 0) <= 1)
@@ -173,7 +120,7 @@ export function loadNativeTimeline(
 
     // Process group sessions
     for (const gs of groupSessions) {
-        const messages = loadChatMessages(gs.id);
+        const messages = forModel(loadChatMessages(gs.id));
         const soloCharacterGroup = soloGroupIds.has(gs.id);
         const senderByMessageId = new Map<string, { characterId?: string; senderName?: string }>();
         if (personalMemory && !soloCharacterGroup) {
@@ -281,7 +228,7 @@ export function loadNativeTimeline(
     }
 
     if (session) {
-        const messages = loadChatMessages(session.id);
+        const messages = forModel(loadChatMessages(session.id));
         for (const msg of messages) {
             if (msg.isRetracted) continue;
             if (isPromptHiddenChatMessage(msg)) continue;
@@ -391,193 +338,6 @@ export function loadNativeTimeline(
         }
     }
 
-    // ── Moments posts & comments (grouped by post) ──
-    // Each post + its comments become ONE timeline entry.
-    const posts = loadMomentPosts();
-    for (const post of posts) {
-        if (!canCharacterSeeMomentPost(post, characterId)) continue;
-        const isCharPost = post.authorId === characterId;
-        const isUserPost = post.authorType === "user";
-        const comments = getVisibleMomentCommentsForCharacter(post, characterId, loadMomentComments(post.id));
-        const likes = getVisibleMomentLikesForCharacter(post, characterId, post.likes);
-        const filteredComments = options?.afterTimestamp
-            ? comments.filter(c => c.createdAt > options.afterTimestamp!)
-            : comments;
-        const filteredLikes = options?.afterTimestamp
-            ? likes.filter(like => like.createdAt > options.afterTimestamp!)
-            : likes;
-        const didCharacterLike = filteredLikes.some(like => like.authorType === "character" && like.authorId === characterId);
-        const didCharacterComment = filteredComments.some(comment => comment.authorType === "character" && comment.authorId === characterId);
-        const wasCharacterRepliedTo = filteredComments.some(comment => comment.replyToAuthorType === "character" && comment.replyToAuthorId === characterId);
-        const mentionedInPost = personalMemory && textMentionsCharacter(post.content, partyNames, otherNames);
-        const soloUserAudience = isUserPost && post.visibility.length <= 1;
-        const engaged = didCharacterComment || wasCharacterRepliedTo;
-        if (personalMemory) {
-            // 点赞别人的动态、或一条发给所有人的用户动态，都不是这个角色的亲历。
-            const keepPost = isCharPost
-                || (isUserPost && (soloUserAudience || mentionedInPost || engaged))
-                || (!isUserPost && (mentionedInPost || engaged));
-            if (!keepPost) continue;
-        } else if (!isCharPost && !isUserPost && !didCharacterLike && !didCharacterComment && !wasCharacterRepliedTo) {
-            continue;
-        }
-
-        const postAuthor = post.authorType === "character"
-            ? chars.find(ch => ch.id === post.authorId)
-            : undefined;
-        const authorName = isUserPost ? userName : (post.authorId === characterId ? charName : (postAuthor?.name ?? "某人"));
-        const postAuthorType = isUserPost ? "user" as const : "character" as const;
-        let momentComments = filteredComments;
-        let momentLikes = filteredLikes;
-        let postBody = post.content;
-        if (personalMemory) {
-            momentComments = filteredComments.filter(comment => {
-                if (comment.authorType === "user") return true;
-                if (comment.authorType === "character" && comment.authorId === characterId) return true;
-                if (comment.replyToAuthorType === "character" && comment.replyToAuthorId === characterId) return true;
-                return textMentionsCharacter(comment.content, partyNames, otherNames);
-            });
-            if (!isCharPost) {
-                momentLikes = filteredLikes.filter(like =>
-                    like.authorType === "user"
-                    || (like.authorType === "character" && like.authorId === characterId),
-                );
-                if (!(isUserPost && soloUserAudience)) {
-                    postBody = excerptSharedPersonalMemory(post.content, partyNames, otherNames) ?? "";
-                }
-            }
-            if (!isCharPost && !postBody && momentComments.length === 0 && momentLikes.length === 0) continue;
-        }
-
-        // 个人记忆只看留下来的评论和点赞，避免别人的新评论把旧动态再次推进总结。
-        const timedComments = personalMemory ? momentComments : filteredComments;
-        const timedLikes = personalMemory ? momentLikes : filteredLikes;
-        if (options?.afterTimestamp && post.createdAt <= options.afterTimestamp && timedComments.length === 0 && timedLikes.length === 0) continue;
-        const eventTimestamps = [post.createdAt, ...timedComments.map(c => c.createdAt), ...timedLikes.map(like => like.createdAt)]
-            .filter(Boolean)
-            .sort();
-        const eventTimestamp = eventTimestamps[eventTimestamps.length - 1] || post.createdAt;
-
-        // Build post line
-        const postLabel = formatPromptEventLabel("朋友圈", post.createdAt, timeAware, timestampOptions);
-        const locationPart = post.location ? ` 📍${post.location}` : "";
-        const photoPart = post.photoDescription ? `，[照片:不使用参考图:${post.photoDescription}]` : "";
-        const lines: string[] = [
-            personalMemory && !postBody
-                ? `${postLabel} ${authorName}发了一条动态${locationPart}`
-                : `${postLabel} ${authorName}发了一条动态："${postBody}"${photoPart}${locationPart}`,
-        ];
-        const structuredComments: NativeMomentComment[] = [];
-
-        const resolveLikeName = (like: typeof filteredLikes[number]): string => {
-            if (like.authorType === "user") return userName;
-            if (like.authorId === characterId) return charName;
-            if (like.authorType === "npc") return like.authorName || "未知";
-            return chars.find(ch => ch.id === like.authorId)?.name ?? "未知";
-        };
-
-        const likeNames = momentLikes.map(resolveLikeName).filter(Boolean);
-        if (likeNames.length > 0) {
-            lines.push(`♡ 点赞：${likeNames.join("，")}`);
-        }
-
-        // Resolve comment author name
-        const resolveCommentName = (c: typeof filteredComments[number]): string => {
-            if (c.authorType === "user") return userName;
-            if (c.authorId === characterId) return charName;
-            if (c.authorType === "npc") return c.authorName!;
-            return chars.find(ch => ch.id === c.authorId)?.name ?? "未知";
-        };
-        // Resolve reply target name
-        const resolveReplyTarget = (c: typeof filteredComments[number]): string | undefined => {
-            if (!c.replyToAuthorId) return undefined;
-            if (c.replyToAuthorName) return c.replyToAuthorName;
-            if (c.replyToAuthorType === "user") return userName;
-            if (c.replyToAuthorId === characterId) return charName;
-            if (c.replyToAuthorType === "npc") {
-                // Look up NPC name from the comment being replied to
-                const targetComment = filteredComments.find(fc => fc.id === c.replyToCommentId);
-                return targetComment?.authorName ?? c.replyToAuthorId;
-            }
-            return chars.find(ch => ch.id === c.replyToAuthorId)?.name ?? "未知";
-        };
-
-        // Build two-level threaded comment lines
-        const threads = buildTwoLevelMomentThreads(momentComments);
-        for (const thread of threads) {
-            const rootName = resolveCommentName(thread.root);
-            const rootTs = timeAware ? formatPromptTimestamp(thread.root.createdAt, timestampOptions) : "";
-            lines.push(`💬 ${rootTs ? `${rootTs} ` : ""}${rootName}评论："${thread.root.content}"`);
-            for (const reply of thread.replies) {
-                const replyName = resolveCommentName(reply);
-                const replyTarget = resolveReplyTarget(reply);
-                const replyTs = timeAware ? formatPromptTimestamp(reply.createdAt, timestampOptions) : "";
-                lines.push(`  ↳ ${replyTs ? `${replyTs} ` : ""}${replyName}→${replyTarget || rootName}："${reply.content}"`);
-            }
-        }
-
-        // Build structured comments for momentsMeta
-        for (const comment of momentComments) {
-            const cName = resolveCommentName(comment);
-            const replyToAuthorName = resolveReplyTarget(comment);
-            structuredComments.push({
-                id: comment.id,
-                author: cName,
-                content: comment.content,
-                createdAt: comment.createdAt,
-                time: formatPromptTimestamp(comment.createdAt, timestampOptions),
-                replyToCommentId: comment.replyToCommentId,
-                replyToAuthorName,
-            });
-        }
-
-        entries.push({
-            id: post.id,
-            sourceApp: "moments",
-            authorType: postAuthorType,
-            postAuthorType,
-            timestamp: eventTimestamp,
-            content: lines.join("\n"),
-            momentsMeta: {
-                author: authorName,
-                content: postBody,
-                location: post.location,
-                photoUrl: post.photoUrl,
-                photoDescription: post.photoDescription,
-                comments: structuredComments,
-            },
-        });
-    }
-
-    // ── Offline chat projections ──
-    const offlineEntries = loadChatOfflineProjectionEntries(characterId, {
-        afterTimestamp: options?.afterTimestamp,
-        excludeSessionId: options?.excludeOfflineSessionId,
-    });
-    for (const offlineEntry of offlineEntries) {
-        // 线下群聊摘要是整群共用的。个人记忆里只留下点到这个角色的句子。
-        let offlineContent = offlineEntry.content;
-        if (personalMemory && offlineEntry.groupSessionId && !soloGroupIds.has(offlineEntry.groupSessionId)) {
-            const excerpt = personalizeShared(offlineContent);
-            if (!excerpt) continue;
-            offlineContent = excerpt;
-        }
-        entries.push({
-            id: offlineEntry.id,
-            sourceApp: "chat",
-            sourceDetail: "chat_offline",
-            sessionId: offlineEntry.sessionId,
-            groupSessionId: offlineEntry.groupSessionId,
-            timestamp: offlineEntry.timestamp,
-            content: formatStoredPromptEventContent(offlineContent, {
-                label: "事件",
-                timestamp: offlineEntry.timestamp,
-                timeAware,
-                timestampOptions,
-            }),
-        });
-    }
-
     // Sort by timestamp ascending
     entries.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
     return entries;
@@ -601,10 +361,6 @@ const FEATURE_TAG: Record<string, string> = {
 
 function getFeatureTag(appId: string): string {
     return appId === "custom_app" || appId.startsWith("custom_app:") ? "recent_custom_app" : FEATURE_TAG[appId] ?? FEATURE_TAG.chat;
-}
-
-function isChatOfflineEntry(entry: NativeTimelineEntry): boolean {
-    return entry.sourceDetail === "chat_offline";
 }
 
 function formatCoReadingTimestamp(isoStr: string, timeAware: boolean, timestampOptions?: PromptTimestampOptions): string {
@@ -658,20 +414,6 @@ function buildCoReadingBoundaryEntries(
         if (mode === "reading") activeBookTitle = bookTitle;
     }
 
-    return entries;
-}
-
-/** Keep newest entries that fit within a token budget. */
-function truncateTimelineByTokenBudget(
-    entries: NativeTimelineEntry[],
-    budget: number,
-): NativeTimelineEntry[] {
-    if (budget <= 0) return entries;
-    let total = 0;
-    for (let i = entries.length - 1; i >= 0; i--) {
-        total += estimateTokens(entries[i].content) + 4;
-        if (total > budget) return entries.slice(i + 1);
-    }
     return entries;
 }
 
@@ -753,72 +495,6 @@ export function prepareShortTermContext(
     // ── Collect non-history entries per block ──
     const raw: { tag: string; order: number; entries: NativeTimelineEntry[] }[] = [];
 
-    // All moments-related entries now participate in the unified recent timeline.
-    const momentsEntries = timeline.filter(e => e.sourceApp === "moments");
-    if (momentsEntries.length > 0) {
-        raw.push({ tag: "recent_moments", order: FEATURE_ORDER.moments, entries: momentsEntries });
-    }
-
-    if (appId !== "story") {
-        const storyEntries = timeline.filter(e =>
-            e.sourceApp === "story"
-            && e.sourceDetail !== "black_market_theater"
-            && !isChatOfflineEntry(e)
-        );
-        if (storyEntries.length > 0) {
-            raw.push({ tag: "recent_events", order: FEATURE_ORDER.story, entries: storyEntries });
-        }
-    }
-
-    const theaterEntries = timeline.filter(e => e.sourceApp === "story" && e.sourceDetail === "black_market_theater");
-    if (theaterEntries.length > 0) {
-        raw.push({ tag: "recent_theater", order: FEATURE_ORDER.theater, entries: theaterEntries });
-    }
-
-    if (appId !== "vn") {
-        const vnEntries = timeline.filter(e => e.sourceApp === "vn");
-        if (vnEntries.length > 0) {
-            raw.push({ tag: "recent_events", order: FEATURE_ORDER.vn, entries: vnEntries });
-        }
-    }
-
-
-
-    const gameEventEntries = timeline.filter(e => e.sourceApp === "game");
-    if (gameEventEntries.length > 0) {
-        raw.push({ tag: "recent_game", order: FEATURE_ORDER.game, entries: gameEventEntries });
-    }
-
-    const diaryEntries = timeline.filter(e => e.sourceApp === "diary" && e.sourceDetail === "diary_entry");
-    if (diaryEntries.length > 0) {
-        raw.push({ tag: "recent_diary", order: FEATURE_ORDER.diary_entry, entries: diaryEntries });
-    }
-
-    const noteWallEntries = timeline.filter(e => e.sourceApp === "diary" && e.sourceDetail === "notewall");
-    if (noteWallEntries.length > 0) {
-        raw.push({ tag: "recent_notewall", order: FEATURE_ORDER.notewall, entries: noteWallEntries });
-    }
-
-    const xiaohongshuEntries = timeline.filter(e => e.sourceApp === "xiaohongshu");
-    if (xiaohongshuEntries.length > 0) {
-        raw.push({ tag: "recent_xiaohongshu", order: FEATURE_ORDER.xiaohongshu, entries: xiaohongshuEntries });
-    }
-
-    const checkPhoneEntries = timeline.filter(e => e.sourceApp === "checkphone");
-    if (checkPhoneEntries.length > 0) {
-        raw.push({ tag: "recent_checkphone", order: FEATURE_ORDER.checkphone, entries: checkPhoneEntries });
-    }
-
-    const cocreateEntries = timeline.filter(e => e.sourceApp === "cocreate");
-    if (cocreateEntries.length > 0) {
-        raw.push({ tag: "recent_cocreate", order: FEATURE_ORDER.cocreate, entries: cocreateEntries });
-    }
-
-    const customAppEntries = timeline.filter(e => e.sourceApp === "custom_app");
-    if (customAppEntries.length > 0) {
-        raw.push({ tag: "recent_custom_app", order: FEATURE_ORDER.custom_app, entries: customAppEntries });
-    }
-
     const groupChatEntries = timeline.filter(e =>
         e.sourceApp === "chat"
         && e.sourceDetail === "group"
@@ -834,16 +510,6 @@ export function prepareShortTermContext(
         if (chatEntries.length > 0) {
             raw.push({ tag: "recent_chat", order: FEATURE_ORDER.chat, entries: chatEntries });
         }
-    }
-
-    const offlineGroupChatEntries = timeline.filter(e => isChatOfflineEntry(e) && e.groupSessionId);
-    if (offlineGroupChatEntries.length > 0) {
-        raw.push({ tag: "recent_group_chat", order: FEATURE_ORDER.group_chat, entries: offlineGroupChatEntries });
-    }
-
-    const offlineDirectChatEntries = timeline.filter(e => isChatOfflineEntry(e) && !e.groupSessionId);
-    if (offlineDirectChatEntries.length > 0) {
-        raw.push({ tag: "recent_chat", order: FEATURE_ORDER.chat, entries: offlineDirectChatEntries });
     }
 
     const coReadingEntries = buildCoReadingBoundaryEntries(history, {
@@ -1008,65 +674,6 @@ export function prepareGroupShortTermContext(
 
     const raw: { tag: string; order: number; entries: NativeTimelineEntry[] }[] = [];
 
-    const momentsEntries = timeline.filter(e => e.sourceApp === "moments");
-    if (momentsEntries.length > 0) {
-        raw.push({ tag: "recent_moments", order: FEATURE_ORDER.moments, entries: momentsEntries });
-    }
-
-    const storyEntries = timeline.filter(e =>
-        e.sourceApp === "story"
-        && e.sourceDetail !== "black_market_theater"
-        && !isChatOfflineEntry(e)
-    );
-    if (storyEntries.length > 0) {
-        raw.push({ tag: "recent_events", order: FEATURE_ORDER.story, entries: storyEntries });
-    }
-
-    const theaterEntries = timeline.filter(e => e.sourceApp === "story" && e.sourceDetail === "black_market_theater");
-    if (theaterEntries.length > 0) {
-        raw.push({ tag: "recent_theater", order: FEATURE_ORDER.theater, entries: theaterEntries });
-    }
-
-    const vnEntries = timeline.filter(e => e.sourceApp === "vn");
-    if (vnEntries.length > 0) {
-        raw.push({ tag: "recent_events", order: FEATURE_ORDER.vn, entries: vnEntries });
-    }
-
-    const gameEntries = timeline.filter(e => e.sourceApp === "game");
-    if (gameEntries.length > 0) {
-        raw.push({ tag: "recent_game", order: FEATURE_ORDER.game, entries: gameEntries });
-    }
-
-    const diaryEntries = timeline.filter(e => e.sourceApp === "diary" && e.sourceDetail === "diary_entry");
-    if (diaryEntries.length > 0) {
-        raw.push({ tag: "recent_diary", order: FEATURE_ORDER.diary_entry, entries: diaryEntries });
-    }
-
-    const noteWallEntries = timeline.filter(e => e.sourceApp === "diary" && e.sourceDetail === "notewall");
-    if (noteWallEntries.length > 0) {
-        raw.push({ tag: "recent_notewall", order: FEATURE_ORDER.notewall, entries: noteWallEntries });
-    }
-
-    const xiaohongshuEntries = timeline.filter(e => e.sourceApp === "xiaohongshu");
-    if (xiaohongshuEntries.length > 0) {
-        raw.push({ tag: "recent_xiaohongshu", order: FEATURE_ORDER.xiaohongshu, entries: xiaohongshuEntries });
-    }
-
-    const checkPhoneEntries = timeline.filter(e => e.sourceApp === "checkphone");
-    if (checkPhoneEntries.length > 0) {
-        raw.push({ tag: "recent_checkphone", order: FEATURE_ORDER.checkphone, entries: checkPhoneEntries });
-    }
-
-    const cocreateEntries = timeline.filter(e => e.sourceApp === "cocreate");
-    if (cocreateEntries.length > 0) {
-        raw.push({ tag: "recent_cocreate", order: FEATURE_ORDER.cocreate, entries: cocreateEntries });
-    }
-
-    const customAppEntries = timeline.filter(e => e.sourceApp === "custom_app");
-    if (customAppEntries.length > 0) {
-        raw.push({ tag: "recent_custom_app", order: FEATURE_ORDER.custom_app, entries: customAppEntries });
-    }
-
     const groupChatEntries = timeline.filter(e => e.sourceApp === "chat" && e.sourceDetail === "group");
     if (groupChatEntries.length > 0) {
         raw.push({ tag: "recent_group_chat", order: FEATURE_ORDER.group_chat, entries: groupChatEntries });
@@ -1075,10 +682,6 @@ export function prepareGroupShortTermContext(
     // 私聊(线上+线下)不进群聊合并时间线：所有成员的私聊混在一起没有归属框架，
     // 模型分不清哪句是谁和用户私聊说的。私聊改由群引擎按成员各自的
     // <private_chat_with_user> 块注入（group-chat-engine 的 member loop）。
-    const offlineGroupChatEntries = timeline.filter(e => isChatOfflineEntry(e) && e.groupSessionId);
-    if (offlineGroupChatEntries.length > 0) {
-        raw.push({ tag: "recent_group_chat", order: FEATURE_ORDER.group_chat, entries: offlineGroupChatEntries });
-    }
 
     type PoolItem =
         | { kind: "entry"; timestamp: string; tokens: number; entryId: string }
@@ -1172,38 +775,4 @@ export function prepareGroupShortTermContext(
     }
 
     return { truncatedHistory, wbActivationContext, unifiedRecentItems };
-}
-
-/**
- * Format timeline entries for the summarization pipeline.
- * Returns the formatted event text and time range.
- *
- * indexed=true 时给每条事件加一个 1 起的编号（`[1] …`），供 v3 总结模板让模型
- * 用编号回指"这条 episode 是哪几条事件支撑的"——每条记忆因此有自己的证据，
- * 而不是整批消息无差别挂给所有条目。
- */
-export function formatTimelineForSummarization(
-    entries: NativeTimelineEntry[],
-    options?: { timeAware?: boolean; indexed?: boolean },
-): { eventsText: string; earliest: string; latest: string; count: number } | null {
-    if (entries.length === 0) return null;
-
-    const timeAware = resolvePromptTimeAware(options?.timeAware);
-    const indexed = options?.indexed === true;
-    const eventsText = entries
-        .map((e, index) => {
-            const body = timeAware ? e.content : formatStoredPromptEventContent(e.content, {
-                label: "事件",
-                timestamp: e.timestamp,
-                timeAware,
-            });
-            return indexed ? `[${index + 1}] ${body}` : `- ${body}`;
-        })
-        .join("\n");
-    return {
-        eventsText,
-        earliest: entries[0].timestamp,
-        latest: entries[entries.length - 1].timestamp,
-        count: entries.length,
-    };
 }

@@ -413,17 +413,6 @@ export async function getDailyRecommendSongs(): Promise<NeteaseSearchResult[]> {
     } catch { return []; }
 }
 
-export async function getPersonalFm(): Promise<NeteaseSearchResult[]> {
-    const base = neteaseBase();
-    if (!base) return [];
-    try {
-        const resp = await httpFetch(withNeteaseParams(`${base}/personal_fm?timestamp=${Date.now()}`));
-        const data = await resp.json();
-        const songs = data?.data || [];
-        return Array.isArray(songs) ? songs.map(mapSongToSearchResult) : [];
-    } catch { return []; }
-}
-
 export async function getPersonalizedPlaylists(limit = 12): Promise<NeteasePlaylist[]> {
     const base = neteaseBase();
     if (!base) return [];
@@ -534,11 +523,6 @@ function mapComment(c: any): NeteaseComment {
 
 /** Netease comment resource type: 0 = song, 2 = playlist */
 export type NeteaseCommentResType = 0 | 2;
-
-export async function getSongComments(songId: number, limit = 20): Promise<NeteaseComment[]> {
-    const page = await getSongCommentPage(songId, 0, limit);
-    return page.hotComments.length ? page.hotComments : page.comments;
-}
 
 /** Paged comments (song or playlist): hot comments arrive on the first page only. */
 export async function getSongCommentPage(songId: number, offset = 0, limit = 20, resType: NeteaseCommentResType = 0): Promise<NeteaseCommentPage> {

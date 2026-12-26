@@ -104,22 +104,6 @@ export async function markTrackPlayed(trackId: string, playedAt = new Date().toI
     await updateTrackMeta(trackId, { lastPlayedAt: playedAt });
 }
 
-export async function toggleLike(trackId: string): Promise<boolean> {
-    const db = await openDb();
-    if (!db) return false;
-    const tx = db.transaction(META_STORE, "readwrite");
-    const store = tx.objectStore(META_STORE);
-    const track: MusicTrack | undefined = await runRequest(store.get(trackId));
-    if (!track) return false;
-    track.liked = !track.liked;
-    store.put(track);
-    await new Promise<void>((res, rej) => {
-        tx.oncomplete = () => res();
-        tx.onerror = () => rej(tx.error);
-    });
-    return track.liked;
-}
-
 // ── Helpers ──
 
 export function generateTrackId(): string {

@@ -5,7 +5,7 @@
 // 名片在用户现场生成档案后，所有同名旧名片自动变为可添加状态。
 
 import { loadCharacters } from "./character-storage";
-import { loadChatContacts, loadChatMessages, type ChatMessage } from "./chat-storage";
+import { loadChatContacts } from "./chat-storage";
 import { loadCharacterWorldGroups } from "./character-world-storage";
 import type { Character } from "./character-types";
 
@@ -35,36 +35,4 @@ export function resolveContactCard(recommenderCharacterId: string, contactName: 
     if (!character) return { character: null, isContact: false };
     const isContact = loadChatContacts().some(contact => contact.characterId === character.id);
     return { character, isContact };
-}
-
-function messageHistoryLine(msg: ChatMessage, recommenderName: string): string | null {
-    if (msg.role !== "user" && msg.role !== "assistant") return null;
-    const speaker = msg.role === "user" ? "用户" : recommenderName;
-    const text = (msg.content || msg.mediaData?.label || "").trim();
-    if (!text) return null;
-    return `${speaker}：${text.slice(0, 200)}`;
-}
-
-/** 截取名片消息前后的对话摘录，作为生成该角色人设的语境素材。 */
-export function buildChatContextExcerpt(
-    sessionId: string,
-    cardMessageId: string,
-    recommenderName: string,
-    maxMessages = 12,
-    maxChars = 1400,
-): string {
-    const messages = loadChatMessages(sessionId);
-    if (messages.length === 0) return "";
-    const cardIndex = messages.findIndex(m => m.id === cardMessageId);
-    // 名片消息之前的对话（含名片后紧跟的一两条，推荐语常拆在名片前后）
-    const end = cardIndex === -1 ? messages.length : Math.min(messages.length, cardIndex + 3);
-    const start = Math.max(0, end - maxMessages);
-    const lines: string[] = [];
-    for (let i = start; i < end; i++) {
-        const line = messageHistoryLine(messages[i], recommenderName);
-        if (line) lines.push(line);
-    }
-    let excerpt = lines.join("\n");
-    if (excerpt.length > maxChars) excerpt = excerpt.slice(excerpt.length - maxChars);
-    return excerpt;
 }

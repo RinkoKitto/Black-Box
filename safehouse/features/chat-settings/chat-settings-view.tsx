@@ -16,7 +16,7 @@ import {
 } from "@/lib/chat-storage";
 import { dbDeleteMessagesByIds } from "@/lib/chat-db";
 import { loadCharacters, saveCharacters } from "@/lib/character-storage";
-import { getUserCharRelationPair, setRosterRelationOrClear } from "@/components/character/roster-relations-store";
+import { getUserCharRelationPair, setRosterRelationOrClear } from "@/lib/roster-relations-store";
 import { resolveUserIdentity } from "@/lib/settings-storage";
 import { createChatRecordExport, importChatRecordFile } from "@/lib/chat-record-transfer";
 import { downloadFile } from "@/lib/download-utils";

@@ -609,19 +609,6 @@ type RichPatternCandidate = {
     build: () => ParsedMessagePart;
 };
 
-function syntaxArgLabels(syntax: string | undefined): string[] {
-    const text = String(syntax ?? "").trim();
-    const body = text.startsWith("[") && text.endsWith("]") ? text.slice(1, -1) : text;
-    const parts = body.split(/[：:]/).map(item => item.trim()).filter(Boolean);
-    return parts.slice(1).map((item, index) => (
-        item
-            .replace(/[<>{}\[\]【】]/g, "")
-            .replace(/^(参数|内容)$/, `参数${index + 1}`)
-            .slice(0, 24)
-            || `参数${index + 1}`
-    ));
-}
-
 function findBuiltInRichCandidate(segment: string): RichPatternCandidate | null {
     let best: { index: number; m: RegExpMatchArray; build: (m: RegExpMatchArray) => ParsedMessagePart } | null = null;
     for (const { regex, build } of RICH_PATTERNS) {

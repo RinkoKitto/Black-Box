@@ -12,10 +12,6 @@ export function trackWrite<T>(promise: Promise<T>): Promise<T> {
     return promise;
 }
 
-export function hasPendingWrites(): boolean {
-    return _pending.size > 0;
-}
-
 export async function flushPendingWrites(): Promise<void> {
     // flush 期间可能有新写入进来，循环直到排空（上限防死循环）。
     for (let i = 0; i < 20 && _pending.size > 0; i++) {

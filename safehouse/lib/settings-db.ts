@@ -128,10 +128,6 @@ export async function hydrateSettingsDb(): Promise<void> {
     _hydrated = true;
 }
 
-export function isSettingsHydrated(): boolean {
-    return _hydrated;
-}
-
 // ── Sync reads from cache ──
 
 export function readPresetsCache(): PresetConfig[] {

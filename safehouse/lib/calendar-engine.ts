@@ -22,14 +22,7 @@ import { prepareShortTermContext } from "./short-term-assembler";
 import { getCustomStickerExample, getCustomStickerNames } from "./custom-sticker-storage";
 import { previewMessagesForApi, sendLLMRequest, type ChatEngineError } from "./chat-engine";
 import { applyGeneratedItemsMerge, buildCalendarScheduleMarker, clearGeneratedWeekItems, cloneWeekPlanWithManualEdits, loadCalendarWeekPlan, normalizeGeneratedScheduleItems, restoreCalendarWeekItems } from "./calendar-storage";
-import {
-  getWeekDates,
-  getWeekStartIso,
-  getWeekdayLabel,
-  isCalendarTimeRangeAllowed,
-  normalizeTime,
-  sanitizeScheduleEmoji,
-} from "./calendar-utils";
+import { getWeekDates, getWeekdayLabel, isCalendarTimeRangeAllowed, normalizeTime, sanitizeScheduleEmoji } from "./calendar-utils";
 
 type CalendarAssemblerResolved = {
   apiConfig: ApiConfig;
@@ -428,21 +421,4 @@ export async function previewCalendarPromptPayload(
     model: resolved.apiConfig.defaultModel,
     presetName: resolved.preset?.name ?? "(无预设)",
   };
-}
-
-export function createDefaultScheduleDraft(date: string) {
-  return {
-    date,
-    weekday: getWeekdayLabel(date),
-    startTime: "09:00",
-    endTime: "10:00",
-    location: "",
-    title: "",
-    emoji: "",
-    source: "manual" as const,
-  };
-}
-
-export function getCurrentWeekStart(): string {
-  return getWeekStartIso(new Date());
 }

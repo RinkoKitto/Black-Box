@@ -1,3 +1,4 @@
+import { forModel } from "@/lib/ai-history";
 // lib/memory-palace/organizer.ts
 // 黑匣子第一人称经历整理器（对齐 blackbox/src/blackbox/organizer.py 与 docs/FIRST_PERSON.md）：
 // 1. 过滤空消息与纯媒体占位符，将 3 分钟内同说话人连发消息聚合为 Turn；
@@ -185,7 +186,7 @@ export async function proposeFirstPersonOrganize(params: {
 
     const allMessages: ChatMessage[] = [];
     for (const session of sessions) {
-        const msgs = loadChatMessages(session.id, 120);
+        const msgs = forModel(loadChatMessages(session.id, 120));
         for (const m of msgs) {
             if (!cursor || (m.createdAt && m.createdAt > cursor)) {
                 allMessages.push(m);

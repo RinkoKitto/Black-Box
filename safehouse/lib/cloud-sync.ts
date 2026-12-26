@@ -1,3 +1,4 @@
+import { forModel } from "@/lib/ai-history";
 // lib/cloud-sync.ts
 // Safehouse 前端与安全屋云端/盒子后台大脑（cloud/）的实时同步与推送桥梁：
 // - 将后台活动规则 + 启用角色人设与最近对话同步至云端/小盒子
@@ -232,7 +233,7 @@ export async function syncStateToCloud(options?: {
     const charactersPayload = bgConfig.characters.map(rule => {
         const char = allChars.find(c => c.id === rule.characterId);
         const session = createOrGetSession(rule.characterId);
-        const recent = loadChatMessages(session.id, 15).map(m => ({
+        const recent = forModel(loadChatMessages(session.id, 15)).map(m => ({
             role: m.role,
             content: m.content,
             createdAt: m.createdAt,

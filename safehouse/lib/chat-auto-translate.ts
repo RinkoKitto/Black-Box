@@ -1,3 +1,4 @@
+import { forModel } from "@/lib/ai-history";
 // lib/chat-auto-translate.ts
 // 双语兜底:会话开了「双语翻译」但模型掉格式(没输出 原文|译文)时,
 // 自动用「思维链翻译」辅助 API 补译,写进 mediaData.manualTranslation ——
@@ -44,7 +45,7 @@ async function runOnce(sessionId: string, sinceMs: number): Promise<void> {
     if (!resolveAuxiliaryApiConfig("reasoningTranslateApiConfigId")) return;
 
     const cutoff = new Date(Math.max(0, sinceMs - 5_000)).toISOString();
-    const targets = loadChatMessages(sessionId)
+    const targets = forModel(loadChatMessages(sessionId))
         .filter(m => m.createdAt >= cutoff && needsAutoTranslation(m));
     if (targets.length === 0) return;
 
@@ -52,7 +53,7 @@ async function runOnce(sessionId: string, sinceMs: number): Promise<void> {
         const res = await translateChatMessageText(msg.content).catch(() => ({ error: "fail" as string }));
         if (!("content" in res) || !res.content) continue;
         // 写库前重新读一遍:等待期间可能已被手动翻译或编辑,mediaData 取最新再合
-        const fresh = loadChatMessages(sessionId).find(m => m.id === msg.id);
+        const fresh = forModel(loadChatMessages(sessionId)).find(m => m.id === msg.id);
         if (!fresh || !needsAutoTranslation(fresh)) continue;
         updateMessageMediaData(msg.id, { ...(fresh.mediaData ?? {}), manualTranslation: res.content });
     }

@@ -81,15 +81,6 @@ export function resolveCharacterPresence(characterId: string, now = new Date()):
   return null;
 }
 
-export function resolveAllPresences(characterIds: string[], now = new Date()): Map<string, CharacterPresence> {
-  const out = new Map<string, CharacterPresence>();
-  for (const id of characterIds) {
-    const p = resolveCharacterPresence(id, now);
-    if (p) out.set(id, p);
-  }
-  return out;
-}
-
 // ── 提示词文本 ──
 
 /** 私聊尾部锚点："当前位置：健身房（15:00-16:00 私教课）" */

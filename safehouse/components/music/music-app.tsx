@@ -1106,22 +1106,6 @@ function MusicSection({ title, action, children }: { title: string; action?: str
     );
 }
 
-function PlaylistGrid({ playlists, onOpen }: { playlists: NeteasePlaylist[]; onOpen: (playlist: NeteasePlaylist) => void }) {
-    return (
-        <div className="music-playlist-grid">
-            {playlists.map(pl => (
-                <div key={pl.id} className="music-playlist-card" onClick={() => onOpen(pl)}>
-                    <div className="music-playlist-cover">
-                        <img src={pl.coverUrl} alt="" />
-                        <span className="music-playlist-count">{formatMusicCount(pl.trackCount)}</span>
-                    </div>
-                    <div className="music-playlist-name">{pl.name}</div>
-                </div>
-            ))}
-        </div>
-    );
-}
-
 function NeteaseSongRow({ song, index, formatTime, onPlay }: {
     song: NeteaseSearchResult;
     index: number;

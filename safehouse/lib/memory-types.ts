@@ -80,14 +80,6 @@ export function isArchivedEntry(entry: Pick<MemoryEntry, "metadata">): boolean {
     return entry.metadata?.archived === true;
 }
 
-/** 受保护条目：核心记忆、固定保留、手工确认，一律排除在自动删除之外。 */
-export function isProtectedEntry(entry: Pick<MemoryEntry, "type" | "metadata">): boolean {
-    return entry.type === "core"
-        || entry.metadata?.pinned === true
-        || entry.metadata?.manual === true
-        || entry.metadata?.protected === true;
-}
-
 // ── 事实与证据关联（批次二） ──
 
 /** 谁讲的。用户转述的事不能变成角色的亲历。 */
@@ -135,12 +127,6 @@ export function isMemoryVisibleOn(entry: Pick<MemoryEntry, "metadata">, surface:
     return memoryScopeOf(entry).includes("group");
 }
 
-export function memoryContentKindOf(entry: Pick<MemoryEntry, "metadata">): MemoryContentKind {
-    const raw = entry.metadata?.contentKind;
-    if (raw === "preference" || raw === "plan" || raw === "dream" || raw === "hypothesis" || raw === "reflection") return raw;
-    return raw === "experience" ? "experience" : "experience";
-}
-
 /**
  * 事件发生时间。没有明确依据就退回写入时间——**不留空到把排序弄乱**，
  * 但召回排序用这个值，导入的旧事不会因为"刚写入"被当成刚发生。
@@ -148,21 +134,6 @@ export function memoryContentKindOf(entry: Pick<MemoryEntry, "metadata">): Memor
 export function memoryOccurredAtOf(entry: Pick<MemoryEntry, "metadata" | "createdAt">): string {
     const occurredAt = entry.metadata?.occurredAt;
     return typeof occurredAt === "string" && occurredAt.trim() ? occurredAt : entry.createdAt;
-}
-
-/**
- * 同一经历的稳定标识。缺省退回条目自己的 id —— 于是没有 eventId 的旧条目
- * 各自算一个独立事件，不会被错误地折叠到一起。
- */
-export function memoryEventIdOf(entry: Pick<MemoryEntry, "id" | "metadata">): string {
-    const eventId = entry.metadata?.eventId;
-    return typeof eventId === "string" && eventId.trim() ? eventId : entry.id;
-}
-
-/** 总结批次的幂等键；同一批次的 summary 与它的 episode 共享它。 */
-export function memoryBatchKeyOf(entry: Pick<MemoryEntry, "metadata">): string | null {
-    const batchKey = entry.metadata?.batchKey;
-    return typeof batchKey === "string" && batchKey.trim() ? batchKey : null;
 }
 
 /**

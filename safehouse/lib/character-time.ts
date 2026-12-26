@@ -166,13 +166,6 @@ export function zonedDateTimeToEpoch(dateIso: string, minutes: number, timeZone:
   return guess;
 }
 
-/** Short city for a zone that differs from the phone. Empty when it follows the phone. */
-export function timeZoneCityLabel(timeZone: string | null | undefined): string {
-  const named = normalizeTimeZone(timeZone);
-  if (!named || named === getSystemTimeZone()) return "";
-  return named.split("/").pop()?.replace(/_/g, " ") || named;
-}
-
 /** Locks schedule HH:MM to the character zone (or the phone zone when none is set). */
 export function formatScheduleClockRule(timeZone: string | null | undefined, now = new Date()): string {
   const named = normalizeTimeZone(timeZone);

@@ -19,7 +19,6 @@ const hydrateReadingStorage = async () => {}; const loadBooks = (): any[] => [];
 const previewReadingAnnotationPrompt = async (..._args: any[]): Promise<any> => ({ messages: [], totalChars: 0, estimatedTokens: 0 }); const previewReadingDiscussPrompt = previewReadingAnnotationPrompt;
 const loadDiaryEntries = (): any[] => [];
 const previewDiaryEntryPromptPayload = async (..._args: any[]): Promise<any> => ({ messages: [], totalChars: 0, estimatedTokens: 0 });
-import { resolveUserIdentity } from "@/lib/settings-storage";
 type BookChapter = { id: string; index: number; title: string; content?: string };
 
 

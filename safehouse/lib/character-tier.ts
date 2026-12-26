@@ -42,14 +42,6 @@ export function isNpcCharacter(char: Character): boolean {
     return getCharacterTier(char) === "npc";
 }
 
-/** 主角 = 全量生成的那批；配角 = 批量简版/后台默认跳过的那批 */
-export function partitionByTier<T extends Character>(chars: T[]): { mains: T[]; npcs: T[] } {
-    const mains: T[] = [];
-    const npcs: T[] = [];
-    for (const c of chars) (isNpcCharacter(c) ? npcs : mains).push(c);
-    return { mains, npcs };
-}
-
 // ── 戏份统计 ─────────────────────────────────────────────
 
 function loadStats(): TierStatsMap {

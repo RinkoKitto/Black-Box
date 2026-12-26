@@ -29,13 +29,3 @@ async function ensure(kind: "microphone" | "camera" | "av"): Promise<boolean> {
 export function ensureMicrophonePermission(): Promise<boolean> {
     return ensure("microphone");
 }
-
-/** 仅视频前调用。 */
-export function ensureCameraPermission(): Promise<boolean> {
-    return ensure("camera");
-}
-
-/** 视频通话等同时需要摄像头+麦克风的场景。 */
-export function ensureCameraAndMicPermission(): Promise<boolean> {
-    return ensure("av");
-}

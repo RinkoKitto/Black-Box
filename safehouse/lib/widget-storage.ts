@@ -1,5 +1,4 @@
-import type { IconId, IconPosition } from "@/lib/desktop-config";
-import { PAGE_1_DEFAULT, PAGE_2_DEFAULT } from "@/lib/desktop-config";
+import type { IconPosition } from "@/lib/desktop-config";
 import {
   GRID_COLS,
   GRID_ROWS,
@@ -172,13 +171,4 @@ export function placeWidget(
  */
 export function removeWidget(widgets: WidgetInstance[], widgetId: string): WidgetInstance[] {
   return widgets.filter((w) => w.id !== widgetId);
-}
-
-/**
- * Get the default page icons for a page number.
- */
-export function getDefaultPageIcons(page: number): IconId[] {
-  if (page === 1) return [...PAGE_1_DEFAULT];
-  if (page === 2) return [...PAGE_2_DEFAULT];
-  return [];
 }

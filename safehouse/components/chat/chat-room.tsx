@@ -1,32 +1,64 @@
 "use client";
 
-import { forwardRef, Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChatSession, ChatMessage, CHAT_APP_SETTINGS_UPDATED_EVENT, CHAT_INITIAL_VISIBLE_MESSAGE_COUNT, CHAT_LOAD_MORE_MESSAGE_COUNT, CHAT_REQUEST_REPLY_EVENT, loadChatAppSettings, loadChatMessages, loadChatContacts, loadChatSessions, saveChatSessions, pushChatMessage, updateChatMessage, deleteChatMessage, deleteChatMessagesFrom, deleteChatMessagesByIds, retractChatMessage, editChatMessage, updateMessageMediaData, replaceResponseBatchWithParts, applyAssistantPartGuards, replaceGroupResponseRound, isReadingDiscussMessage, isSystemInstructionMessage, createResponseBatchId, createResponseRoundId, getLatestStateValues, getLatestCharacterStateValues, compareChatMessages, resolveChatBackgroundImage, resolveChatUserAvatar } from "@/lib/chat-storage";
+import {
+    forwardRef,
+    memo,
+    useCallback,
+    useEffect,
+    useImperativeHandle,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
+import {
+    ChatSession,
+    ChatMessage,
+    CHAT_APP_SETTINGS_UPDATED_EVENT,
+    CHAT_INITIAL_VISIBLE_MESSAGE_COUNT,
+    CHAT_LOAD_MORE_MESSAGE_COUNT,
+    CHAT_REQUEST_REPLY_EVENT,
+    loadChatAppSettings,
+    loadChatMessages,
+    loadChatSessions,
+    saveChatSessions,
+    pushChatMessage,
+    deleteChatMessage,
+    deleteChatMessagesFrom,
+    deleteChatMessagesByIds,
+    editChatMessage,
+    updateMessageMediaData,
+    replaceResponseBatchWithParts,
+    applyAssistantPartGuards,
+    replaceGroupResponseRound,
+    isReadingDiscussMessage,
+    isSystemInstructionMessage,
+    createResponseBatchId,
+    createResponseRoundId,
+    getLatestStateValues,
+    getLatestCharacterStateValues,
+    compareChatMessages,
+    resolveChatBackgroundImage,
+    resolveChatUserAvatar,
+} from "@/lib/chat-storage";
 import type { StateValue } from "@/lib/chat-storage";
-import { parseStateValues, mergeStateValues } from "@/lib/state-value-parser";
 import { parseAIResponse, type ParsedMessagePart } from "@/lib/rich-message-parser";
 import { isKnownStickerLabel } from "@/lib/sticker-data";
 import { useLoadMoreOnScroll } from "./use-load-more-on-scroll";
 import { translateReasoningText } from "@/lib/reasoning-translate";
-import { translateChatMessageText } from "@/lib/message-translate";
 import { autoTranslateUnbilingualReplies } from "@/lib/chat-auto-translate";
-import { splitBilingualText } from "@/lib/bilingual-text";
 import { MessageBubble, MediaDetailModal, prewarmStickerCache, BilingualTextBlock, isStandaloneHtmlPreviewContent, normalizeTextBubbleContent } from "./message-bubble";
 import { GeneratedImageErrorDialog } from "./generated-image-error-dialog";
 import { PhotoInputModal, TextPhotoModal, VoiceRecordModal, RedPacketModal, LocationInputModal, SystemInstructionModal } from "./rich-input-modals";
 import { EmojiPanel, StickerPanel } from "./emoji-panel";
 import { StickerSearchSuggest } from "./sticker-search-suggest";
 import { StateValuesPanel } from "./state-values-panel";
-import { generateChatCompletion, flattenCompletionResult, ChatEngineError } from "@/lib/chat-engine";
+import { generateChatCompletion, flattenCompletionResult } from "@/lib/chat-engine";
 import { getStatusRegionConfig, isCustomStatusRegionActive, STATUS_REGION_UPDATED_EVENT } from "@/lib/chat-status-region";
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { sendBrowserNotification } from "@/lib/browser-notification";
 import { dispatchChatMessageNotice } from "@/lib/chat-notification-events";
-import { shouldSendChatInputOnEnter } from "@/lib/chat-input-keyboard";
 import { useChatBottomReserve } from "./use-chat-bottom-reserve";
-import ReactMarkdown from "react-markdown";
-import rehypeRaw from "rehype-raw";
-import remarkGfm from "remark-gfm";
 import { createPortal } from "react-dom";
 
 import { CHARACTERS_UPDATED_EVENT, loadCharacters } from "@/lib/character-storage";
@@ -37,17 +69,15 @@ import { ChatConsoleDrawer } from "@/features/chat-settings/chat-console-drawer"
 import { loadChatSettings } from "@/features/chat-settings/store";
 import { computeTypingDelayMs } from "@/features/chat-settings/chat-settings-bridge";
 import { PhoneCallOverlay } from "@/features/phone-call/phone-call-overlay";
-import { appendCallHistory } from "@/features/phone-call/call-history-store";
+import { copyTextToClipboard } from "@/lib/clipboard";
+import { archiveCall } from "@/features/phone-call/archive";
 import { CallHistoryModal } from "@/features/phone-call/call-history-modal";
-import { formatCallDuration, type CallMode } from "@/features/phone-call/types";
+import type { CallMode } from "@/features/phone-call/types";
 import {
-    addFavoriteMessage,
+    toggleUserFavorite,
     cleanupDeletedMessageMeta,
     isMessageFavorited,
     loadAllReactions,
-    loadHiddenMessageMap,
-    removeFavoriteByMessageId,
-    setMessagesHiddenFromAI,
     toggleMessageReaction,
 } from "@/features/message-actions/store";
 import { MessageActionSheet } from "@/features/message-actions/message-action-sheet";
@@ -61,14 +91,14 @@ import {
 } from "@/features/chat-settings/reroll-versions";
 import { onAppEvent } from "@/lib/core/event-bus";
 import { ConfirmDialog } from "@/components/ui/modal";
-import { loadBindingConfig, loadPresets, loadRegexes, resolveBinding, resolveUserIdentity, USER_IDENTITIES_UPDATED_EVENT } from "@/lib/settings-storage";
+import { loadBindingConfig, loadRegexes, resolveBinding, resolveUserIdentity, USER_IDENTITIES_UPDATED_EVENT } from "@/lib/settings-storage";
 import { generateGroupChatCompletion, parseGroupChatResponse, buildEditableGroupRoundText } from "@/lib/group-chat-engine";
 import { applyDisplayRegex, applyEditRegex } from "@/lib/llm-prompt-assembler";
 import { scheduleFollowUp, cancelFollowUp, cancelBackgroundGeneration, isBackgroundReplyGenerating } from "@/lib/follow-up-service";
 import { useKeyboardDismissAutoSend } from "@/components/chat/use-keyboard-dismiss-auto-send";
 import { PENDING_REPLY_PREFIX } from "@/lib/friend-request-engine";
 import type { UserIdentity } from "@/components/settings/user-identity";
-import { AlertCircle, Check, Trash2, User, ChevronLeft, ChevronRight, Clapperboard, Clock, EyeOff, Forward, History, Languages, Loader2, MoreHorizontal, Phone, Video, X } from "lucide-react";
+import { AlertCircle, Check, Trash2, User, ChevronLeft, ChevronRight, Clapperboard, Clock, Forward, History, Languages, Loader2, MoreHorizontal, Phone, Video, X } from "lucide-react";
 import { setDebugChatState } from "@/lib/debug-store";
 import { SessionCustomCSS } from "@/components/ui/session-custom-css";
 import { setChatActive } from "@/lib/music-action-queue";
@@ -117,14 +147,6 @@ function uiRole(msg: ChatMessage): string {
     if (msg.role === "system" || ACTION_MEDIA_TYPES.has(msg.mediaType || "")) return "system";
     if (isCallSysMsg(msg)) return "system";
     return msg.role;
-}
-
-function isChatRoomElementVisible(element: HTMLElement | null): boolean {
-    if (!element || !element.isConnected) return false;
-    const rect = element.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return false;
-    const style = window.getComputedStyle(element);
-    return style.display !== "none" && style.visibility !== "hidden";
 }
 
 const CHAT_VISUAL_MEDIA_TYPES = new Set([
@@ -390,24 +412,6 @@ type ChatTextInputHandle = {
 
 function isTransientMessage(msg: Pick<ChatMessage, "id"> | string): boolean {
     return (typeof msg === "string" ? msg : msg.id).startsWith(TRANSIENT_MESSAGE_PREFIX);
-}
-
-function copyTextToClipboard(text: string): void {
-    const fallbackCopy = () => {
-        const ta = document.createElement("textarea");
-        ta.value = text;
-        ta.style.cssText = "position:fixed;left:-9999px;top:-9999px;opacity:0";
-        document.body.appendChild(ta);
-        ta.focus();
-        ta.select();
-        try { document.execCommand("copy"); } catch {}
-        document.body.removeChild(ta);
-    };
-    if (navigator.clipboard?.writeText) {
-        navigator.clipboard.writeText(text).catch(fallbackCopy);
-    } else {
-        fallbackCopy();
-    }
 }
 
 function MemoryWriteRequestCard({
@@ -949,8 +953,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [showCallMenu, setShowCallMenu] = useState(false);
     const [showCallHistory, setShowCallHistory] = useState(false);
     const [reactionsMap, setReactionsMap] = useState<Record<string, string[]>>(() => loadAllReactions());
-    const [hiddenMap, setHiddenMap] = useState<Record<string, true>>(() => loadHiddenMessageMap());
-    const [expandedHiddenGroups, setExpandedHiddenGroups] = useState<Set<string>>(() => new Set());
     const [forwardQueue, setForwardQueue] = useState<Array<{ senderLabel: string; content: string }> | null>(null);
     const swipeReplyRef = useRef<{ msgId: string; startX: number; startY: number; triggered: boolean } | null>(null);
     const INITIAL_LOAD = CHAT_INITIAL_VISIBLE_MESSAGE_COUNT;
@@ -3873,7 +3875,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             deleteChatMessage(msgId);
             cleanupDeletedMessageMeta([msgId]);
             setReactionsMap(loadAllReactions());
-            setHiddenMap(loadHiddenMessageMap());
             syncMessagesFromStorage();
         });
     };
@@ -3882,7 +3883,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         return "displaySourceId" in msg && msg.displaySourceId ? msg.displaySourceId : msg.id;
     };
 
-    /** Reusable context menu for user/assistant bubbles — 三段式毛玻璃长按面板（严格 7 项 + 可滑动/长按改表情栏） */
+    /** Reusable context menu for user/assistant bubbles — 三段式毛玻璃长按面板（6 项 + 可滑动/长按改表情栏） */
     const renderBubbleContextMenu = (m: ChatMessage, options?: { allowMultiSelect?: boolean }) => {
         const storedMessageId = getStoredActionMessageId(m);
         const charLabel = session.isGroup ? (m.senderName || "群成员") : (session.alias || character?.name || "对方");
@@ -3890,62 +3891,31 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const previewText = m.content?.trim() || m.mediaData?.label || "[媒体消息]";
         const activeReactions = reactionsMap[storedMessageId] || [];
         const favorited = isMessageFavorited(storedMessageId);
-        const hiddenFromAI = Boolean(hiddenMap[storedMessageId]);
 
         const sheet = (
             <MessageActionSheet
                 previewText={previewText}
                 activeReactions={activeReactions}
                 isFavorited={favorited}
-                isHiddenFromAI={hiddenFromAI}
                 onClose={() => setActiveMessageId(null)}
                 onToggleReaction={(emoji) => {
                     toggleMessageReaction(storedMessageId, emoji);
                     setReactionsMap(loadAllReactions());
                 }}
                 onCopy={() => {
-                    const text = m.content || previewText;
-                    const fallbackCopy = () => {
-                        const ta = document.createElement("textarea");
-                        ta.value = text;
-                        ta.style.cssText = "position:fixed;left:-9999px;top:-9999px;opacity:0";
-                        document.body.appendChild(ta);
-                        ta.focus();
-                        ta.select();
-                        try { document.execCommand("copy"); } catch {}
-                        document.body.removeChild(ta);
-                    };
-                    if (navigator.clipboard?.writeText) {
-                        navigator.clipboard.writeText(text).catch(fallbackCopy);
-                    } else {
-                        fallbackCopy();
-                    }
-                    showChatToast("已复制");
+                    void copyTextToClipboard(m.content || previewText).then(ok => showChatToast(ok ? "已复制" : "复制失败"));
                 }}
                 onForward={() => {
                     setForwardQueue([{ senderLabel, content: previewText }]);
                 }}
                 onToggleFavorite={() => {
-                    if (favorited) {
-                        removeFavoriteByMessageId(storedMessageId);
-                        showChatToast("已取消收藏");
-                    } else {
-                        addFavoriteMessage({
-                            messageId: storedMessageId,
-                            sessionId: session.id,
-                            characterId: session.contactId,
-                            characterName: charLabel,
-                            senderRole: m.role === "user" ? "user" : "assistant",
-                            content: previewText,
-                            savedBy: "user",
-                        });
-                        const notice = pushChatMessage({
-                            sessionId: session.id,
-                            role: "system",
-                            content: m.role === "user" ? "你收藏了自己的一条消息" : `你收藏了 ${charLabel} 的一条消息`,
-                        });
-                        setMessages((prev) => [...prev, notice]);
-                    }
+                    const notice = toggleUserFavorite({
+                        messageId: storedMessageId, sessionId: session.id,
+                        characterId: session.contactId, characterName: charLabel,
+                        senderRole: m.role === "user" ? "user" : "assistant", content: previewText,
+                    });
+                    if (notice) setMessages(prev => [...prev, notice]);
+                    else if (favorited) showChatToast("已取消收藏");
                 }}
                 onEdit={() => {
                     if (m.role === "assistant") handleEditResponseStart(m);
@@ -3953,11 +3923,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 }}
                 onMultiSelect={() => {
                     if (options?.allowMultiSelect !== false) startMultiSelectFromMessage(m);
-                }}
-                onToggleHidden={() => {
-                    const nextHidden = !hiddenFromAI;
-                    setHiddenMap(setMessagesHiddenFromAI([storedMessageId], nextHidden));
-                    showChatToast(nextHidden ? "已隐藏（AI 看不到）" : "已恢复 AI 可见");
                 }}
                 onDelete={() => handleDeleteMessage(storedMessageId)}
             />
@@ -4386,7 +4351,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             const deletedCount = deleteChatMessagesByIds(session.id, multiDeleteTargetIds);
             cleanupDeletedMessageMeta(multiDeleteTargetIds);
             setReactionsMap(loadAllReactions());
-            setHiddenMap(loadHiddenMessageMap());
             syncMessagesFromStorage();
             cancelMultiSelect();
             if (deletedCount > 0) showChatToast(`已删除 ${deletedCount} 条历史`);
@@ -4442,15 +4406,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setHasMore(nextHasMore);
         setMessages(nextMessages);
     }, [session.id, stopLoadMoreAnchorTracking]);
-
-    // Shared handler: reload messages + re-trigger scroll-to-bottom after call ends
-    const returnFromCall = (hide: () => void) => {
-        hide();
-        needsInitialScrollRef.current = true;
-        prevMsgCountRef.current = 0;
-        syncMessagesFromStorage();
-        triggerReply();
-    };
 
     const editingMessage = editingMessageId ? messages.find(m => m.id === editingMessageId) : null;
     const editingSystemInstruction = editingMessage ? isSystemInstructionMessage(editingMessage) : false;
@@ -4766,65 +4721,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     } : {};
 
                     const msgStoredId = getStoredActionMessageId(msg);
-                    const isMsgHiddenFromAI = uiRole(msg) !== "system" && Boolean(hiddenMap[msgStoredId]);
-                    let hiddenGroupToggle: { key: string; count: number; expanded: boolean } | null = null;
-                    let hideCollapsedBubble = false;
-                    if (isMsgHiddenFromAI) {
-                        let startIdx = idx;
-                        while (startIdx > 0) {
-                            const prevM = projectedMessages[startIdx - 1];
-                            if (uiRole(prevM) !== "system" && hiddenMap[getStoredActionMessageId(prevM)]) {
-                                startIdx -= 1;
-                            } else {
-                                break;
-                            }
-                        }
-                        let endIdx = idx;
-                        while (endIdx + 1 < projectedMessages.length) {
-                            const nextM = projectedMessages[endIdx + 1];
-                            if (uiRole(nextM) !== "system" && hiddenMap[getStoredActionMessageId(nextM)]) {
-                                endIdx += 1;
-                            } else {
-                                break;
-                            }
-                        }
-                        const groupKey = getStoredActionMessageId(projectedMessages[startIdx]);
-                        const expanded = expandedHiddenGroups.has(groupKey);
-                        if (idx === startIdx) {
-                            hiddenGroupToggle = { key: groupKey, count: endIdx - startIdx + 1, expanded };
-                        }
-                        if (!expanded) {
-                            hideCollapsedBubble = true;
-                        }
-                    }
-
-                    if (hideCollapsedBubble && !hiddenGroupToggle) {
-                        return null;
-                    }
-
                     return (
-                        <div key={msg.id} className="chat-msg-item flex flex-col gap-4" {...(hiddenEmpty ? { style: { display: "none" } } : {})} {...(isEmptyBubble && renderMsg.reasoningText && !showTime ? { "data-reasoning-only": "" } : {})} {...(isMsgHiddenFromAI ? { "data-hidden-from-ai": "" } : {})}>
-                            {hiddenGroupToggle && (
-                                <div className="flex justify-center w-full">
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setExpandedHiddenGroups((prev) => {
-                                                const next = new Set(prev);
-                                                if (next.has(hiddenGroupToggle!.key)) next.delete(hiddenGroupToggle!.key);
-                                                else next.add(hiddenGroupToggle!.key);
-                                                return next;
-                                            });
-                                        }}
-                                        className="im-hidden-divider"
-                                    >
-                                        <span>— 已隐藏 {hiddenGroupToggle.count} 条消息（AI 看不到）</span>
-                                        <span className="ml-1 text-[10px]">{hiddenGroupToggle.expanded ? "▾" : "▸"}</span>
-                                    </button>
-                                </div>
-                            )}
-                            {hideCollapsedBubble ? null : (
-                            <>
+                        <div key={msg.id} className="chat-msg-item flex flex-col gap-4" {...(hiddenEmpty ? { style: { display: "none" } } : {})} {...(isEmptyBubble && renderMsg.reasoningText && !showTime ? { "data-reasoning-only": "" } : {})}>
                             {showTime && (
                                 <div className="flex justify-center w-full">
                                     <span className="chat-sys-msg py-[2px] px-2 rounded select-none">
@@ -5243,8 +5141,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                     </div>
                                 );
                             })()}
-                            </>
-                            )}
                         </div>
                     );
                 })}
@@ -5286,22 +5182,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             >
                                 <Forward size={16} />
                                 <span>转发</span>
-                            </button>
-                            <button
-                                type="button"
-                                className="im-multi-act-btn"
-                                disabled={selectedMessageIds.size === 0}
-                                onClick={() => {
-                                    const ids = Array.from(selectedMessageIds);
-                                    const allHidden = ids.every((id) => Boolean(hiddenMap[id]));
-                                    setHiddenMap(setMessagesHiddenFromAI(ids, !allHidden));
-                                    cancelMultiSelect();
-                                    showChatToast(allHidden ? `已取消隐藏 ${ids.length} 条` : `已隐藏 ${ids.length} 条（AI 看不到）`);
-                                }}
-                                title="批量隐藏/取消隐藏"
-                            >
-                                <EyeOff size={16} />
-                                <span>隐藏</span>
                             </button>
                             <button
                                 type="button"
@@ -5671,50 +5551,12 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     incoming={activeCall.incoming}
                     onEnded={({ mode, durationSec, turns, endedBy }) => {
                         setActiveCall(null);
-                        appendCallHistory({
-                            characterId: character.id,
-                            characterName: character.name,
-                            sessionId: session.id,
-                            mode,
-                            durationSec,
-                            endedBy,
-                            turns,
+                        const entries = archiveCall({
+                            mode, durationSec, turns, endedBy, sessionId: session.id,
+                            characterId: character.id, characterName: character.name,
+                            userName: userIdentity?.name || "我",
                         });
-                        const label = mode === "video" ? "视频通话" : "语音通话";
-                        const icon = mode === "video" ? "📹" : "📞";
-                        if (endedBy === "declined") {
-                            const msg = pushChatMessage({
-                                sessionId: session.id,
-                                role: "system",
-                                content: `${icon} 未接听${label}`,
-                            });
-                            setMessages((prev) => [...prev, msg]);
-                            return;
-                        }
-                        const dur = formatCallDuration(durationSec);
-                        const who = endedBy === "ai" ? `（${character.name} 挂断）` : "";
-                        const summaryMsg = pushChatMessage({
-                            sessionId: session.id,
-                            role: "system",
-                            content: `${icon} ${label}已结束 · 时长 ${dur}${who}`,
-                        });
-                        const nextList = [summaryMsg];
-                        // 把通话内容精简存档为隐藏上下文，方便后续聊天与黑匣子整理记忆连贯衔接
-                        const spoken = turns.filter((t) => t.role === "user" || t.role === "assistant");
-                        if (spoken.length > 0) {
-                            const excerpt = spoken
-                                .slice(-16)
-                                .map((t) => `${t.role === "user" ? (userIdentity?.name || "我") : character.name}：${t.text}`)
-                                .join("\n");
-                            const ctxMsg = pushChatMessage({
-                                sessionId: session.id,
-                                role: "tool",
-                                mediaType: "tool_result",
-                                content: `[${label}记录 · 时长 ${dur}]\n${excerpt}`,
-                            });
-                            nextList.push(ctxMsg);
-                        }
-                        setMessages((prev) => [...prev, ...nextList]);
+                        setMessages(prev => [...prev, ...entries]);
                     }}
                 />,
                 wrapperRef.current.parentElement,

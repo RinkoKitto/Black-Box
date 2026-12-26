@@ -1,4 +1,5 @@
-// features/message-actions/store.ts — 贴表情、收藏、隐藏消息（不入 AI 上下文）统一持久化与提示词桥接
+import { forModel } from "@/lib/ai-history";
+// features/message-actions/store.ts — 贴表情、收藏统一持久化与提示词桥接
 
 import { createKvStore } from "@/lib/core/kv-store";
 import { registerPromptContributor } from "@/lib/core/prompt-pipeline";
@@ -24,7 +25,6 @@ export type FavoriteMessageRecord = {
 const reactionsStore = createKvStore<Record<string, string[]>>("safehouse-msg-reactions-v1", {});
 const paletteStore = createKvStore<string[]>("safehouse-reaction-palette-v1", [...DEFAULT_REACTION_PALETTE]);
 const favoritesStore = createKvStore<FavoriteMessageRecord[]>("safehouse-msg-favorites-v1", []);
-const hiddenStore = createKvStore<Record<string, true>>("safehouse-msg-hidden-v1", {});
 
 let bridgeRegistered = false;
 
@@ -111,6 +111,21 @@ export function addFavoriteMessage(params: Omit<FavoriteMessageRecord, "id" | "c
     return record;
 }
 
+export function toggleUserFavorite(
+    item: Omit<FavoriteMessageRecord, "id" | "createdAt" | "savedBy">,
+): ChatMessage | null {
+    if (isMessageFavorited(item.messageId)) {
+        removeFavoriteByMessageId(item.messageId);
+        return null;
+    }
+    if (!addFavoriteMessage({ ...item, savedBy: "user" })) return null;
+    return pushChatMessage({
+        sessionId: item.sessionId,
+        role: "system",
+        content: item.senderRole === "user" ? "你收藏了自己的一条消息" : `你收藏了 ${item.characterName} 的一条消息`,
+    });
+}
+
 export function removeFavoriteById(id: string): FavoriteMessageRecord[] {
     return favoritesStore.update((list) => (Array.isArray(list) ? list.filter((f) => f.id !== id) : []));
 }
@@ -119,46 +134,11 @@ export function removeFavoriteByMessageId(messageId: string): FavoriteMessageRec
     return favoritesStore.update((list) => (Array.isArray(list) ? list.filter((f) => f.messageId !== messageId) : []));
 }
 
-// ── 隐藏（不入 AI 上下文） ───────────────────────────
-
-export function loadHiddenMessageMap(): Record<string, true> {
-    const raw = hiddenStore.load();
-    return raw && typeof raw === "object" ? raw : {};
-}
-
-export function isMessageHiddenFromAI(messageId: string): boolean {
-    return Boolean(loadHiddenMessageMap()[messageId]);
-}
-
-export function setMessagesHiddenFromAI(messageIds: string[], hidden: boolean): Record<string, true> {
-    if (messageIds.length === 0) return loadHiddenMessageMap();
-    return hiddenStore.update((map) => {
-        const next = { ...(map || {}) };
-        for (const id of messageIds) {
-            if (hidden) next[id] = true;
-            else delete next[id];
-        }
-        return next;
-    });
-}
-
-/** 供 chat-engine.ts 调用：过滤掉所有被用户标记为「隐藏（不入 AI 上下文）」的消息 */
-export function filterHiddenMessagesForAI(messages: ChatMessage[]): ChatMessage[] {
-    const map = loadHiddenMessageMap();
-    if (Object.keys(map).length === 0) return messages;
-    return messages.filter((m) => !map[m.id]);
-}
-
-/** 删除消息时顺带清理其贴表情、收藏和隐藏标记 */
+/** 删除消息时顺带清理其贴表情和收藏 */
 export function cleanupDeletedMessageMeta(messageIds: string[]): void {
     if (messageIds.length === 0) return;
     const idSet = new Set(messageIds);
     reactionsStore.update((map) => {
-        const next = { ...(map || {}) };
-        for (const id of idSet) delete next[id];
-        return next;
-    });
-    hiddenStore.update((map) => {
         const next = { ...(map || {}) };
         for (const id of idSet) delete next[id];
         return next;
@@ -183,7 +163,7 @@ export function ensureMessageActionsBridgeRegistered(): void {
             const lines: string[] = [];
 
             const reactionMap = loadAllReactions();
-            const recentMsgs = loadChatMessages(ctx.sessionId, 24);
+            const recentMsgs = forModel(loadChatMessages(ctx.sessionId, 24));
             const reactedLines: string[] = [];
             for (const m of recentMsgs) {
                 const emojis = reactionMap[m.id];
@@ -220,8 +200,8 @@ export function extractAndApplyAiFavoriteTag(
 
     const cleanText = text.replace(AI_FAV_REGEX, "").trim();
     if (characterId && sessionId) {
-        const msgs = loadChatMessages(sessionId, 20);
-        const lastUserMsg = [...msgs].reverse().find((m) => m.role === "user" && m.content.trim() && !isMessageHiddenFromAI(m.id));
+        const msgs = forModel(loadChatMessages(sessionId, 20));
+        const lastUserMsg = [...msgs].reverse().find((m) => m.role === "user" && m.content.trim());
         if (lastUserMsg) {
             const added = addFavoriteMessage({
                 messageId: lastUserMsg.id,

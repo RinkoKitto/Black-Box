@@ -40,34 +40,3 @@ export function diceSimilarityOfSets(a: Set<string>, b: Set<string>): number {
     }
     return (2 * overlap) / (a.size + b.size);
 }
-
-/** 字符二元组 Dice 系数（0-1）。入参必须已归一化。 */
-export function diceSimilarityOfNormalized(normalizedA: string, normalizedB: string): number {
-    if (!normalizedA || !normalizedB) return 0;
-    if (normalizedA === normalizedB) return 1;
-    if (normalizedA.length < 2 || normalizedB.length < 2) return 0;
-    return diceSimilarityOfSets(bigramSetOf(normalizedA), bigramSetOf(normalizedB));
-}
-
-/** 已归一化文本的近似重复判定（供循环内复用，避免重复归一化）。 */
-export function nearDuplicateOfNormalized(
-    normalizedA: string,
-    normalizedB: string,
-    threshold: number = NEAR_DUPLICATE_THRESHOLD,
-): boolean {
-    if (!normalizedA || !normalizedB) return false;
-    if (normalizedA === normalizedB) return true;
-    if (Math.min(normalizedA.length, normalizedB.length) < MIN_SIMILARITY_LENGTH) return false;
-    return diceSimilarityOfNormalized(normalizedA, normalizedB) >= threshold;
-}
-
-/** 原始文本的近似重复判定。 */
-export function isNearDuplicateText(
-    a: string,
-    b: string,
-    threshold: number = NEAR_DUPLICATE_THRESHOLD,
-): boolean {
-    const normalizedA = normalizeForDuplicateCheck(a);
-    const normalizedB = normalizeForDuplicateCheck(b);
-    return nearDuplicateOfNormalized(normalizedA, normalizedB, threshold);
-}

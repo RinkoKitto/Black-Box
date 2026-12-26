@@ -17,7 +17,7 @@ import {
     ROSTER_USER_NODE_ID,
     upsertRosterRelation,
     type RosterRelationEdge,
-} from "./roster-relations-store";
+} from "@/lib/roster-relations-store";
 
 type RosterWallViewProps = {
     characters: Character[];

@@ -1,3 +1,4 @@
+import { forModel } from "@/lib/ai-history";
 /**
  * Background follow-up service.
  * Runs independently of any React component — fires follow-ups
@@ -22,7 +23,7 @@ import {
 import type { ChatMessage, ChatSession, StateValue } from "./chat-storage";
 import { generateChatCompletion, flattenCompletionResult } from "./chat-engine";
 import { generateGroupChatCompletion } from "./group-chat-engine";
-import { isWithinPushQuietHours, isWithinQuietHours } from "./quiet-hours";
+import { isWithinQuietHours } from "./quiet-hours";
 import {
     effectiveIdleIntervalMinutes,
     IDLE_RECONNECT_MAX_CONSECUTIVE,
@@ -257,7 +258,7 @@ export async function requestBackgroundChatReply(sessionId: string): Promise<{ o
 
     backgroundReplyFiringSet.add(sessionId);
     try {
-        const latestMessages = loadChatMessages(session.id);
+        const latestMessages = forModel(loadChatMessages(session.id));
         backgroundGeneratingSessions.add(session.id);
         window.dispatchEvent(new CustomEvent("followup-started", { detail: { sessionId: session.id } }));
         const rounds = await generateBackgroundCompletionRounds(
@@ -507,7 +508,7 @@ async function fireFollowUp(sched: { sessionId: string; count: number; delaySec?
         const session = sessions.find(s => s.id === sched.sessionId);
         if (!session) return;
 
-        const latestMessages = loadChatMessages(session.id);
+        const latestMessages = forModel(loadChatMessages(session.id));
 
         // 用户刚说了话还没被回复：此刻插一条"你怎么不回我"的追问既不礼貌，
         // 还会把最后一条变成 assistant，吃掉「收起键盘自动回复」的触发条件——
@@ -625,7 +626,7 @@ function pollIdleReconnect(now: number) {
         // 追问链正在管这个会话时不叠加打扰
         if (loadAllFollowUpSchedules().some(sched => sched.sessionId === rule.sessionId)) continue;
 
-        const messages = loadChatMessages(rule.sessionId);
+        const messages = forModel(loadChatMessages(rule.sessionId));
         const lastUser = [...messages].reverse().find(m => m.role === "user");
         if (!lastUser) continue;
         const lastUserAt = new Date(lastUser.createdAt).getTime();
@@ -654,7 +655,7 @@ async function fireIdleReconnect(rule: IdleReconnectRule, lastUserAt: number) {
         const session = loadChatSessions().find(s => s.id === rule.sessionId);
         if (!session || session.isGroup || session.contactId !== rule.characterId) return;
 
-        const latestMessages = loadChatMessages(session.id);
+        const latestMessages = forModel(loadChatMessages(session.id));
         const elapsedMinutes = Math.max(1, Math.round((Date.now() - lastUserAt) / 60000));
 
         backgroundGeneratingSessions.add(session.id);
@@ -767,7 +768,7 @@ async function fireGroupAutoChat(sessionId: string) {
             ? loadCharacters().filter(c => quietIds.has(c.id)).map(c => c.name)
             : [];
 
-        const latestMessages = loadChatMessages(session.id);
+        const latestMessages = forModel(loadChatMessages(session.id));
         const lastOrder = latestMessages.length > 0
             ? Math.max(...latestMessages.map(m => m.order ?? 0))
             : 0;
@@ -819,7 +820,7 @@ async function fireTimedWake(sched: TimedWakeSchedule) {
         const session = sessions.find(s => s.id === sched.sessionId);
         if (!session || session.contactId !== sched.characterId) return;
 
-        const latestMessages = loadChatMessages(session.id);
+        const latestMessages = forModel(loadChatMessages(session.id));
         const elapsedMinutes = resolveTimedWakeElapsedMinutes(sched, latestMessages, Date.now());
 
         console.log("[TimedWake] Dispatching followup-started for session:", session.id);
@@ -887,7 +888,7 @@ async function fireMenstrualPeriodCare(input: {
         if (!session || session.isGroup || session.contactId !== input.characterId) return;
         if (hasMenstrualPeriodCareTriggered(input.characterId, input.event.cycleKey)) return;
 
-        const latestMessages = loadChatMessages(session.id);
+        const latestMessages = forModel(loadChatMessages(session.id));
 
         console.log("[PeriodCare] Dispatching followup-started for session:", session.id);
         backgroundGeneratingSessions.add(session.id);

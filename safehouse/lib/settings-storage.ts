@@ -19,13 +19,15 @@ import { createBuiltinPreset, BUILTIN_PRESET_VERSION } from "./builtin-preset";
 import { applyPresetRepetitionFixes } from "./preset-migrations";
 import { areTagsEqual, normalizePromptScopeTags, normalizeTags } from "./content-tag-utils";
 import {
-    readPresetsCache, writePresetsCache,
-    writePresetsCacheAsync,
-    readWorldBooksCache, writeWorldBooksCache,
-    readRegexesCache, writeRegexesCache,
+    readPresetsCache,
+    writePresetsCache,
+    readWorldBooksCache,
+    writeWorldBooksCache,
+    readRegexesCache,
+    writeRegexesCache,
     hydrateSettingsDb,
 } from "./settings-db";
-import { kvGet, kvSet, kvRemove, registerKvMigration } from "./kv-db";
+import { kvGet, kvSet, registerKvMigration } from "./kv-db";
 import {
     NOVELAI_DEFAULT_MODEL,
     NOVELAI_DEFAULT_NOISE_SCHEDULE,
@@ -313,11 +315,6 @@ function normalizePresetPromptScope(prompt: Prompt): Prompt {
 export function savePresets(presets: PresetConfig[]): void {
     if (typeof window === "undefined") return;
     writePresetsCache(presets.map(stripDeprecatedPresetFields));
-}
-
-export async function savePresetsAsync(presets: PresetConfig[]): Promise<void> {
-    if (typeof window === "undefined") return;
-    await writePresetsCacheAsync(presets.map(stripDeprecatedPresetFields));
 }
 
 export async function ensureSettingsStorageHydrated(): Promise<void> {
@@ -1169,12 +1166,6 @@ export function getDefaultFollowUpConfig(): FollowUpConfig {
     };
 }
 
-export function getDefaultChatSendConfig(): ChatSendConfig {
-    return {
-        multiSendGapMs: 1500,
-    };
-}
-
 export function loadFollowUpConfig(): FollowUpConfig {
     if (typeof window === "undefined") return getDefaultFollowUpConfig();
     try {
@@ -1197,31 +1188,6 @@ export function loadFollowUpConfig(): FollowUpConfig {
 export function saveFollowUpConfig(config: FollowUpConfig): void {
     if (typeof window === "undefined") return;
     kvSet(FOLLOW_UP_CONFIG_KEY, JSON.stringify(config));
-}
-
-export function loadChatSendConfig(): ChatSendConfig {
-    if (typeof window === "undefined") return getDefaultChatSendConfig();
-    try {
-        const raw = kvGet(CHAT_SEND_CONFIG_KEY);
-        if (!raw) return getDefaultChatSendConfig();
-        const parsed = JSON.parse(raw) as Partial<ChatSendConfig>;
-        const defaults = getDefaultChatSendConfig();
-        return {
-            multiSendGapMs: typeof parsed.multiSendGapMs === "number"
-                ? Math.max(500, Math.min(10000, Math.round(parsed.multiSendGapMs / 500) * 500))
-                : defaults.multiSendGapMs,
-        };
-    } catch {
-        return getDefaultChatSendConfig();
-    }
-}
-
-export function saveChatSendConfig(config: ChatSendConfig): void {
-    if (typeof window === "undefined") return;
-    const normalized = {
-        multiSendGapMs: Math.max(500, Math.min(10000, Math.round(config.multiSendGapMs / 500) * 500)),
-    };
-    kvSet(CHAT_SEND_CONFIG_KEY, JSON.stringify(normalized));
 }
 
 // --- User Identities ──────────────────────────────────────────

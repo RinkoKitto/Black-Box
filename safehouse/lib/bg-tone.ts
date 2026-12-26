@@ -123,12 +123,6 @@ function sampleImageColor(url: string): Promise<RgbColor | null> {
   });
 }
 
-/** 保留亮度检测 API，供旧调用方使用。 */
-export async function detectImageBrightness(url: string): Promise<"light" | "dark"> {
-  const color = await sampleImageColor(url);
-  return colorBrightness(color || { r: 248, g: 247, b: 242 }) < 128 ? "dark" : "light";
-}
-
 /**
  * 检测任意 DOM 元素的视觉背景颜色。
  * 依次检查 background-image（URL）和 background-color。
@@ -160,12 +154,6 @@ async function detectElementColor(el: HTMLElement): Promise<RgbColor | null> {
   if (solidBackground) return solidBackground;
 
   return null;
-}
-
-/** 检测任意 DOM 元素的视觉背景亮度。 */
-export async function detectElementTone(el: HTMLElement): Promise<"light" | "dark"> {
-  const color = await detectElementColor(el);
-  return colorBrightness(color || { r: 248, g: 247, b: 242 }) < 128 ? "dark" : "light";
 }
 
 /**

@@ -2,7 +2,7 @@
 //（模板在独立仓库 xiaolongbao0709/agent-computer，基于 @cloudflare/computer）。
 // 可插拔模块：未配置时相关功能一律不出现，主站零依赖。
 
-import { kvGet, kvSet } from "./kv-db";
+import { kvGet } from "./kv-db";
 import { httpFetch } from "./native-http";
 
 const CONFIG_KEY = "ai_phone_agent_computer_cfg_v1";
@@ -45,15 +45,6 @@ export function loadAgentComputerConfig(): AgentComputerConfig {
     return { endpoint: "", token: "", workshopEnabled: true };
 }
 
-export function saveAgentComputerConfig(config: AgentComputerConfig): void {
-    kvSet(CONFIG_KEY, JSON.stringify({
-        endpoint: config.endpoint.trim().replace(/\/+$/, ""),
-        token: config.token.trim(),
-        workshopEnabled: config.workshopEnabled !== false,
-        ...(config.mode ? { mode: config.mode } : {}),
-    }));
-}
-
 /** 当前电脑是否为容器模式（真 Linux）；来自最近一次连接测试的记录 */
 export function isContainerComputer(): boolean {
     return loadAgentComputerConfig().mode === "container";
@@ -62,12 +53,6 @@ export function isContainerComputer(): boolean {
 export function isAgentComputerConfigured(): boolean {
     const config = loadAgentComputerConfig();
     return Boolean(config.endpoint && config.token);
-}
-
-/** 小坊是否可用这台电脑（已连接且开关打开） */
-export function isWorkshopComputerEnabled(): boolean {
-    const config = loadAgentComputerConfig();
-    return Boolean(config.endpoint && config.token) && config.workshopEnabled !== false;
 }
 
 /** workspace 命名约定：角色一人一机，工坊单独一台 */
@@ -109,14 +94,4 @@ export async function agentComputerRequest<T = Record<string, unknown>>(
     const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string } & T;
     if (!res.ok || data.ok !== true) throw new Error(data.error || `角色电脑请求失败（${res.status}）`);
     return data;
-}
-
-/** 连接测试：返回工作模式（shell / fs-only） */
-export async function testAgentComputer(config: AgentComputerConfig): Promise<AgentComputerStatus> {
-    try {
-        const data = await agentComputerRequest<AgentComputerStatus>("status", "connect-test", {}, config);
-        return { ok: true, fs: data.fs, shell: data.shell, mode: data.mode };
-    } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    }
 }

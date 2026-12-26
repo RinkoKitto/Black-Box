@@ -442,11 +442,6 @@ export async function createThemePackageBlob(input: CreateThemePackageInput): Pr
   };
 }
 
-export async function inspectThemePackageFile(file: File): Promise<ThemePackageSummary> {
-  const { manifest } = await loadZip(file);
-  return makeSummary(manifest);
-}
-
 /**
  * 主题包已装好、请桌面刷新（detail 带 installThemePackageFile 的返回值）。
  * 资源集市在 lib 里够不着外观页那两个 React 回调，改派这个事件，

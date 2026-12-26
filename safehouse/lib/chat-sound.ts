@@ -5,7 +5,6 @@
 // ＞ 全局聊天信息（ChatAppSettings.globalChatSounds）。
 // 音频来源支持上传文件（IndexedDB 资产）或音频 URL。
 
-import { useEffect, useRef } from "react";
 import {
     CHAT_MESSAGE_PUSHED_EVENT,
     findChatSessionById,
@@ -95,45 +94,6 @@ export function startChatSoundLoop(kind: ChatSoundKind, session?: SessionLike): 
 }
 
 // ── 通话屏声音 Hook（来电铃声 / 致电等待音 / 挂断音）──────────────
-
-/**
- * 通话屏（语音/视频/群聊）统一接入：
- * - CONNECTING 且对方发起 → 循环来电铃声；自己发起 → 循环致电等待音；
- * - callState 变为 ENDED 时立即播挂断音；未经 ENDED 直接退出（拒绝、返回、切会话）在卸载时补播。
- * 传入 session 时优先用该会话（角色专属）的音效配置。
- */
-export function useCallScreenSounds(opts: { initiator: "user" | "character"; callState: string; session?: SessionLike }): void {
-    const hangupPlayedRef = useRef(false);
-    // React 严格模式（dev）会在挂载瞬间做一次假卸载：300ms 内的卸载不当作真实退出
-    const realMountRef = useRef(false);
-    // 会话对象在通话期间可能被换引用（消息预览刷新等）：用 ref 读最新配置，
-    // 不进 effect 依赖，避免铃声因依赖变化被重启
-    const sessionRef = useRef(opts.session);
-    sessionRef.current = opts.session;
-
-    useEffect(() => {
-        if (opts.callState !== "CONNECTING") return;
-        return startChatSoundLoop(opts.initiator === "character" ? "incomingCall" : "outgoingCall", sessionRef.current);
-    }, [opts.callState, opts.initiator]);
-
-    useEffect(() => {
-        if (opts.callState === "ENDED" && !hangupPlayedRef.current) {
-            hangupPlayedRef.current = true;
-            void playChatSoundOnce("hangup", sessionRef.current);
-        }
-    }, [opts.callState]);
-
-    useEffect(() => {
-        const timer = setTimeout(() => { realMountRef.current = true; }, 300);
-        return () => {
-            clearTimeout(timer);
-            if (realMountRef.current && !hangupPlayedRef.current) {
-                hangupPlayedRef.current = true;
-                void playChatSoundOnce("hangup", sessionRef.current);
-            }
-        };
-    }, []);
-}
 
 // ── 新消息 / 发送消息音效监听 ────────────────────────────────────
 

@@ -42,26 +42,6 @@ export function saveDailyWorldPlan(plan: DailyWorldPlan): void {
     saveStore(store);
 }
 
-export function upsertDailyWorldInteraction(date: string, interaction: DailyWorldInteraction): void {
-    const plan = loadDailyWorldPlan(date);
-    if (!plan) return;
-    plan.interactions = plan.interactions.filter(i => i.id !== interaction.id);
-    plan.interactions.push(interaction);
-    saveDailyWorldPlan(plan);
-}
-
-export function listRecentWorldPlans(days = 7): DailyWorldPlan[] {
-    const store = loadStore();
-    return Object.values(store)
-        .sort((a, b) => b.date.localeCompare(a.date))
-        .slice(0, days);
-}
-
-/** 明细页一次性取全部（上限 MAX_PLAN_DAYS，天然有界） */
-export function loadAllDailyWorldPlans(): DailyWorldPlan[] {
-    return Object.values(loadStore());
-}
-
 /** 某角色某天参与的互动（含用户在场的事件） */
 export function interactionsForCharacter(date: string, characterId: string): DailyWorldInteraction[] {
     const plan = loadDailyWorldPlan(date);

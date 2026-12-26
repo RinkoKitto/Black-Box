@@ -7,7 +7,6 @@ import {
     isMemoryVisibleOn,
     isPinnedEntry,
     isRecallableEntry,
-    memoryKindOf,
     memoryOccurredAtOf,
     type MemorySurface,
     type MemorySurfacedRecord,

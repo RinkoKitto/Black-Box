@@ -20,23 +20,6 @@ export function setChatActive(active: boolean, flush?: (text: string) => void) {
     }
 }
 
-/** Push a music operation to the queue */
-export function pushMusicAction(action: Omit<MusicAction, "timestamp">) {
-    const entry: MusicAction = { ...action, timestamp: Date.now() };
-
-    // Dedupe: replace consecutive same-type actions
-    if (_queue.length > 0 && _queue[_queue.length - 1].type === entry.type) {
-        _queue[_queue.length - 1] = entry;
-    } else {
-        _queue.push(entry);
-    }
-
-    // If chat is active, flush immediately
-    if (_chatActive && _flushCallback) {
-        flushQueue();
-    }
-}
-
 /** Flush queued actions as system messages */
 function flushQueue() {
     if (!_flushCallback || _queue.length === 0) return;
@@ -57,10 +40,5 @@ function flushQueue() {
         }
         if (text) _flushCallback(text);
     }
-    _queue = [];
-}
-
-/** Clear all pending actions */
-export function clearMusicQueue() {
     _queue = [];
 }

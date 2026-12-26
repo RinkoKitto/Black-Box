@@ -1,4 +1,4 @@
-import type { Character, CanvasBgItem } from "./character-types";
+import type { Character } from "./character-types";
 import { normalizeTimeZone } from "./character-time";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
 
@@ -83,35 +83,6 @@ export function saveCharacters(chars: Character[]): void {
   kvSet(STORAGE_KEY, JSON.stringify(chars));
   _charsCache = null;
   window.dispatchEvent(new CustomEvent(CHARACTERS_UPDATED_EVENT));
-}
-
-export function loadBackgroundItems(): CanvasBgItem[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = kvGet(BG_ITEMS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isValidBgItem);
-  } catch {
-    return [];
-  }
-}
-
-export function saveBackgroundItems(items: CanvasBgItem[]): void {
-  if (typeof window === "undefined") return;
-  kvSet(BG_ITEMS_STORAGE_KEY, JSON.stringify(items));
-}
-
-function isValidBgItem(x: unknown): x is CanvasBgItem {
-  return (
-    typeof x === "object" &&
-    x !== null &&
-    typeof (x as CanvasBgItem).id === "string" &&
-    typeof (x as CanvasBgItem).type === "string" &&
-    typeof (x as CanvasBgItem).x === "number" &&
-    typeof (x as CanvasBgItem).y === "number"
-  );
 }
 
 function isValidCharacter(x: unknown): x is Character {

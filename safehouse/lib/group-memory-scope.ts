@@ -117,21 +117,6 @@ function countDistinctOtherMentions(text: string, selfNames: string[], otherName
     return count;
 }
 
-export function buildMemoryRoster(
-    characters: { id: string; name: string }[],
-    characterId: string,
-    fallbackName: string,
-): { selfNames: string[]; otherNames: string[] } {
-    const selfNames = cleanNames([
-        characters.find(character => character.id === characterId)?.name ?? "",
-        fallbackName,
-    ]);
-    const otherNames = cleanNames(
-        characters.filter(character => character.id !== characterId).map(character => character.name),
-    ).filter(name => !selfNames.includes(name));
-    return { selfNames, otherNames };
-}
-
 /** 按句号、问号、叹号和换行切开。分隔符留在前一句上。 */
 export function splitMemoryClauses(text: string): string[] {
     const parts: string[] = [];
@@ -257,35 +242,6 @@ export function excerptSharedPersonalMemory(
     const kept = splitMemoryClauses(text).filter(clause => textMentionsCharacter(clause, self, others));
     const excerpt = kept.join("").replace(/\n{3,}/g, "\n\n").trim();
     return excerpt || null;
-}
-
-/**
- * 总结正文：删掉只属于其他角色的句子，留下本人参与的句子，以及没有点名的用户事实。
- */
-export function retainPersonalMemoryProse(
-    text: string,
-    selfNames: string[],
-    otherNames: string[],
-): string {
-    const self = cleanNames(selfNames);
-    const others = cleanNames(otherNames).filter(name => !self.includes(name));
-    const kept = splitMemoryClauses(text).filter(clause => {
-        if (textMentionsCharacter(clause, self, others)) return true;
-        return !mentionsOther(clause, self, others);
-    });
-    return kept.join("").replace(/\n{3,}/g, "\n\n").trim();
-}
-
-/** 整段只在讲别的角色，没有这个角色，也不是没点名的用户事实。 */
-export function isForeignMemoryText(
-    text: string,
-    selfNames: string[],
-    otherNames: string[],
-): boolean {
-    const self = cleanNames(selfNames);
-    const others = cleanNames(otherNames).filter(name => !self.includes(name));
-    if (textMentionsCharacter(text, self, others)) return false;
-    return mentionsOther(text, self, others);
 }
 
 /**

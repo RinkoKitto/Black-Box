@@ -2,7 +2,6 @@ import { loadCharacters } from "./character-storage";
 import { loadChatContacts } from "./chat-storage";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
 import type { Character } from "./character-types";
-type MomentComment = Record<string, any>; type MomentLike = Record<string, any>; type MomentPost = Record<string, any>;
 
 const CHARACTER_WORLDS_KEY = "ai_phone_character_worlds_v1";
 export const CHARACTER_WORLDS_UPDATED_EVENT = "character-worlds-updated";
@@ -168,24 +167,6 @@ export function createCharacterWorldGroup(name: string): CharacterWorldGroup {
     return group;
 }
 
-export function renameCharacterWorldGroup(groupId: string, name: string): void {
-    const now = new Date().toISOString();
-    saveCharacterWorldGroups(loadCharacterWorldGroups().map(group =>
-        group.id === groupId
-            ? { ...group, name: name.trim() || group.name, updatedAt: now }
-            : group
-    ));
-}
-
-export function updateCharacterWorldDescription(groupId: string, description: string): void {
-    const now = new Date().toISOString();
-    saveCharacterWorldGroups(loadCharacterWorldGroups().map(group =>
-        group.id === groupId
-            ? { ...group, description, updatedAt: now }
-            : group
-    ));
-}
-
 export function deleteCharacterWorldGroup(groupId: string): void {
     if (groupId === DEFAULT_CHARACTER_WORLD_ID) return;
     const groups = loadCharacterWorldGroups();
@@ -218,45 +199,8 @@ export function moveCharacterToWorld(characterId: string, groupId: string): void
     }));
 }
 
-export function addCharacterWorldRelation(groupId: string, fromCharacterId: string, toCharacterId: string, label: string): void {
-    const trimmedLabel = label.trim();
-    if (!trimmedLabel || fromCharacterId === toCharacterId) return;
-    const now = new Date().toISOString();
-    saveCharacterWorldGroups(loadCharacterWorldGroups().map(group => {
-        if (group.id !== groupId) return group;
-        const memberSet = new Set(group.memberIds);
-        if (!memberSet.has(fromCharacterId) || !memberSet.has(toCharacterId)) return group;
-        return {
-            ...group,
-            relations: [
-                ...group.relations,
-                {
-                    id: generateId("relation"),
-                    fromCharacterId,
-                    toCharacterId,
-                    label: trimmedLabel,
-                },
-            ],
-            updatedAt: now,
-        };
-    }));
-}
-
-export function deleteCharacterWorldRelation(groupId: string, relationId: string): void {
-    const now = new Date().toISOString();
-    saveCharacterWorldGroups(loadCharacterWorldGroups().map(group =>
-        group.id === groupId
-            ? { ...group, relations: group.relations.filter(relation => relation.id !== relationId), updatedAt: now }
-            : group
-    ));
-}
-
 export function getCharacterWorldGroupId(characterId: string): string | null {
     return loadCharacterWorldGroups().find(group => group.memberIds.includes(characterId))?.id ?? null;
-}
-
-export function getCharacterWorldGroup(characterId: string): CharacterWorldGroup | null {
-    return loadCharacterWorldGroups().find(group => group.memberIds.includes(characterId)) ?? null;
 }
 
 export function areCharactersInSameWorld(firstCharacterId: string, secondCharacterId: string): boolean {
@@ -265,60 +209,6 @@ export function areCharactersInSameWorld(firstCharacterId: string, secondCharact
     const firstGroupId = getCharacterWorldGroupId(firstCharacterId);
     const secondGroupId = getCharacterWorldGroupId(secondCharacterId);
     return Boolean(firstGroupId && secondGroupId && firstGroupId === secondGroupId);
-}
-
-export function canCharacterSeeMomentPost(post: MomentPost, viewerCharacterId: string): boolean {
-    if (post.authorType === "user") return post.visibility.includes(viewerCharacterId);
-    if (post.authorId === viewerCharacterId) return true;
-    return post.visibility.includes(viewerCharacterId) && areCharactersInSameWorld(post.authorId, viewerCharacterId);
-}
-
-export function isMomentRealCharacterAllowedForViewer(viewerCharacterId: string, targetCharacterId: string): boolean {
-    return areCharactersInSameWorld(viewerCharacterId, targetCharacterId);
-}
-
-export function isMomentRealCharacterAllowedForPost(post: MomentPost, targetCharacterId: string, anchorCharacterId?: string): boolean {
-    if (post.authorType === "character") {
-        return areCharactersInSameWorld(post.authorId, targetCharacterId);
-    }
-    if (anchorCharacterId) {
-        return areCharactersInSameWorld(anchorCharacterId, targetCharacterId);
-    }
-    return post.visibility.includes(targetCharacterId);
-}
-
-export function isMomentCommentVisibleToCharacter(post: MomentPost, comment: MomentComment, viewerCharacterId: string): boolean {
-    if (!canCharacterSeeMomentPost(post, viewerCharacterId)) return false;
-
-    if (comment.replyToAuthorType === "character" && comment.replyToAuthorId) {
-        return areCharactersInSameWorld(viewerCharacterId, comment.replyToAuthorId);
-    }
-
-    if (comment.authorType === "user") return true;
-
-    if (comment.authorType === "character" && !areCharactersInSameWorld(viewerCharacterId, comment.authorId)) {
-        return false;
-    }
-
-    if (comment.authorType === "npc" && post.authorType === "character" && !areCharactersInSameWorld(viewerCharacterId, post.authorId)) {
-        return false;
-    }
-
-    return true;
-}
-
-export function getVisibleMomentCommentsForCharacter(post: MomentPost, viewerCharacterId: string, comments: MomentComment[]): MomentComment[] {
-    return comments.filter(comment => isMomentCommentVisibleToCharacter(post, comment, viewerCharacterId));
-}
-
-export function getVisibleMomentLikesForCharacter(post: MomentPost, viewerCharacterId: string, likes: MomentLike[]): MomentLike[] {
-    if (!canCharacterSeeMomentPost(post, viewerCharacterId)) return [];
-    return likes.filter(like => {
-        if (like.authorType === "user") return true;
-        if (like.authorType === "character") return areCharactersInSameWorld(viewerCharacterId, like.authorId);
-        if (post.authorType === "character") return areCharactersInSameWorld(viewerCharacterId, post.authorId);
-        return true;
-    });
 }
 
 export function formatCharacterRelationsForPrompt(characterId: string): string {

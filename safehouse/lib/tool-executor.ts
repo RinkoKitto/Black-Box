@@ -72,7 +72,6 @@ import {
 import { isAbortError, throwIfAborted } from "./abort-utils";
 import { storeMediaBlob } from "./media-cache-storage";
 import {
-    clampToolInteger,
     cleanToolString,
     optionalStringArg,
     proxyFetch,
@@ -246,10 +245,6 @@ function parseToolCallAt(text: string, start: number): ParsedToolCallSpan | null
     }
 
     return null;
-}
-
-export function findToolCallEnd(text: string, start: number): number | null {
-    return parseToolCallAt(text, start)?.end ?? null;
 }
 
 export function parseToolCalls(text: string): { cleanText: string; toolCalls: ToolCall[] } {

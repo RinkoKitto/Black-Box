@@ -443,3 +443,82 @@ test("4. Concurrent cloud arrivals serialize order (0, 1, 2) & unreadCount (2 ->
   assert.equal(dbMessages.size, 3);
   assert.equal(dbSessions.get("sess_simon").unreadCount, 3);
 });
+
+test("legacy exclusions stay local while normal reactions reach the prompt and call", async () => {
+  const history = [
+    { id: "old", role: "user", content: "PRIVATE_FIXTURE" },
+    { id: "new", role: "user", content: "VISIBLE_FIXTURE" },
+  ];
+  const kv = new Map([["safehouse-msg-hidden-v1", {old:true}]]);
+  const stubs = {
+    "kv-store": {createKvStore(key, fallback) {
+      const load = () => kv.get(key) ?? fallback;
+      return {load, save: v => kv.set(key,v), update(fn) {const v=fn(load());kv.set(key,v);return v;}};
+    }},
+    "chat-storage": {loadChatMessages: () => history, pushChatMessage: m => m},
+  };
+  const pipeline = await loadTsModule("lib/core/prompt-pipeline.ts");
+  const actions = await loadTsModule("features/message-actions/store.ts", {...stubs, "prompt-pipeline":pipeline});
+  actions.toggleMessageReaction("old","X");
+  actions.toggleMessageReaction("new","Y");
+  actions.ensureMessageActionsBridgeRegistered();
+  const ctx = {characterId:"keith",sessionId:"test",isGroup:false};
+  const result = pipeline.collectPromptContributionsSync(ctx);
+  assert.equal(result.length,1);
+  assert.match(result[0].content,/VISIBLE_FIXTURE/);
+  assert.doesNotMatch(result[0].content,/PRIVATE_FIXTURE/);
+  assert.equal(pipeline.collectPromptContributionsSync({...ctx,isGroup:true}).length,0);
+  assert.equal(actions.setMessagesHiddenFromAI,undefined);
+  const favorite = { messageId:"new", sessionId:"test", characterId:"keith", characterName:"Keith", senderRole:"user", content:"hello" };
+  assert.equal(actions.toggleUserFavorite(favorite).role, "system");
+  assert.equal(actions.isMessageFavorited("new"),true);
+  assert.equal(actions.toggleUserFavorite(favorite),null);
+  assert.equal(actions.isMessageFavorited("new"),false);
+  let prompt;
+  const call = await loadTsModule("features/phone-call/call-engine.ts", {
+    ...stubs,
+    "settings-storage": {loadApiConfigs:()=>[{apiKey:"fixture"}], loadBindingConfig:()=>({}),resolveBinding:()=>({}),resolveUserIdentity:()=>null},
+    "roster-relations-store": {getUserCharRelationPair:()=>({})},
+    "@/features/chat-settings": {getCallPreferences:()=>({userNickname:"",mood:{enabled:false}})},
+    "tts-service": {}, "native-http": {},
+    "api-helpers": {simpleLLMCall:async (_config,msgs)=>{prompt=msgs[0].content;return {content:"ok"};}},
+  });
+  await call.requestCallReply({character:{id:"keith",name:"Keith"},sessionId:"test",turns:[],mode:"voice",trigger:"greeting",reserveRequest:()=>true});
+  assert.match(prompt,/VISIBLE_FIXTURE/);
+  assert.doesNotMatch(prompt,/PRIVATE_FIXTURE/);
+  assert.deepEqual(kv.get("safehouse-msg-hidden-v1"),{old:true});
+});
+
+test("call budget caps silence, consecutive failures and total automatic turns", async () => {
+  const {CallBudget}=await loadTsModule("features/phone-call/call-budget.ts");
+  const call=new CallBudget();
+  for(let round=0;round<6;round++){
+    for(let i=0;i<5;i++){ assert.equal(call.begin("silence"),true);call.finish(true); }
+    assert.equal(call.begin("silence"),false);
+    assert.equal(call.begin("user"),true);call.finish(true);
+  }
+  assert.equal(call.begin("silence"),false);
+  const requests=new CallBudget();
+  for(let i=0;i<30;i++) assert.ok(requests.reserveRequest("silence"));
+  assert.equal(requests.reserveRequest("silence"),false);
+  assert.equal(requests.reserveRequest("user"),true);
+  const failures=new CallBudget();
+  for(let i=0;i<3;i++){assert.ok(failures.begin("silence"));failures.finish(false);}
+  assert.equal(failures.begin("silence"),false);
+  assert.ok(failures.begin("user"));failures.finish(true);
+  assert.ok(failures.begin("silence"));
+});
+
+test("call summary and chat context share one record id; rejected calls have no transcript", async () => {
+  const {archiveCall}=await loadTsModule("features/phone-call/archive.ts",{
+    "call-history-store":{appendCallHistory:()=>({id:"fixture"})},
+    "chat-storage":{pushChatMessage:m=>m},
+  });
+  const call={characterId:"c",characterName:"Keith",sessionId:"test",userName:"user",mode:"voice",
+    durationSec:4,turns:[{role:"user",text:"hello"}]};
+  const entries=archiveCall({...call,endedBy:"user"});
+  assert.equal(entries.length,2);
+  assert.ok(entries.every(m=>m.callHistoryId==="fixture"));
+  assert.equal(entries[1].mediaType,"tool_result");
+  assert.equal(archiveCall({...call,endedBy:"declined"}).length,1);
+});

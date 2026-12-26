@@ -52,6 +52,7 @@ export interface AssemblerInput {
     regexes: RegexConfig[];
     userIdentity?: UserIdentity | null;
     userName?: string;
+    sessionId?: string;
     appId?: string;
     /** Multi-tag filtering: entry is included only when ALL its tags ⊆ appTags. Overrides appId for tag matching. */
     appTags?: string[];
@@ -1268,6 +1269,7 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
     }
 
     const contributions = collectPromptContributionsSync({
+        sessionId: input.sessionId,
         characterId: character.id,
         isGroup: appId === "group_chat",
     });
@@ -1409,44 +1411,6 @@ function formatStateValuesForPrompt(stateValues: StateValue[] | null | undefined
 }
 
 // ── World Book Logic ──────────────────────────────
-
-/**
- * Resolve the assembly depth for a world book entry based on its `position` field.
- *
- * Numeric world book position mapping:
- *   0 (before)    → before character definition
- *   1 (after)     → after character definition
- *   2 (ANTop)     → top of Author's Note    → mapped to after char (no AN in our system)
- *   3 (ANBottom)  → bottom of Author's Note  → mapped to lore section
- *   4 (atDepth)   → insert at entry.depth within chat history
- *   5 (EMTop)     → top of example messages  → mapped to after char (no EM in our system)
- *   6 (EMBottom)  → bottom of example messages → mapped to lore section
- *   7 (outlet)    → named outlet (not auto-injected) → treat as lore section
- *
- * Only position 4 (atDepth) uses entry.depth for chat-history insertion.
- * All other positions map to fixed structural depths.
- */
-function resolveWorldBookDepth(entry: WorldBookEntry): number {
-    const pos = entry.position;
-    // String-based positions (legacy internal format)
-    if (pos === "before_char") return 999;
-    if (pos === "after_char") return 997;
-    if (pos === "before_an") return 997;
-    if (pos === "after_an") return 995;
-    if (pos === "before_em") return 997;
-    if (pos === "after_em") return 995;
-    // Numeric positions
-    if (pos === 0) return 999; // before char
-    if (pos === 1) return 997; // after char
-    if (pos === 2) return 997; // AN top → after char area
-    if (pos === 3) return 995; // AN bottom → lore section
-    if (pos === 4) return entry.depth ?? 4; // @D: use entry.depth for chat insertion
-    if (pos === 5) return 997; // EM top → after char area
-    if (pos === 6) return 995; // EM bottom → lore section
-    if (pos === 7) return 995; // outlet → lore section (no outlet support)
-    // Fallback: lore section
-    return 995;
-}
 
 export function isWorldBookEntryActivated(entry: WorldBookEntry, contextText: string): boolean {
     if (entry.constant) return true;
@@ -2507,65 +2471,6 @@ export function applyOutputRegex(text: string, regexGroups: RegexConfig[], ctx?:
 
 export function applyDisplayRegex(text: string, regexGroups: RegexConfig[], placement: 1 | 2 | 5 | 6 = 2, ctx?: RegexContext): string {
     return applyRegex(text, regexGroups, placement, { ...ctx, isMarkdown: true });
-}
-
-/**
- * Apply ALL output regex rules (both normal + markdownOnly).
- * Used by story mode which always re-renders from raw content and needs every output rule to fire.
- * Only skips promptOnly and disabled rules.
- */
-export function applyAllOutputRegex(text: string, regexGroups: RegexConfig[], ctx?: RegexContext): string {
-    let result = text;
-    for (const group of regexGroups) {
-        for (const rule of group.rules) {
-            if (rule.disabled) continue;
-            if (!rule.placement?.includes(2)) continue;
-            if (rule.promptOnly) continue;
-            if (!matchesActiveTags(rule.tags, ctx?.activeTags ?? [])) continue;
-            try {
-                result = runRegexRule(rule, result, ctx?.macroEngine);
-            } catch {
-                // Ignore bad regex rules safely
-            }
-        }
-    }
-    return result;
-}
-
-/** Apply placement=6 (Reasoning/Think) regex rules. */
-export function applyReasoningRegex(text: string, regexGroups: RegexConfig[], ctx?: RegexContext): string {
-    return applyRegex(text, regexGroups, 6, ctx);
-}
-
-/**
- * Apply ALL placement=6 (Reasoning) regex rules, bypassing markdownOnly/promptOnly filters.
- * Used by story mode which re-renders from raw and needs every reasoning rule to fire.
- */
-export function applyAllReasoningRegex(text: string, regexGroups: RegexConfig[], ctx?: RegexContext): string {
-    let result = text;
-    for (const group of regexGroups) {
-        for (const rule of group.rules) {
-            if (rule.disabled) continue;
-            if (!rule.placement?.includes(6)) continue;
-            if (rule.promptOnly) continue;
-            if (!matchesActiveTags(rule.tags, ctx?.activeTags ?? [])) continue;
-            try {
-                result = runRegexRule(rule, result, ctx?.macroEngine);
-            } catch {
-                // Ignore bad regex rules safely
-            }
-        }
-    }
-    return result;
-}
-
-/**
- * Apply output regex with isEdit=true context.
- * Only runOnEdit=true rules fire when a user edits a message.
- * The result replaces the stored rawContent.
- */
-export function applyEditOutputRegex(text: string, regexGroups: RegexConfig[], ctx?: RegexContext): string {
-    return applyEditRegex(text, regexGroups, 2, ctx);
 }
 
 export function applyEditRegex(text: string, regexGroups: RegexConfig[], placement: 1 | 2 | 5 | 6 = 2, ctx?: RegexContext): string {

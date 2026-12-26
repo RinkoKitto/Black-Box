@@ -140,18 +140,6 @@ export function getStatusRegionConfig(sessionId: string, inheritGlobal = true): 
     return { ...DEFAULT_STATUS_REGION_CONFIG };
 }
 
-export function hasOwnStatusRegionConfig(sessionId: string): boolean {
-    return !!loadAll()[sessionId];
-}
-
-export function clearStatusRegionConfig(sessionId: string): void {
-    if (typeof window === "undefined") return;
-    const all = loadAll();
-    delete all[sessionId];
-    kvSet(STORAGE_KEY, JSON.stringify(all));
-    window.dispatchEvent(new CustomEvent(STATUS_REGION_UPDATED_EVENT, { detail: { sessionId } }));
-}
-
 export function saveStatusRegionConfig(sessionId: string, config: StatusRegionConfig): void {
     if (typeof window === "undefined") return;
     const all = loadAll();
@@ -216,9 +204,4 @@ export function resolveStatusRegionFullExample(config: StatusRegionConfig): stri
     if (config.mode === "off") return "";
     if (isCustomStatusRegionActive(config)) return "[状态栏]（按状态栏契约输出）[/状态栏]";
     return NATIVE_STATUS_REGION_FULL_EXAMPLE;
-}
-
-/** 预设是否声明了状态区宏（聊天信息页自定义入口的可用性判定） */
-export function presetSupportsStatusRegion(presetPromptTexts: string[]): boolean {
-    return presetPromptTexts.some(text => text.includes(STATUS_REGION_SECTION_MACRO));
 }

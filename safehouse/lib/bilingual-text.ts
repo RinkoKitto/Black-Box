@@ -13,55 +13,6 @@ export function isMostlyChineseText(text: string): boolean {
     return cjkCount / letters.length >= 0.6;
 }
 
-/**
- * 通话 TTS 用：从可能含「原文|译文」双语的文本里提取只说出口的原文。
- * 覆盖模型掉格式的三种情况：
- *  - 正常 原文|译文 → 取原文
- *  - 有 | 但解析失败（中文|外语写反、多段|）→ 取第一段非中文内容
- *  - 译文单独换行（外语行紧跟纯中文行）→ 丢掉中文行
- * 实在分不出的行原样保留——说错也比静音强。
- */
-export function extractSpeechOriginalText(text: string): string {
-    const lines = text.split("\n").map(l => l.trim()).filter(Boolean);
-    const kept: string[] = [];
-    for (const line of lines) {
-        const pair = splitBilingualText(line);
-        if (pair) { kept.push(pair.original); continue; }
-        if (line.includes("|")) {
-            const segs = line.split("|").map(s => s.trim()).filter(Boolean);
-            if (segs.length >= 2) {
-                const foreign = segs.find(s => !isMostlyChineseText(s));
-                kept.push(foreign ?? segs[0]);
-            } else {
-                kept.push(segs[0] ?? line);
-            }
-            continue;
-        }
-        // 上一行原文外语、本行纯中文 → 大概率是掉了 | 的译文行，跳过
-        const prev = kept[kept.length - 1];
-        if (prev && isMostlyChineseText(line) && !isMostlyChineseText(prev)) continue;
-        kept.push(line);
-    }
-    return kept.join("\n");
-}
-
-/**
- * 显示侧纠偏：模型把顺序写反成 中文|外语 时重排回 外语|中文，
- * 让 splitBilingualText/BilingualTextBlock 照常渲染出双语折叠块。
- */
-export function normalizeSwappedBilingualText(text: string): string {
-    return text.split("\n").map(line => {
-        const trimmed = line.trim();
-        if (!trimmed || splitBilingualText(trimmed)) return line;
-        if (!trimmed.includes("|")) return line;
-        const segs = trimmed.split("|").map(s => s.trim()).filter(Boolean);
-        if (segs.length !== 2) return line;
-        const [a, b] = segs;
-        if (isMostlyChineseText(a) && !isMostlyChineseText(b)) return `${b} | ${a}`;
-        return line;
-    }).join("\n");
-}
-
 export function normalizeBilingualTextInput(text: string): string {
     return text.replace(/\\r\\n|\\n|\\r/g, "\n");
 }

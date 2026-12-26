@@ -4,8 +4,6 @@ import { Component, lazy, memo, Suspense, useCallback, useEffect, useInsertionEf
 
 import { updateStatusBarTone } from "@/lib/bg-tone";
 import { bgTimerCleanup } from "@/lib/bg-timer";
-import { isNativeApp } from "@/lib/download-utils";
-import { isPhoneShellMobile } from "@/lib/shell-layout-mode";
 import { PhonePlaceholderApp } from "@/components/phone-placeholder-app";
 import type { ResourceSubPage } from "@/components/phone-resources-app";
 import { useMusicControlsOptional } from "@/lib/music-context";
@@ -18,16 +16,14 @@ import {
   hydrateRegisteredApps,
 } from "@/lib/core";
 import {
-  DOCK_DEFAULT,
-  ICONS,
-  PAGE_1_DEFAULT,
-  PAGE_2_DEFAULT,
-  PAGE_3_DEFAULT,
-  createFolderIconId,
-  isFolderIconId,
-  type DesktopIconId,
-  type IconId,
-  type IconPosition
+    DOCK_DEFAULT,
+    ICONS,
+    PAGE_1_DEFAULT,
+    PAGE_2_DEFAULT,
+    createFolderIconId,
+    isFolderIconId,
+    type DesktopIconId,
+    type IconId,
 } from "@/lib/desktop-config";
 import { IconGlyph } from "@/components/icon-glyph";
 import {
@@ -73,39 +69,36 @@ import {
   type ThemeProfile
 } from "@/lib/theme-types";
 import { GRID_COLS, GRID_ROWS, WIDGET_SIZE_CELLS, WIDGET_CATALOG, type WidgetInstance, type WidgetType } from "@/lib/widget-types";
-import { buildOccupancyGrid, canPlaceWidget, placeWidget, createDefaultWidgets, loadWidgets, saveWidgets, loadDIYTemplates, saveDIYTemplates } from "@/lib/widget-storage";
+import { buildOccupancyGrid, canPlaceWidget, placeWidget, loadWidgets, saveWidgets, loadDIYTemplates } from "@/lib/widget-storage";
 import {
-  createDefaultDesktopIconLayout,
-  getDesktopIconLayoutItems,
-  getDesktopPageKey,
-  getDesktopPageKeys,
-  getDesktopPageNumber,
-  loadDockLayout,
-  normalizeDock,
-  writeDockLayout,
-  loadDesktopFolders,
-  writeDesktopFolders,
-  DOCK_LAYOUT_STORAGE_KEY,
-  DOCK_MAX,
-  type DesktopFolderMap,
-  type DesktopIconLayout,
-  type DesktopPageKey,
+    createDefaultDesktopIconLayout,
+    getDesktopIconLayoutItems,
+    getDesktopPageKey,
+    getDesktopPageNumber,
+    loadDockLayout,
+    normalizeDock,
+    writeDockLayout,
+    loadDesktopFolders,
+    writeDesktopFolders,
+    DOCK_LAYOUT_STORAGE_KEY,
+    DOCK_MAX,
+    type DesktopFolderMap,
+    type DesktopPageKey,
 } from "@/lib/desktop-layout-storage";
 import { WidgetRenderer } from "@/components/widgets/widget-renderer";
 import { AdvancedWidgetCodeModal, WidgetQuickMenu } from "@/components/widgets/widget-quick-menu";
 import type { DIYWidgetTemplate } from "@/lib/widget-types";
 import { DebugPromptGate } from "@/components/debug-prompt-gate";
 import { QuickActionFloat } from "@/components/quick-action-float";
-import { CHAT_MESSAGE_PUSHED_EVENT, CHAT_REQUEST_REPLY_EVENT, findChatSessionById, hydrateChatStorage, loadChatSessions, peekChatSessions, pushChatMessage, type ChatMessage, type ChatSession } from "@/lib/chat-storage";
-import { ensureGlobalBindingDefaults, resolveUserIdentity } from "@/lib/settings-storage";
+import { CHAT_REQUEST_REPLY_EVENT, hydrateChatStorage, loadChatSessions, type ChatSession } from "@/lib/chat-storage";
+import { ensureGlobalBindingDefaults } from "@/lib/settings-storage";
 import { loadCharacters } from "@/lib/character-storage";
 import { stopCloudRealtimeListener, syncCloudLifecycle } from "@/lib/cloud-sync";
 import { CHAT_MESSAGE_NOTICE_EVENT, CHAT_OPEN_SESSION_EVENT, type ChatMessageNoticeDetail } from "@/lib/chat-notification-events";
-import { installChatSoundListener, playChatSoundOnce, setMiniChatSoundSessionId, startChatSoundLoop } from "@/lib/chat-sound";
+import { installChatSoundListener, setMiniChatSoundSessionId } from "@/lib/chat-sound";
 const DESKTOP_WIDGETS_CHANGED_EVENT = "desktop-widgets-changed";
-import { sendBrowserNotification } from "@/lib/browser-notification";
 import type { ChatSharePayload } from "@/lib/chat-share";
-import { LayoutGrid, LoaderCircle, RefreshCw } from "lucide-react";
+import { LayoutGrid } from "lucide-react";
 
 // ── App 组件按需加载 ──
 // 原来 20+ 个 App 全部静态打进主 bundle（6MB+），开机全量解析。

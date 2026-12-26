@@ -233,16 +233,6 @@ export function addMealEntry(input: {
   return next;
 }
 
-export function deleteMealEntry(id: string): HealthState {
-  const cur = loadHealthState();
-  const next: HealthState = {
-    ...cur,
-    meals: cur.meals.filter(m => m.id !== id),
-  };
-  saveHealthState(next);
-  return next;
-}
-
 export function upsertWeightRecord(input: {
   date?: string;
   weightKg: number;
@@ -379,17 +369,6 @@ export function addMedication(input: {
   const next: HealthState = {
     ...cur,
     medications: [...cur.medications, item],
-  };
-  saveHealthState(next);
-  return next;
-}
-
-export function deleteMedication(medId: string): HealthState {
-  const cur = loadHealthState();
-  const next: HealthState = {
-    ...cur,
-    medications: cur.medications.filter(m => m.id !== medId),
-    medicationLogs: cur.medicationLogs.filter(l => l.medId !== medId),
   };
   saveHealthState(next);
   return next;
@@ -597,13 +576,6 @@ export function addMoodEntry(mood: MoodKind, note?: string, now = new Date()): M
     notifyUpdated();
   }
   return entry;
-}
-
-export function deleteMoodEntry(id: string): void {
-  if (typeof window === "undefined") return;
-  const next = loadMoodEntries().filter(m => m.id !== id);
-  kvSet(MOODS_KEY, JSON.stringify(next));
-  notifyUpdated();
 }
 
 // ── Calendar Progressive Reveal Preference ─────────────────────

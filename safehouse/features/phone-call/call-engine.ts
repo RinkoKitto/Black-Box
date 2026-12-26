@@ -1,3 +1,4 @@
+import { forModel } from "@/lib/ai-history";
 // features/phone-call/call-engine.ts — 电话专用对话引擎（复用主 API/音色/近期聊天/心情/关系网 + 沉默自然接话 + AI 主动挂断）
 
 import type { Character } from "@/lib/character-types";
@@ -7,14 +8,14 @@ import { loadChatMessages } from "@/lib/chat-storage";
 import { buildChatCompletionsUrl, buildRequestHeaders, determineBaseUrl, extractLLMContent, simpleLLMCall } from "@/lib/api-helpers";
 import { httpFetch } from "@/lib/native-http";
 import { resolveVoiceConfig, synthesizeSpeech } from "@/lib/tts-service";
-import { loadChatSettings } from "@/features/chat-settings/store";
-import { getUserCharRelationPair } from "@/components/character/roster-relations-store";
+import { getCallPreferences } from "@/features/chat-settings";
+import { getUserCharRelationPair } from "@/lib/roster-relations-store";
 import type { CallMode, CallTurn } from "./types";
 
 const HANGUP_REGEX = /\[HANGUP\]/gi;
 
 export function resolveCallApiConfig(characterId: string): ApiConfig | null {
-    const settings = loadChatSettings(characterId);
+    const settings = getCallPreferences(characterId);
     const all = loadApiConfigs();
     const bindings = loadBindingConfig();
     const slot = resolveBinding(bindings, characterId, "chat");
@@ -43,12 +44,12 @@ function buildCallSystemPrompt(params: {
     hasVideoFrame: boolean;
 }): string {
     const { character, sessionId, mode, allowAiHangup, hasVideoFrame } = params;
-    const settings = loadChatSettings(character.id);
+    const settings = getCallPreferences(character.id);
     const userIdentity = resolveUserIdentity(character.id);
     const userName = settings.userNickname.trim() || userIdentity?.name || "用户";
     const rel = getUserCharRelationPair(character.id, userIdentity?.id);
 
-    const recentMsgs = loadChatMessages(sessionId, 10)
+    const recentMsgs = forModel(loadChatMessages(sessionId, 10))
         .filter((m) => (m.role === "user" || m.role === "assistant") && m.content.trim())
         .slice(-8);
 
@@ -92,6 +93,7 @@ export async function requestCallReply(params: {
     trigger: "greeting" | "user" | "silence";
     silenceMinutes?: number;
     frameDataUrl?: string | null;
+    reserveRequest: () => boolean;
     signal?: AbortSignal;
 }): Promise<{ text: string; shouldHangup: boolean; error?: string }> {
     const apiConfig = resolveCallApiConfig(params.character.id);
@@ -99,7 +101,7 @@ export async function requestCallReply(params: {
         return { text: "", shouldHangup: false, error: "请先在设置中配置可用的 API" };
     }
 
-    const settings = loadChatSettings(params.character.id);
+    const settings = getCallPreferences(params.character.id);
     const allowAiHangup = Boolean(settings.allowAiHangup);
     const systemPrompt = buildCallSystemPrompt({
         character: params.character,
@@ -152,6 +154,7 @@ export async function requestCallReply(params: {
                             : m
                     ),
                 ];
+                if (!params.reserveRequest()) return { text: "", shouldHangup: false, error: "自动接话额度已用完" };
                 const res = await httpFetch(url, {
                     method: "POST",
                     headers,
@@ -177,6 +180,9 @@ export async function requestCallReply(params: {
         }
     }
 
+    if (params.signal?.aborted || !params.reserveRequest()) {
+        return { text: "", shouldHangup: false, error: "已停止自动接话" };
+    }
     const res = await simpleLLMCall(
         apiConfig,
         [{ role: "system", content: systemPrompt }, ...historyMessages],
@@ -203,7 +209,7 @@ export async function playCallSpeech(params: {
     const { characterId, text, muted, signal, onAudioCreated } = params;
     if (muted || !text.trim() || signal?.aborted) return;
 
-    const settings = loadChatSettings(characterId);
+    const settings = getCallPreferences(characterId);
     if (!settings.callTtsEnabled) return;
 
     const voiceConfig = resolveVoiceConfig(characterId, "chat");

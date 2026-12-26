@@ -21,21 +21,6 @@
   z-index: 10;
 }
 
-/* 聊天插件 chat.header 坑位：头部与消息区都是 absolute 浮层，坑位必须自己定位，
-   贴在固定头部正下方。消息区 padding-top 额外加了插件条高度变量，避免遮住首条消息。 */
-.chat-app .chat-room-wrapper .chat-plugin-header {
-  position: absolute;
-  top: calc(var(--safe-area-top, 48px) + var(--page-header-content-height, 42px));
-  left: 0;
-  right: 0;
-  z-index: 9;
-  pointer-events: auto;
-}
-
-.chat-app .chat-room-wrapper .chat-plugin-header:empty {
-  display: none;
-}
-
 .chat-app .chat-room-wrapper > .page-body {
   position: absolute;
   top: 0;
@@ -481,8 +466,7 @@
   to { transform: translateX(0); }
 }
 
-.call-subtitle .call-subtitle-bilingual .chat-bilingual-toggle,
-.gcall-subtitle-bubble .call-subtitle-bilingual .chat-bilingual-toggle {
+.call-subtitle .call-subtitle-bilingual .chat-bilingual-toggle {
   color: rgba(255,255,255,0.72);
   text-decoration-color: rgba(255,255,255,0.22);
 }
@@ -637,4 +621,3 @@
 @keyframes diceAsideReveal {
   to { opacity: 1; }
 }
-

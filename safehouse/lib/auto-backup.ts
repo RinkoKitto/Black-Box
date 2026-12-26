@@ -25,11 +25,6 @@ export function getLastAutoBackupAt(): string | null {
   return kvGet(LAST_RUN_KEY);
 }
 
-/** 自动备份曾因没有写入位置被跳过。 */
-export function isAutoBackupPermissionBlocked(): boolean {
-  return kvGet(PERMISSION_BLOCKED_KEY) === "1";
-}
-
 export function backupFileName(createdAt: string): string {
   return `${FILE_PREFIX}${createdAt.replace(/[:.]/g, "-").slice(0, 19)}.zip`;
 }

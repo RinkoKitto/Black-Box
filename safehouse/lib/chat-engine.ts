@@ -1,13 +1,10 @@
+import { forModel } from "@/lib/ai-history";
 // lib/chat-engine.ts
 
 import { createSseJsonParser } from "./sse-json";
 import { fetchLlmPayload } from "./llm-http";
 import { httpFetch } from "./native-http";
 import { loadCharacters } from "./character-storage";
-const buildScreenEffectPromptHint = () => ""; const matchChatScreenEffectRule = (..._a: any[]) => null;
-const emitChatPluginEvent = (..._a: any[]) => {}; const runChatPluginTransform = async (_e: string, v: any, ..._a: any[]): Promise<any> => v; const runChatPluginTransformSync = <T,>(_e: string, v: T, ..._a: any[]): T => v;
-const getEnabledChatPlugins = (): any[] => []; const loadEnabledChatPlugins = (): any[] => []; const loadChatPlugins = (): any[] => [];
-type ChatPluginToolDefinition = Record<string, any>; type LlmRequestPayload = any; type ParsedOfflineResponse = any; const buildChatPluginPromptFragments = (..._a: any[]): any => ({ systemBlocks: [], richMediaHint: "" }); const parseOfflineResponse = (..._a: any[]): any => ({ text: "", narrative: "", dialogue: "" });
 import type { Character } from "./character-types";
 import { buildCharacterMoneyHint } from "./character-currency";
 import {
@@ -90,8 +87,8 @@ import { collectAppChatMacros } from "./core/app-chat-context";
 import { emitAppEvent } from "@/lib/core/event-bus";
 import { ensureChatSettingsBridgeRegistered, estimateMessagesTokens, extractAndApplyNicknameTag } from "@/features/chat-settings/chat-settings-bridge";
 import { processMoodAfterReply } from "@/features/chat-settings/mood-engine";
-import { ensureMessageActionsBridgeRegistered, extractAndApplyAiFavoriteTag, filterHiddenMessagesForAI } from "@/features/message-actions/store";
-import { ensureRosterRelationsBridgeRegistered } from "@/components/character/roster-relations-store";
+import { ensureMessageActionsBridgeRegistered, extractAndApplyAiFavoriteTag } from "@/features/message-actions/store";
+import { ensureRosterRelationsBridgeRegistered } from "@/lib/roster-relations-store";
 import { buildCalendarScheduleMarker, clockForCalendarOwner, getCurrentCalendarScheduleForPrompt } from "./calendar-storage";
 import { formatPresenceForPrompt, resolveCharacterPresence } from "./presence-engine";
 
@@ -109,10 +106,7 @@ import {
     DEFAULT_OFFLINE_CHAT_BILINGUAL_PROMPT,
     resolveBilingualPrompt,
 } from "./bilingual-prompt-defaults";
-const loadChatOfflineTurns = (..._a: any[]): any[] => [];
 import { throwIfAborted } from "./abort-utils";
-
-
 
 export class ChatEngineError extends Error {
     constructor(message: string) {
@@ -599,84 +593,6 @@ export function publishDebugPromptSnapshot(params: {
 // Re-export for backward compatibility — canonical source is api-helpers.ts
 export { determineBaseUrl } from "./api-helpers";
 
-type PreparedApiMessage = {
-    role: string;
-    content: string | LLMContentPart[];
-    marker?: string;
-};
-
-/**
- * 聊天插件 llm.request 织入：让插件在请求发出前改写 messages / 采样参数。
- * 四个 sendLLM*Request 入口统一走这里；无插件时零开销直通。
- */
-async function applyChatPluginLlmRequest<T extends { role: string }>(
-    preset: PresetConfig | null,
-    messages: T[],
-    purpose: string,
-    sessionId?: string,
-): Promise<{ messages: T[]; preset: PresetConfig | null }> {
-    if (typeof window === "undefined") return { messages, preset };
-    const payload = await runChatPluginTransform("llm.request", {
-        messages: messages as unknown as LlmRequestPayload["messages"],
-        purpose,
-        sessionId,
-    });
-    let nextPreset = preset;
-    if (preset && (payload.temperature !== undefined || payload.maxTokens !== undefined)) {
-        nextPreset = { ...preset };
-        if (payload.temperature !== undefined) nextPreset.temperature = payload.temperature;
-        if (payload.maxTokens !== undefined) nextPreset.openai_max_tokens = payload.maxTokens;
-    }
-    const nextMessages = Array.isArray(payload.messages)
-        ? payload.messages as unknown as T[]
-        : messages;
-    return { messages: nextMessages, preset: nextPreset };
-}
-
-/** 聊天插件 llm.response 织入：模型原始回复在内置正则处理前交给插件改写 */
-async function applyChatPluginLlmResponse(text: string, purpose: string, sessionId?: string): Promise<string> {
-    if (typeof window === "undefined") return text;
-    const payload = await runChatPluginTransform("llm.response", { text, sessionId, purpose });
-    return typeof payload.text === "string" ? payload.text : text;
-}
-
-export function prepareMessagesForApi(
-    provider: string,
-    messages: LLMMessage[],
-): {
-    apiMessages: PreparedApiMessage[];
-    extractedSystemPrompt?: string;
-} {
-    void provider;
-    const apiMessages: PreparedApiMessage[] = [];
-    for (const message of toLlmRequestMessages(messages)) {
-        if (message.role === "tool") {
-            apiMessages.push({
-                role: "tool",
-                content: `[tool_result name="${message.name}" tool_call_id="${message.toolCallId}"]\n${message.content}`,
-                marker: message.marker,
-            });
-            continue;
-        }
-        if (message.role === "assistant" && message.toolCalls?.length) {
-            const toolCallText = message.toolCalls
-                .map(call => `[tool_call id="${call.id}" name="${call.name}"] ${JSON.stringify(call.args)}`)
-                .join("\n");
-            apiMessages.push({
-                role: "assistant",
-                content: [message.content, toolCallText].filter(Boolean).join("\n"),
-                marker: message.marker,
-            });
-            continue;
-        }
-        apiMessages.push({
-            role: message.role,
-            content: message.content,
-            marker: message.marker,
-        });
-    }
-    return { apiMessages };
-}
 
 export function previewMessagesForApi(
     config: ApiConfig,
@@ -849,18 +765,9 @@ export async function sendLLMStreamRequest(
     },
     callbacks?: ChatCompletionStreamCallbacks,
 ): Promise<ChatCompletionStreamResult> {
-    const pluginPurpose = options?.appId ?? "chat";
-    const afterPlugins = await applyChatPluginLlmRequest(preset, messages, pluginPurpose);
-    const effectivePreset = afterPlugins.preset;
-    const originalOnDelta = callbacks?.onDelta;
-    const pluginCallbacks: ChatCompletionStreamCallbacks | undefined = callbacks ? {
-        ...callbacks,
-        onDelta: (text: string) => {
-            emitChatPluginEvent("llm.streamChunk", { chunk: text, purpose: pluginPurpose });
-            return originalOnDelta?.(text);
-        },
-    } : undefined;
-    const requestMessages = toLlmRequestMessages(afterPlugins.messages);
+
+    const effectivePreset = preset;
+    const requestMessages = toLlmRequestMessages(messages);
     const request = buildProviderRequest(config, effectivePreset, requestMessages, { stream: true });
     const llmAbort = new AbortController();
     const llmTimeout = setTimeout(() => llmAbort.abort(), 500_000);
@@ -873,12 +780,11 @@ export async function sendLLMStreamRequest(
             const errorText = await response.text();
             throw new ChatEngineError(`API Stream Error ${response.status}: ${errorText}`);
         }
-        const { content: streamedContent, rawResponse } = await readSseStream(response, request.providerKind, pluginCallbacks ?? callbacks, !options?.skipTimestampStrip);
+        const { content: streamedContent, rawResponse } = await readSseStream(response, request.providerKind, callbacks ?? callbacks, !options?.skipTimestampStrip);
         if (!streamedContent.trim()) {
             throw new ChatEngineError("流式响应没有解析到文本增量。");
         }
         let rawOutput = options?.skipTimestampStrip ? streamedContent.trim() : stripHallucinatedTimestamps(streamedContent.trim());
-        rawOutput = await applyChatPluginLlmResponse(rawOutput, pluginPurpose);
 
         // Store API log entry — mirror sendLLMRequest so streaming calls also show up
         // in the "底层调用大模型日志" panel.
@@ -898,14 +804,7 @@ export async function sendLLMStreamRequest(
         logs.push(logEntry);
         while (logs.length > MAX_API_LOGS) logs.shift();
         _saveLogs(logs);
-        emitAppEvent("chat-token-usage", {
-            sessionId: (options as { debugSessionId?: string } | undefined)?.debugSessionId,
-            localSentTokens: estimateMessagesTokens(request.messagesForLog),
-            promptTokens: logEntry.usage?.prompt_tokens,
-            completionTokens: logEntry.usage?.completion_tokens,
-            totalTokens: logEntry.usage?.total_tokens,
-            model: config.defaultModel,
-        });
+        reportChatUsage((options as { debugSessionId?: string } | undefined)?.debugSessionId, request.messagesForLog, logEntry.usage, config.defaultModel);
 
         if (!options?.skipOutputRegex) {
             const macroEngine = new MacroEngine(meta?.characterName ?? "", meta?.userName ?? "用户");
@@ -966,10 +865,9 @@ export async function sendLLMRequest(
         signal?: AbortSignal;
     },
 ): Promise<string> {
-    const pluginPurpose = options?.appId ?? "chat";
-    const afterPlugins = await applyChatPluginLlmRequest(preset, messages, pluginPurpose, options?.debugSessionId);
-    const effectivePreset = afterPlugins.preset;
-    const requestMessages = toLlmRequestMessages(afterPlugins.messages);
+
+    const effectivePreset = preset;
+    const requestMessages = toLlmRequestMessages(messages);
     const request = buildProviderRequest(config, effectivePreset, requestMessages);
     publishDebugPromptSnapshot({ request, config, preset: effectivePreset, meta, options, requestKind: "completion" });
     const messageSizes = request.messagesForLog.map((message) => loggedContentSize(message.content));
@@ -1024,8 +922,6 @@ export async function sendLLMRequest(
             }
         }
 
-        rawOutput = await applyChatPluginLlmResponse(rawOutput, pluginPurpose, options?.debugSessionId);
-
         if (!rawOutput && parsed.toolCalls.length === 0) {
             const emptyDetails = emptyResponseDetails(parsed.raw);
             console.warn("[ChatEngine] Empty response from API!", {
@@ -1057,14 +953,7 @@ export async function sendLLMRequest(
         logs.push(logEntry);
         while (logs.length > MAX_API_LOGS) logs.shift();
         _saveLogs(logs);
-        emitAppEvent("chat-token-usage", {
-            sessionId: (options as { debugSessionId?: string } | undefined)?.debugSessionId,
-            localSentTokens: estimateMessagesTokens(request.messagesForLog),
-            promptTokens: logEntry.usage?.prompt_tokens,
-            completionTokens: logEntry.usage?.completion_tokens,
-            totalTokens: logEntry.usage?.total_tokens,
-            model: config.defaultModel,
-        });
+        reportChatUsage((options as { debugSessionId?: string } | undefined)?.debugSessionId, request.messagesForLog, logEntry.usage, config.defaultModel);
 
         if (options?.skipOutputRegex) {
             return rawOutput;
@@ -1176,10 +1065,9 @@ export async function sendLLMToolStreamRequest(
     callbacks?: ChatCompletionStreamCallbacks,
 ): Promise<LLMToolRequestResult> {
     void regexes;
-    const pluginPurpose = options?.appId ?? "chat";
-    const afterPlugins = await applyChatPluginLlmRequest(preset, messages, pluginPurpose, options?.debugSessionId);
-    const effectivePreset = afterPlugins.preset;
-    const request = buildProviderRequest(config, effectivePreset, afterPlugins.messages, { tools, stream: true, maxTokens: options?.maxTokens });
+
+    const effectivePreset = preset;
+    const request = buildProviderRequest(config, effectivePreset, messages, { tools, stream: true, maxTokens: options?.maxTokens });
     publishDebugPromptSnapshot({ request, config, preset: effectivePreset, meta, options, requestKind: "native-tools-stream", tools });
     const llmAbort = new AbortController();
     const llmTimeout = setTimeout(() => llmAbort.abort(), 500_000);
@@ -1218,7 +1106,7 @@ export async function sendLLMToolStreamRequest(
                         const cleanDelta = contentStripper.push(delta.content);
                         if (cleanDelta) {
                             content += cleanDelta;
-                            emitChatPluginEvent("llm.streamChunk", { chunk: cleanDelta, sessionId: options?.debugSessionId, purpose: pluginPurpose });
+
                             await callbacks?.onDelta?.(cleanDelta);
                         }
                     }
@@ -1270,7 +1158,6 @@ export async function sendLLMToolStreamRequest(
             content += finalContent;
             await callbacks?.onDelta?.(finalContent);
         }
-        content = await applyChatPluginLlmResponse(content, pluginPurpose, options?.debugSessionId);
 
         const sanitizedMessages = request.messagesForLog.map(m => ({
             ...m,
@@ -1289,14 +1176,7 @@ export async function sendLLMToolStreamRequest(
         logs.push(logEntry);
         while (logs.length > MAX_API_LOGS) logs.shift();
         _saveLogs(logs);
-        emitAppEvent("chat-token-usage", {
-            sessionId: (options as { debugSessionId?: string } | undefined)?.debugSessionId,
-            localSentTokens: estimateMessagesTokens(request.messagesForLog),
-            promptTokens: logEntry.usage?.prompt_tokens,
-            completionTokens: logEntry.usage?.completion_tokens,
-            totalTokens: logEntry.usage?.total_tokens,
-            model: config.defaultModel,
-        });
+        reportChatUsage((options as { debugSessionId?: string } | undefined)?.debugSessionId, request.messagesForLog, logEntry.usage, config.defaultModel);
 
         if (!content && toolCalls.length === 0 && truncatedNames.length === 0) {
             throw new ChatEngineError("原生动作流式响应没有解析到文本或动作。");
@@ -1343,10 +1223,9 @@ export async function sendLLMToolRequest(
         signal?: AbortSignal;
     },
 ): Promise<LLMToolRequestResult> {
-    const pluginPurpose = options?.appId ?? "chat";
-    const afterPlugins = await applyChatPluginLlmRequest(preset, messages, pluginPurpose, options?.debugSessionId);
-    const effectivePreset = afterPlugins.preset;
-    const request = buildProviderRequest(config, effectivePreset, afterPlugins.messages, { tools });
+
+    const effectivePreset = preset;
+    const request = buildProviderRequest(config, effectivePreset, messages, { tools });
     publishDebugPromptSnapshot({ request, config, preset: effectivePreset, meta, options, requestKind: "native-tools", tools });
     const llmAbort = new AbortController();
     const llmTimeout = setTimeout(() => llmAbort.abort(), 500_000);
@@ -1367,9 +1246,6 @@ export async function sendLLMToolRequest(
         if (options?.includeReasoning && parsed.reasoning) {
             rawOutput = `<think>\n${parsed.reasoning}\n</think>\n\n${rawOutput}`;
         }
-        rawOutput = await applyChatPluginLlmResponse(rawOutput, pluginPurpose, options?.debugSessionId);
-
-        rawOutput = await applyChatPluginLlmResponse(rawOutput, pluginPurpose, options?.debugSessionId);
 
         if (!rawOutput && parsed.toolCalls.length === 0) {
             const emptyDetails = emptyResponseDetails(parsed.raw);
@@ -1408,14 +1284,7 @@ export async function sendLLMToolRequest(
         logs.push(logEntry);
         while (logs.length > MAX_API_LOGS) logs.shift();
         _saveLogs(logs);
-        emitAppEvent("chat-token-usage", {
-            sessionId: (options as { debugSessionId?: string } | undefined)?.debugSessionId,
-            localSentTokens: estimateMessagesTokens(request.messagesForLog),
-            promptTokens: logEntry.usage?.prompt_tokens,
-            completionTokens: logEntry.usage?.completion_tokens,
-            totalTokens: logEntry.usage?.total_tokens,
-            model: config.defaultModel,
-        });
+        reportChatUsage((options as { debugSessionId?: string } | undefined)?.debugSessionId, request.messagesForLog, logEntry.usage, config.defaultModel);
 
         if (!options?.skipOutputRegex && rawOutput) {
             const macroEngine = new MacroEngine(meta?.characterName ?? "", meta?.userName ?? "用户");
@@ -1822,7 +1691,7 @@ export async function buildChatPromptMessages(
 
     const userIdentity = resolveUserIdentity(character.id, resolvedAppId);
     const attachedImages = config.enableImageRecognition === true ? options?.attachedImages : undefined;
-    const visibleHistory = filterHiddenMessagesForAI(history);
+    const visibleHistory = forModel(history);
     const historyForPrompt: ChatMessage[] = attachedImages?.length
         ? [
             ...visibleHistory,
@@ -1928,6 +1797,7 @@ export async function buildChatPromptMessages(
         : "";
 
     const llmMessages = assemblePromptPayload({
+        sessionId: session.id,
         character,
         history: promptHistory,
         preset,
@@ -2122,45 +1992,6 @@ export type ChatCompletionCallbacks = {
     }) => void;
 };
 
-export type OfflineChatCompletionResult = ParsedOfflineResponse & {
-    model: string;
-    presetName: string;
-    /** 模型思维链（reasoning）内容，供线下记录展示 */
-    reasoning?: string;
-};
-
-export async function generateOfflineChatCompletion(
-    session: ChatSession,
-    history: ChatMessage[],
-    options?: { signal?: AbortSignal },
-): Promise<OfflineChatCompletionResult> {
-    const { llmMessages, character, config, preset, regexes, userIdentity } = await buildChatPromptMessages(
-        session,
-        history,
-        {
-            appTags: ["chat", "offline"],
-            excludeOfflineSessionId: session.id,
-        },
-    );
-    const summaryTag = preset?.story_summary_tag?.trim() || "summary";
-    let reasoning = "";
-    const rawOutput = await sendLLMRequest(config, preset, llmMessages, regexes, {
-        characterName: character.name,
-        userName: userIdentity?.name,
-    }, {
-        appTags: ["chat", "offline"],
-        debugSessionId: session.id,
-        signal: options?.signal,
-        onReasoning: (t) => { reasoning = t; },
-    });
-    return {
-        ...parseOfflineResponse(rawOutput, summaryTag),
-        model: config.defaultModel,
-        presetName: preset?.name || "默认预设",
-        reasoning: reasoning || undefined,
-    };
-}
-
 async function generateNativeChatCompletion(
     params: {
         session: ChatSession;
@@ -2226,7 +2057,7 @@ async function generateNativeChatCompletion(
 
         const { cleanText: rawActionStrip, actions } = parseActionTags(result.content);
         const afterActionStrip = !session.isGroup
-            ? extractAndApplyAiFavoriteTag(character.id, session.id, character.name, processMoodAfterReply(character.id, extractAndApplyNicknameTag(character.id, session.id, character.name, rawActionStrip)))
+            ? applyPrivateReplyTags(character.id, session.id, character.name, rawActionStrip)
             : rawActionStrip;
         if (actions.length > 0) {
             throwIfAborted(options?.signal);
@@ -2477,7 +2308,7 @@ async function generateChatCompletionCore(
         // Parse actions (朋友圈 etc) — strip from display text but keep tool tags
         const { cleanText: rawActionStrip, actions } = parseActionTags(filteredOutput);
         const afterActionStrip = !session.isGroup
-            ? extractAndApplyAiFavoriteTag(character.id, session.id, character.name, processMoodAfterReply(character.id, extractAndApplyNicknameTag(character.id, session.id, character.name, rawActionStrip)))
+            ? applyPrivateReplyTags(character.id, session.id, character.name, rawActionStrip)
             : rawActionStrip;
         if (actions.length > 0) {
             throwIfAborted(options?.signal);
@@ -2817,5 +2648,20 @@ export async function previewPromptRequestSnapshot(
             debugSessionId: session.id,
         },
         requestKind: "completion",
+    });
+}
+
+function applyPrivateReplyTags(characterId: string, sessionId: string, name: string, text: string) {
+    const renamed = extractAndApplyNicknameTag(characterId, sessionId, name, text);
+    const cleaned = processMoodAfterReply(characterId, renamed);
+    return extractAndApplyAiFavoriteTag(characterId, sessionId, name, cleaned);
+}
+
+function reportChatUsage(sessionId: string | undefined, messages: Array<{ content?: unknown }>,
+    usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }, model?: string) {
+    emitAppEvent("chat-token-usage", {
+        sessionId, localSentTokens: estimateMessagesTokens(messages),
+        promptTokens: usage?.prompt_tokens, completionTokens: usage?.completion_tokens,
+        totalTokens: usage?.total_tokens, model,
     });
 }

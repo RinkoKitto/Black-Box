@@ -1,3 +1,4 @@
+import { forModel } from "@/lib/ai-history";
 // lib/group-chat-engine.ts
 // Group chat engine: single API call for all characters.
 
@@ -7,16 +8,12 @@ import type { ApiConfig, PresetConfig, RegexConfig } from "./settings-types";
 import { loadCharacters } from "./character-storage";
 import type { Character } from "./character-types";
 import { buildGroupMoneyHint } from "./character-currency";
-const buildScreenEffectPromptHint = () => ""; const matchChatScreenEffectRule = (..._a: any[]) => null;
-const emitChatPluginEvent = (..._a: any[]) => {}; const runChatPluginTransform = async <T,>(_e: string, v: T, ..._a: any[]): Promise<T> => v; const runChatPluginTransformSync = <T,>(_e: string, v: T, ..._a: any[]): T => v;
-const getEnabledChatPlugins = (): any[] => []; const loadEnabledChatPlugins = (): any[] => []; const loadChatPlugins = (): any[] => []; type ParsedOfflineResponse = any; const buildChatPluginPromptFragments = (..._a: any[]): any => ({ systemBlocks: [], richMediaHint: "" }); const parseOfflineResponse = (..._a: any[]): any => ({ text: "", narrative: "", dialogue: "" });
 import {
     sendLLMRequest,
     sendLLMToolRequest,
     ChatEngineError,
     buildChatBilingualInstruction,
     buildOfflineBilingualInstruction,
-    previewMessagesForApi,
     applyVisionImagePromptLimit,
     resolveCompressedImageDataUrl,
     prepareVisionPromptImageMessage,
@@ -76,7 +73,6 @@ import { formatToolsForPrompt, formatGroupToolsForPrompt, formatToolSchema } fro
 import { parseToolCalls, parseToolFetches, executeToolCalls, formatToolResults, type ToolCall } from "./tool-executor";
 import { stripStateAndInnerForPrompt } from "./prompt-sanitizer";
 import { buildGroupRosterMacro } from "./group-admin";
-const loadChatOfflineTurns = (..._a: any[]): any[] => [];
 import { buildProviderRequest, nativeToolProtocolForConfig, toLlmRequestMessages, type LlmRequestMessage, type LlmToolCall } from "./llm-provider-adapter";
 import type { DebugPromptSnapshot } from "./debug-store";
 import { throwIfAborted } from "./abort-utils";
@@ -445,6 +441,7 @@ async function buildGroupChatPromptMessages(
 
     const enabledTools = options?.disableTools ? [] : getEnabledTools("group_chat");
     const usesNativeActions = Boolean(nativeToolProtocolForConfig(config) && enabledTools.length > 0);
+    history = forModel(history);
     const annotatedHistory = annotateGroupHistory(history, participantIds, userName);
     // 复读折叠：与私聊同法——先折叠再去算短期上下文，数组下标才能对齐。
     const {
@@ -1149,66 +1146,6 @@ export async function generateGroupRawCompletion(
         text: rawOutput,
         model: config.defaultModel,
         presetName: preset?.name || "默认预设",
-    };
-}
-
-export type GroupOfflineChatCompletionResult = ParsedOfflineResponse & {
-    /** 模型思维链（reasoning）内容，供线下记录展示 */
-    reasoning?: string;
-    model: string;
-    presetName: string;
-};
-
-export async function generateGroupOfflineChatCompletion(
-    session: ChatSession,
-    history: ChatMessage[],
-    options?: { signal?: AbortSignal },
-): Promise<GroupOfflineChatCompletionResult> {
-    const { llmMessages, config, preset, regexes } = await buildGroupChatPromptMessages(
-        session,
-        history,
-        {
-            appTags: ["group_chat", "offline"],
-            excludeOfflineSessionId: session.id,
-            disableTools: true,
-        },
-    );
-    const summaryTag = preset?.story_summary_tag?.trim() || "summary";
-    let reasoning = "";
-    const rawOutput = await sendLLMRequest(config, preset, llmMessages, regexes, {
-        characterName: `群聊:${session.groupName || "群聊"}`,
-    }, {
-        appId: "group_chat",
-        appTags: ["group_chat", "offline"],
-        debugSessionId: session.id,
-        signal: options?.signal,
-        onReasoning: (t) => { reasoning = t; },
-    });
-    return {
-        ...parseOfflineResponse(rawOutput, summaryTag),
-        model: config.defaultModel,
-        presetName: preset?.name || "默认预设",
-        reasoning: reasoning || undefined,
-    };
-}
-
-/**
- * Preview-only: assembles the full group prompt payload without sending an API request.
- */
-export async function previewGroupPromptPayload(
-    session: ChatSession,
-    history: ChatMessage[],
-): Promise<{ messages: LLMMessage[]; characterName: string; model: string; presetName: string }> {
-    // Use the SAME shared builder as generateGroupChatCompletion
-    const { llmMessages, config, preset } = await buildGroupChatPromptMessages(session, history);
-
-    const apiMessages = previewMessagesForApi(config, preset, llmMessages);
-
-    return {
-        messages: apiMessages,
-        characterName: `群聊:${session.groupName || "群聊"}`,
-        model: config.defaultModel,
-        presetName: preset?.name ?? "(无预设)",
     };
 }
 

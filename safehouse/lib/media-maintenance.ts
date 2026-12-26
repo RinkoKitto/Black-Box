@@ -8,16 +8,13 @@ import { openIndexedDbAtLeast } from "./idb-open";
 import { hydrateKvDb, isKvHydrated, kvEntries, kvGet, kvSet, registerKvMigration } from "./kv-db";
 import { deleteMediaRef, isMediaStoreRef, loadMediaBlob, MEDIA_STORE_PROTOCOL, storeMediaBlob } from "./media-cache-storage";
 import { getAudioBlob, deleteTrack, loadAllTracks } from "./music-storage";
-const hydrateMomentsDb = async () => {}; const momentsDb: any = { posts: { toArray: async () => [], put: async () => {}, delete: async () => {} } }; const getAllMomentPostsFromDb = async (): Promise<any[]> => []; const saveMomentPostToDb = async (..._a: any[]): Promise<any> => false; const pruneMomentMediaInDb = async (..._a: any[]) => ({ removed: 0, freedBytes: 0 });
-const getAllPosts = (): any[] => []; const loadMomentPosts = (): any[] => []; const saveMomentPosts = (..._a: any[]) => {}; const updateMomentPost = (..._a: any[]): any => false; const hydrateMomentsStorage = async () => {};
 import {
-  collectThemeAssetIds,
-  deleteThemeAsset,
-  readThemeAssetRecords,
-  readThemeProfile,
-  saveThemeAssetFromBlob,
-  writeThemeAssetRecords,
-  type ThemeAssetRecord,
+    collectThemeAssetIds,
+    deleteThemeAsset,
+    readThemeAssetRecords,
+    readThemeProfile,
+    writeThemeAssetRecords,
+    type ThemeAssetRecord,
 } from "./theme-storage";
 
 export type MediaMaintenanceConfig = {
@@ -414,46 +411,6 @@ async function compactDataUrlToThemeAsset(dataUrl: string): Promise<{ ref: strin
   };
 }
 
-async function runMomentImageMaintenance(result: MediaMaintenanceResult, nowMs: number, nowIso: string): Promise<void> {
-  await hydrateMomentsStorage().catch(() => undefined);
-  const posts = await momentsDb.posts.toArray().catch(() => []);
-  for (const post of posts) {
-    if (!post.photoUrl) continue;
-    if (isOlderThan(post.createdAt, CLEAN_AFTER_MS, nowMs)) {
-      const updated = updateMomentPost(post.id, { photoUrl: undefined, photoCleanedAt: nowIso });
-      if (updated) await momentsDb.posts.put(updated);
-      result.freedBytes += estimateValueBytes(post.photoUrl);
-      result.momentImagesCleaned += 1;
-      continue;
-    }
-    if (post.photoCompressedAt || !isOlderThan(post.createdAt, COMPRESS_AFTER_MS, nowMs)) continue;
-    const assetId = themeAssetIdFromUrl(post.photoUrl);
-    if (assetId) {
-      const compressed = await compressThemeAssetById(assetId).catch(() => ({ changed: false, freedBytes: 0, newAssetId: undefined }));
-      const updated = updateMomentPost(post.id, {
-        photoCompressedAt: nowIso,
-        ...(compressed.newAssetId ? { photoUrl: `asset://${compressed.newAssetId}` } : {}),
-      });
-      if (updated) await momentsDb.posts.put(updated);
-      result.freedBytes += compressed.freedBytes;
-      if (compressed.changed) result.momentImagesCompressed += 1;
-      continue;
-    }
-    if (isDataImageUrl(post.photoUrl)) {
-      const compacted = await compactDataUrlToThemeAsset(post.photoUrl).catch(() => null);
-      if (compacted) {
-        const updated = updateMomentPost(post.id, { photoUrl: compacted.ref, photoCompressedAt: nowIso });
-        if (updated) await momentsDb.posts.put(updated);
-        result.freedBytes += compacted.freedBytes;
-        result.momentImagesCompressed += 1;
-      }
-    }
-  }
-  if (result.momentImagesCleaned > 0 || result.momentImagesCompressed > 0) {
-    window.dispatchEvent(new CustomEvent("moments-updated"));
-  }
-}
-
 /** 语音/音频消息里内联的 dataURL 外置到媒体仓。
  *  TTS 合成与用户录音历史上直接写 `data:` 进 mediaUrl——每条 +33% 体积且
  *  常驻消息内存缓存。外置后消息只留 media-store:// 引用，字节落文件/二进制仓。
@@ -823,7 +780,6 @@ export async function runMediaMaintenance(options: { force?: boolean; auto?: boo
     try {
       await runChatImageMaintenance(result, nowMs, startedAt);
       await runChatVoiceExternalization(result);
-      await runMomentImageMaintenance(result, nowMs, startedAt);
       await runXiaohongshuImageMaintenance(result, nowMs, startedAt);
       await runMusicMaintenance(result, nowMs);
       const orphan = await cleanupOrphanThemeAssets();

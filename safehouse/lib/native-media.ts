@@ -94,15 +94,6 @@ export async function getNativeMediaEntry(id: string): Promise<NativeMediaEntry 
     return (await ensureNativeIndex()).get(id) ?? null;
 }
 
-export async function nativeMediaStoreBase64(id: string, base64: string, mime?: string, category?: NativeMediaEntry["category"]): Promise<void> {
-    if (!plugin) throw new Error("NativeMedia not available");
-    const { bytes } = await plugin.store({ id, base64, mime });
-    const resolvedMime = mime ?? "application/octet-stream";
-    (await ensureNativeIndex()).set(id, {
-        id, mime: resolvedMime, category: category ?? categoryOf(resolvedMime), bytes, createdAt: Date.now(),
-    });
-}
-
 function blobToBase64(blob: Blob): Promise<string> {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -114,10 +105,6 @@ function blobToBase64(blob: Blob): Promise<string> {
         };
         reader.readAsDataURL(blob);
     });
-}
-
-export async function nativeMediaStoreBlob(id: string, blob: Blob, mime?: string, category?: NativeMediaEntry["category"]): Promise<void> {
-    await nativeMediaStoreBase64(id, await blobToBase64(blob), mime ?? blob.type, category);
 }
 
 /** 内容寻址写入：原生侧 sha256 决定 id，同字节命中既有文件返回 existed=true。

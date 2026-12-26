@@ -1,13 +1,11 @@
 "use client";
 
-// features/message-actions/message-action-sheet.tsx — 三段式毛玻璃长按面板（可滑动贴表情栏 + 长按改 emoji + 严格 7 项竖排菜单）
+// features/message-actions/message-action-sheet.tsx — 三段式毛玻璃长按面板（可滑动贴表情栏 + 长按改 emoji + 严格 6 项竖排菜单）
 
 import { useRef, useState } from "react";
 import {
     CheckSquare,
     Copy,
-    Eye,
-    EyeOff,
     Forward,
     Pencil,
     RotateCcw,
@@ -24,7 +22,6 @@ export type MessageActionSheetProps = {
     previewText: string;
     activeReactions: string[];
     isFavorited: boolean;
-    isHiddenFromAI: boolean;
     onClose: () => void;
     onToggleReaction: (emoji: string) => void;
     onCopy: () => void;
@@ -32,7 +29,6 @@ export type MessageActionSheetProps = {
     onToggleFavorite: () => void;
     onEdit: () => void;
     onMultiSelect: () => void;
-    onToggleHidden: () => void;
     onDelete: () => void;
 };
 
@@ -40,7 +36,6 @@ export function MessageActionSheet({
     previewText,
     activeReactions,
     isFavorited,
-    isHiddenFromAI,
     onClose,
     onToggleReaction,
     onCopy,
@@ -48,7 +43,6 @@ export function MessageActionSheet({
     onToggleFavorite,
     onEdit,
     onMultiSelect,
-    onToggleHidden,
     onDelete,
 }: MessageActionSheetProps) {
     const [palette, setPalette] = useState<string[]>(() => loadReactionPalette());
@@ -177,7 +171,7 @@ export function MessageActionSheet({
                     </div>
                 )}
 
-                {/* 3. 下方圆角白卡竖排 7 项菜单（严格按顺序） */}
+                {/* 3. 下方圆角白卡竖排 6 项菜单（严格按顺序） */}
                 <div className="w-full rounded-[22px] bg-white/96 shadow-[0_12px_36px_rgba(15,23,42,0.16)] overflow-hidden py-1.5">
                     <button type="button" onClick={() => { onCopy(); onClose(); }} className="im-sheet-row">
                         <Copy className="w-[18px] h-[18px] text-slate-700" />
@@ -198,10 +192,6 @@ export function MessageActionSheet({
                     <button type="button" onClick={() => { onMultiSelect(); onClose(); }} className="im-sheet-row">
                         <CheckSquare className="w-[18px] h-[18px] text-slate-700" />
                         <span>多选</span>
-                    </button>
-                    <button type="button" onClick={() => { onToggleHidden(); onClose(); }} className="im-sheet-row">
-                        {isHiddenFromAI ? <Eye className="w-[18px] h-[18px] text-slate-700" /> : <EyeOff className="w-[18px] h-[18px] text-slate-700" />}
-                        <span>{isHiddenFromAI ? "取消隐藏（恢复 AI 可见）" : "隐藏（不入 AI 上下文）"}</span>
                     </button>
                     <div className="my-1 mx-4 border-t border-slate-100" />
                     <button type="button" onClick={() => { onDelete(); onClose(); }} className="im-sheet-row text-rose-500">

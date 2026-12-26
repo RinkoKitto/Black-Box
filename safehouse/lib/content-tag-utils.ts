@@ -237,10 +237,6 @@ export function matchesActiveTags(requiredTags: string[] | null | undefined, act
     return requiredTags.every((tag) => activeTags.includes(tag));
 }
 
-export function filterTagScopedItems<T extends { tags?: string[] }>(items: T[], activeTags: string[]): T[] {
-    return items.filter((item) => matchesActiveTags(item.tags, activeTags));
-}
-
 export function getActiveAppTags(
     appId: string,
     options?: { appTags?: string[]; followUpCount?: number },

@@ -2,16 +2,15 @@ import type { CalendarColorKey, CalendarOwnerType, CalendarScheduleItem, Calenda
 import { loadCharacters } from "./character-storage";
 import { getZonedClock, type ZonedClock } from "./character-time";
 import {
-  getOwnerStorageKey,
-  getWeekDates,
-  getWeekdayLabel,
-  isCalendarColorKey,
-  isCalendarTimeRangeAllowed,
-  normalizeTime,
-  pickScheduleColorKey,
-  sanitizeScheduleEmoji,
-  sortScheduleItems,
-  timeToMinutes,
+    getWeekDates,
+    getWeekdayLabel,
+    isCalendarColorKey,
+    isCalendarTimeRangeAllowed,
+    normalizeTime,
+    pickScheduleColorKey,
+    sanitizeScheduleEmoji,
+    sortScheduleItems,
+    timeToMinutes,
 } from "./calendar-utils";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
 import { buildLifeHubPromptSummary } from "./life-hub/storage";
@@ -32,36 +31,9 @@ export type CalendarConfig = {
   daysPerPage: number;
 };
 
-const DEFAULT_CALENDAR_CONFIG: CalendarConfig = {
-  autoGenerateEnabled: false,
-  theme: "light",
-  daysPerPage: 2,
-};
-
 export const CALENDAR_DAYS_PER_PAGE_OPTIONS = [1, 2, 3, 5, 7] as const;
 
-export function normalizeCalendarDaysPerPage(value: unknown): number {
-  const num = typeof value === "number" ? Math.round(value) : NaN;
-  return (CALENDAR_DAYS_PER_PAGE_OPTIONS as readonly number[]).includes(num)
-    ? num
-    : DEFAULT_CALENDAR_CONFIG.daysPerPage;
-}
-
-/** 旧版主题 id → 新版主题 id（v2 改版后主题全部重定义） */
-const LEGACY_THEME_MAP: Record<string, string> = {
-  ocean: "light",
-  orange: "cream",
-  honey: "cream",
-  melon: "mint",
-};
-
 export const CALENDAR_THEME_IDS = ["light", "dark", "cream", "mint", "mist", "sakura"] as const;
-
-export function normalizeCalendarTheme(theme: unknown): string {
-  if (typeof theme !== "string" || !theme) return DEFAULT_CALENDAR_CONFIG.theme;
-  const mapped = LEGACY_THEME_MAP[theme] ?? theme;
-  return (CALENDAR_THEME_IDS as readonly string[]).includes(mapped) ? mapped : DEFAULT_CALENDAR_CONFIG.theme;
-}
 
 function loadStore(): PersistedCalendarStore {
   if (typeof window === "undefined") return { plans: [] };
@@ -78,25 +50,6 @@ function loadStore(): PersistedCalendarStore {
 function saveStore(store: PersistedCalendarStore): void {
   if (typeof window === "undefined") return;
   kvSet(STORAGE_KEY, JSON.stringify(store));
-}
-
-export function loadCalendarConfig(): CalendarConfig {
-  if (typeof window === "undefined") return { ...DEFAULT_CALENDAR_CONFIG };
-  try {
-    const raw = kvGet(CALENDAR_CONFIG_KEY);
-    if (!raw) return { ...DEFAULT_CALENDAR_CONFIG };
-    const parsed = { ...DEFAULT_CALENDAR_CONFIG, ...JSON.parse(raw) } as CalendarConfig;
-    parsed.theme = normalizeCalendarTheme(parsed.theme);
-    parsed.daysPerPage = normalizeCalendarDaysPerPage(parsed.daysPerPage);
-    return parsed;
-  } catch {
-    return { ...DEFAULT_CALENDAR_CONFIG };
-  }
-}
-
-export function saveCalendarConfig(config: CalendarConfig): void {
-  if (typeof window === "undefined") return;
-  kvSet(CALENDAR_CONFIG_KEY, JSON.stringify(config));
 }
 
 export function loadCalendarWeekPlan(
@@ -415,28 +368,4 @@ export function cloneWeekPlanWithManualEdits(
     }
   }
   return replaceCalendarWeekItems(ownerType, ownerId, weekStart, nextItems);
-}
-
-export function validateScheduleDraft(item: {
-  date: string;
-  startTime: string;
-  endTime: string;
-  location: string;
-  title: string;
-}): string | null {
-  const start = normalizeTime(item.startTime);
-  const end = normalizeTime(item.endTime);
-  if (!item.date || !/^\d{4}-\d{2}-\d{2}$/.test(item.date)) return "请选择日期";
-  if (!start || !end) return "请输入正确的时间格式";
-  if (start >= end) return "结束时间需要晚于开始时间";
-  if (!item.title.trim()) return "请输入事项";
-  return null;
-}
-
-export function getCalendarOwnerLabel(ownerType: CalendarOwnerType, ownerName: string): string {
-  return ownerType === "user" ? `${ownerName}的日程` : `${ownerName}的日程`;
-}
-
-export function getCalendarOwnerKey(ownerType: CalendarOwnerType, ownerId: string): string {
-  return getOwnerStorageKey(ownerType, ownerId);
 }

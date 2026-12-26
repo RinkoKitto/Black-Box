@@ -1,4 +1,4 @@
-// components/character/roster-relations-store.ts — 双向角色关系网（基于 lib/core/kv-store + prompt-pipeline 低优先级只读注入）
+// lib/roster-relations-store.ts — 双向角色关系网（基于 lib/core/kv-store + prompt-pipeline 低优先级只读注入）
 
 import { createKvStore } from "@/lib/core/kv-store";
 import { registerPromptContributor } from "@/lib/core/prompt-pipeline";
@@ -37,10 +37,6 @@ let bridgeRegistered = false;
 export function loadRosterRelations(): RosterRelationEdge[] {
     const raw = relationsStore.load();
     return Array.isArray(raw) ? raw : [];
-}
-
-export function saveRosterRelations(edges: RosterRelationEdge[]): void {
-    relationsStore.save(edges);
 }
 
 export function upsertRosterRelation(fromId: string, toId: string, label: string): RosterRelationEdge[] {

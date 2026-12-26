@@ -135,20 +135,3 @@ export async function sha256BlobHex(blob: Blob): Promise<string> {
   }
   return hash.digestHex();
 }
-
-export async function sha256TextHex(text: string): Promise<string> {
-  const hash = new IncrementalSha256();
-  const encoder = new TextEncoder();
-  const chunkChars = 256 * 1024;
-  for (let start = 0; start < text.length;) {
-    let end = Math.min(text.length, start + chunkChars);
-    // Do not split a UTF-16 surrogate pair between TextEncoder calls.
-    if (end < text.length) {
-      const last = text.charCodeAt(end - 1);
-      if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-    }
-    hash.update(encoder.encode(text.slice(start, end)));
-    start = end;
-  }
-  return hash.digestHex();
-}
