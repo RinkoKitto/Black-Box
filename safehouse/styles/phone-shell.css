@@ -355,6 +355,9 @@
   transition: transform 0.4s cubic-bezier(0.25, 1.25, 0.3, 1), opacity 0.3s ease;
 }
 
+.icon-grid .icon-item { grid-template-columns: minmax(0, 1fr); }
+.icon-grid .icon-label { width: calc(100% + var(--slot-gap-x) - 4px); }
+
 .icon-item:active,
 .dock-item:active {
   transform: scale(0.88);

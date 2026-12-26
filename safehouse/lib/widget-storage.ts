@@ -18,7 +18,7 @@ registerKvMigration(DIY_TEMPLATES_KEY);
 const DEFAULT_WIDGETS: WidgetInstance[] = [
   // 第一页：大时钟 + 心情气泡
   { id: "default_widget_large_time", type: "largeTime", size: "2x4", page: 1, row: 1, col: 1 },
-  { id: "default_widget_mood_pill", type: "moodPill", size: "1x4", page: 1, row: 3, col: 1, bounds: { x: 0, y: 2.35, width: 4, height: 1.15 } },
+  { id: "default_widget_mood_pill", type: "moodPill", size: "1x4", page: 1, row: 3, col: 1 },
   // 第二页：个人名片 + iOS 操作菜单
   { id: "default_widget_my_space", type: "mySpace", size: "3x4", page: 2, row: 1, col: 1 },
   { id: "default_widget_ios_menu", type: "iosMenu", size: "1x4", page: 2, row: 4, col: 1 },

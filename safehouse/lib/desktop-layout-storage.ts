@@ -78,10 +78,11 @@ function buildWidgetOccupancy(widgets: WidgetInstance[], page: number): boolean[
 }
 
 export function createDefaultDesktopIconLayout(_widgets: WidgetInstance[] = []): DesktopIconLayout {
+  const startRow = Math.max(1, GRID_ROWS + 1 - Math.ceil(PAGE_1_DEFAULT.length / GRID_COLS));
   return {
     page1: PAGE_1_DEFAULT.map((id, i) => ({
       id,
-      row: 5 + Math.floor(i / GRID_COLS),
+      row: startRow + Math.floor(i / GRID_COLS),
       col: (i % GRID_COLS) + 1,
     })),
     // 第二页：第 4 行留给 iOS 操作菜单组件，图标从第 5 行开始

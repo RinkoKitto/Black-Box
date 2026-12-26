@@ -2,11 +2,26 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { buildSync } from "esbuild";
 
-const { outputFiles } = buildSync({ entryPoints: ["lib/widget-geometry.ts"], bundle: true, write: false, platform: "node", format: "cjs" });
+const { outputFiles } = buildSync({
+  stdin: { resolveDir: process.cwd(), contents: `
+    export * from "./lib/widget-geometry";
+    export { DEFAULT_LAYOUT, normalizeLayout } from "./lib/desktop-grid-layout";
+    export { createDefaultWidgets } from "./lib/widget-storage";
+    export { DOCK_DEFAULT, PAGE_1_DEFAULT } from "./lib/desktop-config";
+  ` },
+  bundle: true, write: false, platform: "node", format: "cjs",
+});
 const mod = { exports: {} };
 new Function("module", outputFiles[0].text)(mod);
 const { widgetRect, widgetSpan, withRect, widgetConflict, fitRect, resizeFromEdge, validRect } = mod.exports;
 const old = { id: "first", type: "clock", size: "2x2", page: 1, row: 2, col: 2 };
+
+test("新增默认入口后，首页图标不越界、不撞组件、不挤到下一页", () => {
+  const { DEFAULT_LAYOUT, normalizeLayout, createDefaultWidgets, DOCK_DEFAULT, PAGE_1_DEFAULT } = mod.exports;
+  const layout = normalizeLayout(DEFAULT_LAYOUT, createDefaultWidgets(), new Set(DOCK_DEFAULT));
+  assert.deepEqual(layout.page1.map(i => i.id), PAGE_1_DEFAULT);
+  assert.deepEqual(layout.page1, DEFAULT_LAYOUT.page1);
+});
 
 test("旧版格子布局两次迁移不漂移，重复类型按实例碰撞", () => {
   const migrated = withRect(old, widgetRect(old));
