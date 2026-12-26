@@ -1,20 +1,16 @@
 "use client";
 
-import { Component, lazy, memo, Suspense, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ErrorInfo, type ReactNode } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { updateStatusBarTone } from "@/lib/bg-tone";
-import { bgTimerCleanup } from "@/lib/bg-timer";
-import { PhonePlaceholderApp } from "@/components/phone-placeholder-app";
+import { AppChunkBoundary, DesktopAppHost, PhoneChatApp } from "@/components/desktop/app-host";
+import { startDesktopBootstrap } from "@/components/desktop/desktop-bootstrap";
 import type { ResourceSubPage } from "@/components/phone-resources-app";
 import { useMusicControlsOptional } from "@/lib/music-context";
-import { hydrateKvDb, kvGet, kvSet, kvRemove, kvKeysWithPrefix } from "@/lib/kv-db";
-import { deleteDatabase } from "@/lib/data-management/idb";
-import { hydrateSettingsDb } from "@/lib/settings-db";
+import { hydrateKvDb, kvGet, kvRemove, kvSet } from "@/lib/kv-db";
 import {
   closeApp as closeNavApp,
   ensureBuiltinAppsRegistered,
-  getRegisteredApp,
-  hydrateRegisteredApps,
   openApp as navigateToApp,
   subscribeNavigation,
   syncNavigationState,
@@ -95,8 +91,7 @@ import { AdvancedWidgetCodeModal, WidgetQuickMenu } from "@/components/widgets/w
 import type { DIYWidgetTemplate } from "@/lib/widget-types";
 import { DebugPromptGate } from "@/components/debug-prompt-gate";
 import { QuickActionFloat } from "@/components/quick-action-float";
-import { CHAT_REQUEST_REPLY_EVENT, hydrateChatStorage, loadChatSessions, type ChatSession } from "@/lib/chat-storage";
-import { ensureGlobalBindingDefaults } from "@/lib/settings-storage";
+import { CHAT_REQUEST_REPLY_EVENT, loadChatSessions, type ChatSession } from "@/lib/chat-storage";
 import { loadCharacters } from "@/lib/character-storage";
 import { stopCloudRealtimeListener, syncCloudLifecycle } from "@/lib/cloud-sync";
 import { CHAT_MESSAGE_NOTICE_EVENT, CHAT_OPEN_SESSION_EVENT, type ChatMessageNoticeDetail } from "@/lib/chat-notification-events";
@@ -105,17 +100,10 @@ const DESKTOP_WIDGETS_CHANGED_EVENT = "desktop-widgets-changed";
 import type { ChatSharePayload } from "@/lib/chat-share";
 import { LayoutGrid } from "lucide-react";
 
-// ── App 组件按需加载 ──
-// 原来 20+ 个 App 全部静态打进主 bundle（6MB+），开机全量解析。
-// lazy 后每个 App 独立 chunk，首次点开才下载解析；Suspense 边界在各挂载点局部包住。
-const PhoneThemeApp = lazy(() => import("@/components/phone-theme-app").then(m => ({ default: m.PhoneThemeApp })));
-const PhoneSettingsApp = lazy(() => import("@/components/phone-settings-app").then(m => ({ default: m.PhoneSettingsApp })));
-const PhoneChatApp = lazy(() => import("@/components/chat/phone-chat-app").then(m => ({ default: m.PhoneChatApp })));
+// ── 桌面浮层组件按需加载 ──
 const MusicPlayer = lazy(() => import("@/components/music/music-player"));
 const MusicFloat = lazy(() => import("@/components/music/music-float"));
 const MiniAppWindow = lazy(() => import("@/components/ui/mini-app-window"));
-const PhoneResourcesApp = lazy(() => import("@/components/phone-resources-app").then(m => ({ default: m.PhoneResourcesApp })));
-const PhoneRulesApp = lazy(() => import("@/components/phone-rules-app").then(m => ({ default: m.PhoneRulesApp })));
 
 ensureBuiltinAppsRegistered();
 
@@ -185,35 +173,6 @@ type DesktopShellProps = {
   initialThemeProfile?: ThemeProfile | null;
   initialThemeAssets?: Record<string, string>;
 };
-
-// ── App 页加载兜底 ──
-// App 组件全部走 React.lazy 分包；chunk 加载失败或渲染期崩溃若没有边界会整树白屏，
-// 用户只能重启。这里收口为可重试/可退出的错误卡片。
-class AppChunkBoundary extends Component<{ onClose?: () => void; children: ReactNode }, { error: string }> {
-  state = { error: "" };
-
-  static getDerivedStateFromError(error: unknown): { error: string } {
-    return { error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) };
-  }
-
-  componentDidCatch(error: unknown, info: ErrorInfo): void {
-    console.warn("[Desktop] app render failed:", error, info.componentStack);
-  }
-
-  render(): ReactNode {
-    if (!this.state.error) return this.props.children;
-    return (
-      <div style={{ padding: 24, display: "flex", flexDirection: "column", gap: 12, alignItems: "center", justifyContent: "center", minHeight: "50%" }}>
-        <span className="menu-label" style={{ fontWeight: 600 }}>页面加载失败</span>
-        <span className="menu-desc" style={{ wordBreak: "break-all", opacity: 0.7, textAlign: "center" }}>{this.state.error}</span>
-        <button className="ui-btn ui-btn-primary" onClick={() => this.setState({ error: "" })}>重试</button>
-        {this.props.onClose && (
-          <button className="ui-btn ui-btn-ghost" onClick={this.props.onClose}>返回桌面</button>
-        )}
-      </div>
-    );
-  }
-}
 
 function StatusClock() {
   const [label, setLabel] = useState("--:--");
@@ -808,73 +767,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   }, []);
 
   // Start background services after storage hydration so they don't read half-initialized state.
-  useEffect(() => {
-    let cancelled = false;
-    let servicesStarted = false;
-    let stops: Array<() => void> = [];
-
-    void (async () => {
-      try {
-        await Promise.all([
-          hydrateKvDb(),
-          hydrateChatStorage(),
-          hydrateSettingsDb(),
-          hydrateRegisteredApps(),
-        ]);
-      } catch (err) {
-        console.warn("[Desktop] storage hydration error:", err);
-      }
-
-      // Clear stale generating flags from previous browser session
-      // (if the user closed the browser while AI was generating, the flag would be stuck forever)
-      kvKeysWithPrefix("chat-generating:").forEach(k => kvRemove(k));
-
-      // 全局绑定「所见即所得」归一化：API/预设/身份未设置或悬空时落位为实际兜底值，
-      // 绑定界面显示的即实际生效的，消灭静默兜底
-      ensureGlobalBindingDefaults();
-
-      // One-time cleanup of the orphaned folder-backup handle DB. The removed
-      // auto-backup feature opened (and thus created) AiPhoneBackupHandleDB on
-      // every launch even though it never had a UI to select a folder.
-      if (!kvGet("ai_phone_orphan_db_cleaned_v1")) {
-        void deleteDatabase("AiPhoneBackupHandleDB");
-        kvSet("ai_phone_orphan_db_cleaned_v1", "1");
-      }
-
-      if (cancelled) return;
-      // 等一个空闲窗口再拉起后台引擎：它们连同依赖约 20 个 chunk，
-      // 桌面刚出现就加载会和用户的第一次滑动/点按抢主线程。
-      await new Promise<void>((resolve) => {
-        type IdleWin = Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number };
-        const idleWin = window as IdleWin;
-        if (typeof idleWin.requestIdleCallback === "function") idleWin.requestIdleCallback(() => resolve(), { timeout: 2500 });
-        else window.setTimeout(resolve, 1200);
-      });
-      if (cancelled) return;
-      // 这三个引擎经 chat-engine / tool-executor 串起约 600KB 代码，
-      // 首帧并不需要，等存储水合完成后再按需加载。
-      try {
-        const [followUp] = await Promise.all([
-          import("@/lib/follow-up-service"),
-        ]);
-        if (cancelled) return;
-        followUp.startFollowUpService();
-        
-        stops = [followUp.stopFollowUpService];
-        servicesStarted = true;
-      } catch (error) {
-        console.warn("[Desktop] background services failed to start:", error);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      if (servicesStarted) {
-        for (const stop of stops) stop();
-      }
-      bgTimerCleanup();
-    };
-  }, []);
+  useEffect(() => startDesktopBootstrap(), []);
 
   useEffect(() => {
     const ids = collectThemeAssetIds(draftTheme);
@@ -2655,89 +2548,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     if (targetPageIndex !== page) setCurrentPageIndex(targetPageIndex);
   }, [editMode, getSwipePageWidth, pageCount, setSwipeDrag]);
 
-  function renderAppBody() {
-    if (!activeApp || !activeIcon) {
-      return null;
-    }
-
-    if (activeApp === "chat") {
-      return (
-        <PhoneChatApp
-          onClose={() => {
-            setActiveApp(null);
-            setActiveChatSession(null);
-            setChatInitSessionId(null);
-          }}
-          initialSessionId={chatInitSessionId}
-          onSessionChange={setActiveChatSession}
-        />
-      );
-    }
-
-    if (activeApp === "theme") {
-      return (
-        <PhoneThemeApp
-          draft={draftTheme}
-          onDraftChange={setDraftTheme}
-          onApply={applyTheme}
-          onClose={() => setActiveApp(null)}
-          onNotice={setNotice}
-          widgets={widgets}
-          onDesktopThemeChange={handleThemeDesktopChange}
-          pageIcons={layout}
-          wallpaperStyle={wallpaperStyle}
-        />
-      );
-    }
-
-    if (activeApp === "settings") {
-      return (
-        <PhoneSettingsApp
-          onClose={() => setActiveApp(null)}
-          onNotice={setNotice}
-        />
-      );
-    }
-
-    if (activeApp === "resources") {
-      return (
-        <PhoneResourcesApp
-          onClose={() => setActiveApp(null)}
-          onNotice={setNotice}
-          initialPage={resourcesInitialPage}
-        />
-      );
-    }
-
-    if (activeApp === "worldbook_app") {
-      return <PhoneRulesApp fixedTab="worldbook" onClose={() => setActiveApp(null)} />;
-    }
-
-    if (activeApp === "presets_app") {
-      return <PhoneRulesApp fixedTab="presets" onClose={() => setActiveApp(null)} />;
-    }
-
-    if (activeApp === "regex_app") {
-      return <PhoneRulesApp fixedTab="regex" onClose={() => setActiveApp(null)} />;
-    }
-
-    const registeredApp = getRegisteredApp(activeApp);
-    if (registeredApp) {
-      const AppComponent = registeredApp.Component;
-      return (
-        <AppComponent
-          onClose={handleCloseActiveApp}
-          onNotice={setNotice}
-          navigationParams={activeAppParams}
-        />
-      );
-    }
-
-    return activeApp in ICONS
-      ? <PhonePlaceholderApp icon={ICONS[activeApp as IconId]} onClose={() => setActiveApp(null)} />
-      : null;
-  }
-
   return (
     <>
       <section
@@ -3141,13 +2951,23 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                     </div>
                 </div>
                 {activeApp && (
-                  <>
-                    <section className="phone-app-pane">
-                      <AppChunkBoundary onClose={() => setActiveApp(null)}>
-                        <Suspense fallback={null}>{renderAppBody()}</Suspense>
-                      </AppChunkBoundary>
-                    </section>
-                  </>
+                  <DesktopAppHost
+                    activeApp={activeApp}
+                    hasActiveIcon={Boolean(activeIcon)}
+                    activeAppParams={activeAppParams}
+                    onCloseApp={handleCloseActiveApp}
+                    onNotice={setNotice}
+                    chatInitSessionId={chatInitSessionId}
+                    onActiveChatSessionChange={setActiveChatSession}
+                    draftTheme={draftTheme}
+                    onDraftThemeChange={setDraftTheme}
+                    onApplyTheme={applyTheme}
+                    widgets={widgets}
+                    onDesktopThemeChange={handleThemeDesktopChange}
+                    layout={layout}
+                    wallpaperStyle={wallpaperStyle}
+                    resourcesInitialPage={resourcesInitialPage}
+                  />
                 )}
               </div>
 
