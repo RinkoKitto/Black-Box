@@ -355,7 +355,7 @@ export function useChatProjection(
             }
             i++;
         }
-        return { groups, memberSet };
+        return { byStart: new Map(groups.map(group => [group.startIdx, group])), memberSet };
     }, [projectedMessages]);
 
     const getSelectableStoredMessageId = useCallback((msg: RenderChatMessage): string | null => {
