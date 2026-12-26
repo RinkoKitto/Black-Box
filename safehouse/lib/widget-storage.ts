@@ -1,3 +1,4 @@
+import { validRect, widgetSpan, withRect } from "./widget-geometry";
 import type { IconPosition } from "@/lib/desktop-config";
 import {
   GRID_COLS,
@@ -17,7 +18,7 @@ registerKvMigration(DIY_TEMPLATES_KEY);
 const DEFAULT_WIDGETS: WidgetInstance[] = [
   // 第一页：大时钟 + 心情气泡
   { id: "default_widget_large_time", type: "largeTime", size: "2x4", page: 1, row: 1, col: 1 },
-  { id: "default_widget_mood_pill", type: "moodPill", size: "1x4", page: 1, row: 3, col: 1 },
+  { id: "default_widget_mood_pill", type: "moodPill", size: "1x4", page: 1, row: 3, col: 1, bounds: { x: 0, y: 2.35, width: 4, height: 1.15 } },
   // 第二页：个人名片 + iOS 操作菜单
   { id: "default_widget_my_space", type: "mySpace", size: "3x4", page: 2, row: 1, col: 1 },
   { id: "default_widget_ios_menu", type: "iosMenu", size: "1x4", page: 2, row: 4, col: 1 },
@@ -38,6 +39,7 @@ export function loadWidgets(): WidgetInstance[] {
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter(isValidWidget)
+      .map(w => validRect(w.bounds) ? withRect(w, w.bounds) : { ...w, bounds: undefined })
       // 已移除的桌宠小组件直接过滤掉，避免桌面留下渲染为空的 2x2 空白格
       .filter((widget) => widget.type !== "mascot")
       .map((widget) => (
@@ -81,7 +83,7 @@ function isValidWidget(w: unknown): w is WidgetInstance {
   return (
     typeof o.id === "string" &&
     typeof o.type === "string" &&
-    typeof o.size === "string" &&
+    typeof o.size === "string" && Object.hasOwn(WIDGET_SIZE_CELLS, o.size) &&
     page !== null &&
     typeof o.row === "number" &&
     typeof o.col === "number"
@@ -106,7 +108,7 @@ export function buildOccupancyGrid(
   // Place widgets
   for (const w of widgets) {
     if (w.page !== page) continue;
-    const [rows, cols] = WIDGET_SIZE_CELLS[w.size];
+    const [rows, cols] = widgetSpan(w);
     for (let dr = 0; dr < rows; dr++) {
       for (let dc = 0; dc < cols; dc++) {
         const r = w.row - 1 + dr;

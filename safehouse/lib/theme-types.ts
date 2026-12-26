@@ -214,7 +214,7 @@ export const DEFAULT_THEME_PROFILE: ThemeProfile = {
   iconTextureRadius: 8,
   iconTextureOpacity: 100,
   iconTextureShadow: 50,
-  desktopLabelColor: "#ffffff",
+  desktopLabelColor: "#26384c",
   desktopIconTint: "",
   uiScale: 100,
   uiScaleLocked: false,
@@ -385,7 +385,7 @@ export function normalizeThemeProfile(raw: unknown): ThemeProfile {
     : 50;
   base.desktopLabelColor = typeof source.desktopLabelColor === "string" && source.desktopLabelColor.trim()
     ? source.desktopLabelColor.trim()
-    : "#ffffff";
+    : DEFAULT_THEME_PROFILE.desktopLabelColor;
   base.desktopIconTint = typeof source.desktopIconTint === "string" ? source.desktopIconTint.trim() : "";
   base.uiScale = typeof source.uiScale === "number" && isFinite(source.uiScale)
     ? Math.min(150, Math.max(50, Math.round(source.uiScale)))

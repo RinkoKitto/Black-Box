@@ -1,5 +1,6 @@
 import { DOCK_DEFAULT, ICONS, PAGE_1_DEFAULT, PAGE_2_DEFAULT, PAGE_3_DEFAULT, type DesktopIconId, type IconId, type IconPosition } from "@/lib/desktop-config";
-import { GRID_COLS, GRID_ROWS, WIDGET_SIZE_CELLS, type WidgetInstance } from "@/lib/widget-types";
+import { widgetSpan } from "./widget-geometry";
+import { GRID_COLS, GRID_ROWS, type WidgetInstance } from "@/lib/widget-types";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
 
 export const ICON_LAYOUT_STORAGE_KEY = "ai_phone_icon_layout_v2";
@@ -61,7 +62,7 @@ function buildWidgetOccupancy(widgets: WidgetInstance[], page: number): boolean[
 
   for (const widget of widgets) {
     if (widget.page !== page) continue;
-    const [rows, cols] = WIDGET_SIZE_CELLS[widget.size];
+    const [rows, cols] = widgetSpan(widget);
     for (let rowOffset = 0; rowOffset < rows; rowOffset++) {
       for (let colOffset = 0; colOffset < cols; colOffset++) {
         const row = widget.row - 1 + rowOffset;

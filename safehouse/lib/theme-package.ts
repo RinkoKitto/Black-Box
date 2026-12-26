@@ -23,6 +23,7 @@ import {
   writeThemeProfile,
   type ThemeAssetRecord
 } from "@/lib/theme-storage";
+import { validRect } from "./widget-geometry";
 import { GRID_COLS, GRID_ROWS, WIDGET_SIZE_CELLS, type DIYTemplateSlot, type DIYWidgetTemplate, type WidgetInstance, type WidgetSize } from "@/lib/widget-types";
 import { createDefaultWidgets, loadDIYTemplates, saveDIYTemplates, saveWidgets } from "@/lib/widget-storage";
 
@@ -178,12 +179,13 @@ function normalizeWidgets(raw: unknown): WidgetInstance[] {
     }
 
     const [rows, cols] = WIDGET_SIZE_CELLS[size];
-    if (
+    const bounds = validRect(candidate.bounds) ? candidate.bounds : undefined;
+    if (!bounds && (
       candidate.row < 1 ||
       candidate.col < 1 ||
       candidate.row + rows - 1 > GRID_ROWS ||
       candidate.col + cols - 1 > GRID_COLS
-    ) {
+    )) {
       return [];
     }
 
@@ -196,8 +198,9 @@ function normalizeWidgets(raw: unknown): WidgetInstance[] {
       type: candidate.type,
       size,
       page,
-      row: candidate.row,
-      col: candidate.col,
+      row: bounds ? Math.floor(bounds.y) + 1 : candidate.row,
+      col: bounds ? Math.floor(bounds.x) + 1 : candidate.col,
+      ...(bounds ? { bounds } : {}),
       ...(config ? { config } : {})
     }];
   });

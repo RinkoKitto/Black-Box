@@ -3,7 +3,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { WidgetInstance, WidgetType } from "@/lib/widget-types";
-import { WIDGET_SIZE_CELLS, WIDGET_CATALOG } from "@/lib/widget-types";
+import { WIDGET_CATALOG } from "@/lib/widget-types";
 import { useMusicPlayerOptional } from "@/lib/music-context";
 import { resolveUserIdentity } from "@/lib/settings-storage";
 import { ContentDialog } from "@/components/ui/modal";
@@ -21,7 +21,6 @@ type WidgetRendererProps = {
 };
 
 function WidgetRendererImpl({ widget, preview, onConfigChange }: WidgetRendererProps) {
-  const [rows, cols] = WIDGET_SIZE_CELLS[widget.size];
   const sizeClass = `widget-${widget.size}`;
   const isKawaii = ["kawaiiCat", "kawaiiBubble", "kawaiiWeather", "kawaiiDate", "kawaiiBattery", "kawaiiMusicIcon"].includes(widget.type);
   const isFullBleed = ["kawaiiMusicPlayer", "iosMenu", "mySpace", "socialPost", "photoViewer", "largeTime", "moodPill"].includes(widget.type);
@@ -29,20 +28,9 @@ function WidgetRendererImpl({ widget, preview, onConfigChange }: WidgetRendererP
   const catalogEntry = WIDGET_CATALOG.find((e) => e.type === widget.type);
   const isFreestyle = catalogEntry?.track === "freestyle" || widget.type.startsWith("diy-");
 
-  const widgetName = catalogEntry?.name || "";
-
   return (
     <div
       className={`widget-wrap ${sizeClass}-wrap`}
-      data-flip-id={preview ? undefined : `widget:${widget.id}`}
-      style={
-        preview
-          ? undefined
-          : {
-              gridRow: `${widget.row} / span ${rows}`,
-              gridColumn: `${widget.col} / span ${cols}`,
-            }
-      }
     >
       <div
         className={`widget-glass ${sizeClass}${preview ? " widget-preview-mode" : ""}${isKawaii ? " widget-kawaii" : ""}${isFullBleed ? " widget-full-bleed" : ""}${isFreestyle ? " widget-freestyle" : ""}`}
@@ -57,7 +45,6 @@ function WidgetRendererImpl({ widget, preview, onConfigChange }: WidgetRendererP
           onConfigChange={onConfigChange}
         />
       </div>
-      {!preview && <span className="widget-label">widgets</span>}
     </div>
   );
 }

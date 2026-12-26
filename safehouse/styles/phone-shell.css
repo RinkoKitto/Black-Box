@@ -161,6 +161,7 @@
 }
 
 .phone-status-bar {
+  pointer-events: none;
   position: absolute;
   top: var(--status-bar-top, 12px);
   left: 0;
@@ -283,6 +284,7 @@
    裁剪边与屏幕边重合，阴影自然淡出；网格列仍按屏幕居中，位置不变。
    App 打开时（.app-open）必须保持原始宽度，否则所有 App 页面会被拓宽。 */
 .phone-workspace:not(.app-open) {
+  overflow: clip;
   margin-inline: -12px;
 }
 .phone-workspace img {
@@ -320,11 +322,10 @@
      视口 ≥374px 算出值 ≥66 被钳回 66px——正常手机零变化。dock 用同一公式保持上下对齐。 */
   --slot-size: clamp(56px, calc((100vw - 108px) / 4), 66px);
   --slot-gap-x: 20px;
-  --slot-gap-y: var(--home-row-gap-y);
+  --slot-gap-y: var(--home-row-gap-y, 8px);
+  position: relative;
   --slot-icon-width: min(62px, var(--slot-size));
   --slot-icon-height: min(62px, var(--slot-size));
-  --slot-row-step: calc(var(--slot-icon-height) + var(--slot-gap-y));
-  --slot-icon-offset-x: calc((var(--slot-size) - var(--slot-icon-width)) / 2);
   margin-top: 2px;
   display: grid;
   grid-template-columns: repeat(4, var(--slot-size));
@@ -333,100 +334,7 @@
   row-gap: var(--slot-gap-y);
   min-height: 0;
   justify-content: center;
-  padding: 0 0 var(--home-grid-bottom-trim);
-}
-
-/* 三种网格模式统一使用 --home-grid-bottom-trim：此前这里硬编码 1px，
-   把变量在首页/组件页架空，导致底部留白只对纯图标翻页生效。 */
-.icon-grid-page1 {
-  padding-bottom: var(--home-grid-bottom-trim);
-}
-
-/* Explicit grid mode (used when widgets present) */
-.icon-grid-explicit {
-  padding-bottom: var(--home-grid-bottom-trim);
-}
-
-.icon-grid .widget-glass {
-  justify-self: start;
-  align-self: start;
-  margin-left: var(--slot-icon-offset-x);
-}
-
-.icon-grid .widget-1x2 {
-  width: calc(var(--slot-icon-width) + var(--slot-size) + var(--slot-gap-x));
-  height: var(--slot-icon-height);
-}
-
-.icon-grid .widget-2x2 {
-  width: calc(var(--slot-icon-width) + var(--slot-size) + var(--slot-gap-x));
-  height: calc(var(--slot-icon-height) + var(--slot-row-step));
-}
-
-.icon-grid .widget-1x4 {
-  width: calc(var(--slot-icon-width) + (3 * (var(--slot-size) + var(--slot-gap-x))));
-  height: 58px;
-}
-
-.icon-grid .widget-2x4 {
-  width: calc(var(--slot-icon-width) + (3 * (var(--slot-size) + var(--slot-gap-x))));
-  height: calc(var(--slot-icon-height) + var(--slot-row-step));
-}
-
-.icon-grid .widget-3x4 {
-  width: calc(var(--slot-icon-width) + (3 * (var(--slot-size) + var(--slot-gap-x))));
-  height: calc(var(--slot-icon-height) + (2 * var(--slot-row-step)));
-}
-
-/* 扩展的大型网格公式 */
-.icon-grid .widget-1x1 {
-  width: var(--slot-icon-width);
-  height: var(--slot-icon-height);
-}
-
-.icon-grid .widget-2x1 {
-  width: var(--slot-icon-width);
-  height: calc(var(--slot-icon-height) + var(--slot-row-step));
-}
-
-.icon-grid .widget-2x3 {
-  width: calc(var(--slot-icon-width) + (2 * (var(--slot-size) + var(--slot-gap-x))));
-  height: calc(var(--slot-icon-height) + var(--slot-row-step));
-}
-
-.icon-grid .widget-3x2 {
-  width: calc(var(--slot-icon-width) + var(--slot-size) + var(--slot-gap-x));
-  height: calc(var(--slot-icon-height) + (2 * var(--slot-row-step)));
-}
-
-.icon-grid .widget-3x3 {
-  width: calc(var(--slot-icon-width) + (2 * (var(--slot-size) + var(--slot-gap-x))));
-  height: calc(var(--slot-icon-height) + (2 * var(--slot-row-step)));
-}
-
-.icon-grid .widget-4x2 {
-  width: calc(var(--slot-icon-width) + var(--slot-size) + var(--slot-gap-x));
-  height: calc(var(--slot-icon-height) + (3 * var(--slot-row-step)));
-}
-
-.icon-grid .widget-4x3 {
-  width: calc(var(--slot-icon-width) + (2 * (var(--slot-size) + var(--slot-gap-x))));
-  height: calc(var(--slot-icon-height) + (3 * var(--slot-row-step)));
-}
-
-.icon-grid .widget-4x4 {
-  width: calc(var(--slot-icon-width) + (3 * (var(--slot-size) + var(--slot-gap-x))));
-  height: calc(var(--slot-icon-height) + (3 * var(--slot-row-step)));
-}
-
-.icon-grid .widget-5x4 {
-  width: calc(var(--slot-icon-width) + (3 * (var(--slot-size) + var(--slot-gap-x))));
-  height: calc(var(--slot-icon-height) + (4 * var(--slot-row-step)));
-}
-
-.icon-grid .widget-6x4 {
-  width: calc(var(--slot-icon-width) + (3 * (var(--slot-size) + var(--slot-gap-x))));
-  height: calc(var(--slot-icon-height) + (5 * var(--slot-row-step)));
+  padding: 0 0 var(--home-grid-bottom-trim, 6px);
 }
 
 .icon-item,
@@ -439,7 +347,7 @@
   justify-items: center;
   gap: 5px;
   width: var(--slot-size);
-  min-height: 84px;
+  min-height: 0;
   padding: 0;
   cursor: pointer;
   box-shadow: none;
@@ -584,7 +492,7 @@
 }
 
 .icon-label {
-  font-size: calc(9.9px*var(--app-text-scale,1));
+  font-size: clamp(11px, calc(11px * var(--app-text-scale, 1)), 15px);
   font-weight: 500;
   text-align: center;
   color: var(--c-home-label);
@@ -683,52 +591,24 @@
   height: var(--slot-icon-height, 62px);
 }
 
-.widget-delete-btn {
-  display: none;
-  justify-self: end;
-  align-self: start;
-  z-index: 10;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: none;
-  background: rgba(0, 0, 0, 0.55);
-  color: #fff;
-  font-size: calc(15px*var(--app-text-scale,1));
-  line-height: 20px;
-  text-align: center;
-  padding: 0;
-  margin-top: -4px;
-  margin-right: 2px;
-  cursor: pointer;
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  pointer-events: auto;
+.desktop-edit-bar {
+  display: flex;
+  justify-content: space-evenly;
+  padding: 2px 8px 8px;
+  gap: 4px;
+  color: white;
 }
-.edit-mode .widget-delete-btn {
-  display: block;
-  animation: none;
+.desktop-edit-bar button {
+  background: rgb(15 23 42 / 72%);
+  border-radius: 20px;
+  padding: 7px 10px;
+  min-height: 36px;
+  font-size: 13px;
 }
-
-.edit-mode-edit,
-.edit-mode-done {
-  position: absolute;
-  top: 60px;
-  z-index: 400;
-  background: rgba(0, 0, 0, 0.45);
-  color: #fff;
-  border: none;
-  border-radius: 18px;
-  padding: 7px 18px;
-  font-size: calc(14px*var(--app-text-scale,1));
-  font-weight: 500;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  cursor: pointer;
-  letter-spacing: 0.02em;
+.desktop-edit-bar button[aria-pressed="true"], .desktop-edit-bar button:last-child {
+  background: #2158a0;
 }
-.edit-mode-edit { left: 16px; }
-.edit-mode-done { right: 16px; }
+.desktop-edit-bar button[aria-pressed="false"] { text-decoration: line-through; }
 
 /* ── Widget Picker Bottom Sheet ── */
 .widget-picker-overlay {
@@ -804,7 +684,7 @@
   --slot-size: clamp(56px, calc((100vw - 108px) / 4), 66px);
   --slot-gap-x: 20px;
   margin-top: 8px;
-  margin-bottom: var(--home-dock-lift);
+  margin-bottom: max(var(--home-dock-lift, 0px), env(safe-area-inset-bottom, 0px));
   margin-inline: auto;
   width: min(calc((var(--dock-count) * var(--slot-size)) + ((var(--dock-count) - 1) * var(--slot-gap-x)) + 30px), calc(100% - 8px));
   /* 默认圆角：9999px(全胶囊)显得太圆，收到 32px 圆角矩形；主题仍可用 --dock-radius 覆盖 */
@@ -813,7 +693,7 @@
   background: var(--c-home-glass);
   /* 底板高度：图标(58px)在此高度内垂直居中，上下留白 = (高度-58)/2。
      78→92 让上下各约 10px 增至约 17px，不再挤。可由主题 --dock-height 覆盖。 */
-  min-height: var(--dock-height, 92px);
+  min-height: var(--dock-height, clamp(72px, 11dvh, 92px));
   /* 上下 0 内边距 + 网格居中：图标在胶囊内几何对称（旧值 10px/5px 造成图标偏下） */
   padding: 0;
   display: grid;

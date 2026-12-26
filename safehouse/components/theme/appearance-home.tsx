@@ -919,7 +919,7 @@ export function AppearanceHome({
                     tone="slate"
                     icon={<Palette size={15} strokeWidth={1.9} />}
                     label="文字颜色"
-                    value={draft.desktopLabelColor === "#ffffff" ? "默认（白色）" : draft.desktopLabelColor}
+                    value={draft.desktopLabelColor}
                     trailing={
                       <span
                         style={{

@@ -8,7 +8,7 @@ import { AppChunkBoundary, DesktopAppHost, PhoneChatApp } from "@/components/des
 import { startDesktopBootstrap } from "@/components/desktop/desktop-bootstrap";
 import type { ResourceSubPage } from "@/components/phone-resources-app";
 import { useMusicControlsOptional } from "@/lib/music-context";
-import { hydrateKvDb, kvGet, kvRemove, kvSet } from "@/lib/kv-db";
+import { hydrateKvDb, kvGet, kvRemove, kvSet, kvSetAsync } from "@/lib/kv-db";
 import {
   closeApp as closeNavApp,
   ensureBuiltinAppsRegistered,
@@ -70,7 +70,9 @@ import {
   resolveActiveIconSkins,
   type ThemeProfile
 } from "@/lib/theme-types";
-import { GRID_COLS, GRID_ROWS, WIDGET_SIZE_CELLS, WIDGET_CATALOG, type WidgetInstance, type WidgetType } from "@/lib/widget-types";
+import { WidgetFrame, frameStyle, placementNote } from "@/components/widgets/widget-frame";
+import { fitRect, widgetRect, withRect } from "@/lib/widget-geometry";
+import { GRID_COLS, GRID_ROWS, WIDGET_CATALOG, type WidgetInstance, type WidgetType } from "@/lib/widget-types";
 import { buildOccupancyGrid, canPlaceWidget, placeWidget, loadWidgets, saveWidgets, loadDIYTemplates } from "@/lib/widget-storage";
 import {
     createDefaultDesktopIconLayout,
@@ -350,12 +352,8 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   }, []);
 
   const [themeAssets, setThemeAssets] = useState<Record<string, string>>(() => initialThemeAssets ?? {});
-  const [slotIconWidth, setSlotIconWidth] = useState<number | null>(null);
-  const [slotIconHeight, setSlotIconHeight] = useState<number | null>(null);
-  const [slotRowStep, setSlotRowStep] = useState<number | null>(null);
   const shellRef = useRef<HTMLDivElement | null>(null);
   const glassBusyTimerRef = useRef<number>(0);
-  const iconGridRef = useRef<HTMLElement | null>(null);
   const swipeRef = useRef<{
     startX: number;
     startY: number;
@@ -367,6 +365,8 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
 
   // ── Edit mode (long-press drag) ──
   const [editMode, setEditMode] = useState(false);
+  const [snapWidgets, setSnapWidgets] = useState(true);
+  const editStart = useRef<{ layout: DesktopLayout; widgets: WidgetInstance[]; folders: DesktopFolderMap; dock: DesktopIconId[]; page: number } | null>(null);
   const [showWidgetPicker, setShowWidgetPicker] = useState(false);
   const [widgetContextTarget, setWidgetContextTarget] = useState<{
     widget: WidgetInstance;
@@ -425,6 +425,8 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   } | null>(null);
   const [dropTarget, setDropTarget] = useState<{
     page: DesktopPageKey;
+    widget?: WidgetInstance;
+    note?: string;
     row: number; // 1-based
     col: number; // 1-based
   } | null>(null);
@@ -528,9 +530,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     targetCol: number; // 1-based
     // Insertion index within the dock when targetPage === DOCK_PAGE_KEY
     targetDockIndex: number;
-    // For widgets: grab offset in grid cells (so pointer cell → widget top-left)
-    grabCellRow: number;
-    grabCellCol: number;
+    widgetTarget?: WidgetInstance;
     element: HTMLElement;
     ghostW: number;
     ghostH: number;
@@ -727,16 +727,19 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
           const parsed = JSON.parse(rawV1) as Record<string, unknown>;
           const w1 = hydratedWidgets.filter(w => w.page === 1);
           const w2 = hydratedWidgets.filter(w => w.page === 2);
-          setLayout({
-            page1: migratePageV1(parsed.page1, PAGE_1_DEFAULT, w1).filter(ic => !dockIds.has(ic.id)),
-            page2: migratePageV1(parsed.page2, PAGE_2_DEFAULT, w2).filter(ic => !dockIds.has(ic.id)),
-          } as DesktopLayout);
-          kvRemove(ICON_LAYOUT_STORAGE_KEY_V1);
+          const migrated = normalizeLayout({
+            page1: migratePageV1(parsed.page1, PAGE_1_DEFAULT, w1),
+            page2: migratePageV1(parsed.page2, PAGE_2_DEFAULT, w2),
+          }, hydratedWidgets, dockIds, hydratedFolders);
+          setLayout(migrated);
+          void kvSetAsync(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(migrated))
+            .then(() => kvRemove(ICON_LAYOUT_STORAGE_KEY_V1))
+            .catch(() => setNotice("布局暂未保存，旧布局仍保留"));
           setDesktopReady(true);
           return;
         } catch {}
       }
-      setLayout(createDefaultDesktopIconLayout(hydratedWidgets));
+      setLayout(normalizeLayout(createDefaultDesktopIconLayout(hydratedWidgets), hydratedWidgets, dockIds, hydratedFolders));
       setDesktopReady(true);
     });
   }, []);
@@ -976,18 +979,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
 
   const boundedCurrentPageIndex = Math.min(currentPageIndex, Math.max(0, pageCount - 1));
   const currentPageKey = pageKeys[boundedCurrentPageIndex] ?? "page1";
-  const currentIcons = layout[currentPageKey] ?? [];
   const currentPage = getDesktopPageNumber(currentPageKey) || 1;
-  const currentPageWidgets = useMemo(
-    () => widgets.filter((w) => w.page === currentPage),
-    [widgets, currentPage]
-  );
-
-  // Compute explicit icon positions
-  const iconPositions = useMemo(
-    () => computeIconPositions(currentIcons, currentPageWidgets),
-    [currentIcons, currentPageWidgets]
-  );
 
   const getDesktopIconMeta = useCallback((iconId: DesktopIconId) => {
     return iconId in ICONS ? ICONS[iconId as IconId] : null;
@@ -1253,17 +1245,33 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     longPressRef.current = null;
   }
 
-  function exitEditMode() {
+  function beginEditing() {
+    editStart.current ??= {
+      layout: layoutRef.current, widgets: widgetsRef.current, dock: dockRef.current,
+      folders: foldersRef.current, page: currentPageIndexRef.current,
+    };
+    setEditMode(true);
+  }
+
+  function exitEditMode(save = true) {
     setEditMode(false);
     setShowDesktopCustomizer(false);
-    setShowWidgetPicker(false);
     setShowWidgetPicker(false);
     setDragItem(null);
     setDropTarget(null);
     editDragRef.current = null;
     editTapRef.current = null;
     if (ghostRef.current) ghostRef.current.style.display = "none";
-    // Save layout, dock, folders and widgets once on exit
+    const initial = editStart.current;
+    editStart.current = null;
+    if (!save && initial) {
+      setLayout(initial.layout);
+      setWidgets(initial.widgets);
+      setDock(initial.dock);
+      setFolders(initial.folders);
+      setCurrentPageIndex(initial.page);
+      return;
+    }
     kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(layoutRef.current));
     kvSet(DOCK_LAYOUT_STORAGE_KEY, JSON.stringify(dockRef.current));
     writeDesktopFolders(foldersRef.current);
@@ -1293,8 +1301,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     setFolders(nextFolders);
     setLayout(trimmed);
     setOpenFolderId(current => (current === folderId ? null : current));
-    writeDesktopFolders(nextFolders);
-    kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(trimmed));
   }
 
   function startDragPending(
@@ -1307,23 +1313,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     element: HTMLElement
   ) {
     const rect = element.getBoundingClientRect();
-    // For widgets: compute grab offset in grid cells
-    let grabCellRow = 0;
-    let grabCellCol = 0;
-    if (itemType === "widget" && page !== DOCK_PAGE_KEY) {
-      const gridEl = gridRefs.current[page];
-      if (gridEl) {
-        const cs = getComputedStyle(gridEl);
-        const colW = parseFloat(cs.gridTemplateColumns.split(/\s+/)[0] || "66");
-        const colGap = parseFloat(cs.columnGap) || 20;
-        const rowGap = parseFloat(cs.rowGap) || 0;
-        /* rect 高度是 border-box（含 padding），网格行轨道只占内容盒。 */
-        const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-        const rowH = (gridEl.getBoundingClientRect().height - padY - (GRID_ROWS - 1) * rowGap) / GRID_ROWS;
-        grabCellCol = Math.floor((clientX - rect.left) / (colW + colGap));
-        grabCellRow = Math.floor((clientY - rect.top) / (rowH + rowGap));
-      }
-    }
     editDragRef.current = {
       active: false,
       pending: true,
@@ -1341,8 +1330,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       targetRow: 0,
       targetCol: 0,
       targetDockIndex: 0,
-      grabCellRow,
-      grabCellCol,
       element,
       ghostW: rect.width,
       ghostH: rect.height,
@@ -1505,7 +1492,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     if (!gridEl) return;
 
     const pageNum = getDesktopPageNumber(pageKey) || 1;
-    const ws = widgetsRef.current;
 
     if (drag.itemType === "icon") {
       // ── 矩形碰撞裁决（iOS 手感）──
@@ -1633,31 +1619,23 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       setDropTarget({ page: pageKey, row: cell.row + 1, col: cell.col + 1 });
       simulateDragReflow(drag, pageKey, cell.row + 1, cell.col + 1);
     } else {
-      const cell = pointerToGridCell(x, y, gridEl);
-      if (!cell) {
-        if (drag.targetPage !== null) resetDragPreview(drag);
-        drag.targetPage = null;
-        drag.lastTargetKey = "";
-        setDropTarget(null);
-        return;
-      }
-      const w = ws.find((ww) => ww.id === drag.itemId);
-      if (!w) return;
-      const [wRows, wCols] = WIDGET_SIZE_CELLS[w.size];
-      // Subtract grab offset: pointer cell → widget top-left cell
-      const topRow = cell.row - drag.grabCellRow;
-      const topCol = cell.col - drag.grabCellCol;
-      // Allow drop indicator as long as the widget bounds fit INSIDE the grid visually
-      if (topRow < 0 || topCol < 0 || topRow + wRows > GRID_ROWS || topCol + wCols > GRID_COLS) return;
-      
-      const key = `${pageKey}:${topRow}:${topCol}`;
-      if (key === drag.lastTargetKey) return;
+      const original = drag.initialWidgets.find(w => w.id === drag.itemId);
+      if (!original) return;
+      const geo = getGridGeometry(gridEl);
+      const unit = (v: number) => snapWidgets ? Math.round(v) : v;
+      const bounds = fitRect({
+        ...widgetRect(original),
+        x: unit((x - drag.offsetX - geo.originX) / geo.colStep),
+        y: unit((y - drag.offsetY - geo.originY) / geo.rowStep),
+      });
+      const key = `${pageKey}:${bounds.x}:${bounds.y}`;
+      if (drag.lastTargetKey === key) return;
       drag.lastTargetKey = key;
-      drag.targetPage = pageKey;
-      drag.targetRow = topRow + 1;
-      drag.targetCol = topCol + 1;
-      setDropTarget({ page: pageKey, row: topRow + 1, col: topCol + 1 });
-      simulateDragReflow(drag, pageKey, topRow + 1, topCol + 1);
+      const target = withRect(original, bounds, pageNum);
+      const note = placementNote(target, drag.initialWidgets, drag.initialLayout[pageKey] ?? []);
+      drag.targetPage = note === "与组件重叠" ? null : pageKey;
+      drag.widgetTarget = target;
+      setDropTarget({ page: pageKey, row: target.row, col: target.col, widget: target, note });
     }
   }
 
@@ -1743,95 +1721,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
         }
         setLayout(trimEmptyTrailingPages(next, drag.initialWidgets));
         setWidgets(drag.initialWidgets); // reset widgets completely to initial state
-      }
-    } else {
-      const draggedWidget = drag.initialWidgets.find(w => w.id === drag.itemId);
-      if (!draggedWidget) return;
-
-      let tentativeWidgets = [...drag.initialWidgets];
-
-      const placeWidgetWithBump = (
-        widgetToPlace: WidgetInstance,
-        targetPageNum: number,
-        tRow: number,
-        tCol: number,
-        depth: number
-      ): boolean => {
-        if (depth > 6) return false;
-        const [wRows, wCols] = WIDGET_SIZE_CELLS[widgetToPlace.size];
-
-        const overlappingWidgets = tentativeWidgets.filter(w => {
-          if (w.id === widgetToPlace.id || w.page !== targetPageNum) return false;
-          const [oRows, oCols] = WIDGET_SIZE_CELLS[w.size];
-          const oX = Math.max(0, Math.min(tCol + wCols, w.col + oCols) - Math.max(tCol, w.col));
-          const oY = Math.max(0, Math.min(tRow + wRows, w.row + oRows) - Math.max(tRow, w.row));
-          return oX > 0 && oY > 0;
-        });
-
-        tentativeWidgets = tentativeWidgets.map(w =>
-          w.id === widgetToPlace.id ? { ...w, page: targetPageNum, row: tRow, col: tCol } : w
-        );
-
-        for (const displaced of overlappingWidgets) {
-          const [dRows, dCols] = WIDGET_SIZE_CELLS[displaced.size];
-
-          const attemptInsert = (pageNum: number) => {
-            const occ = buildWidgetOccupancy(tentativeWidgets.filter(w => w.page === pageNum && w.id !== displaced.id));
-            const startRow = pageNum === targetPageNum ? displaced.row : 1;
-            for (let r = startRow; r <= GRID_ROWS - dRows + 1; r++) {
-              for (let c = 1; c <= GRID_COLS - dCols + 1; c++) {
-                let free = true;
-                for (let dr = 0; dr < dRows; dr++) {
-                  for (let dc = 0; dc < dCols; dc++) {
-                    if (occ[r - 1 + dr][c - 1 + dc]) free = false;
-                  }
-                }
-                if (free) {
-                  if (placeWidgetWithBump(displaced, pageNum, r, c, depth + 1)) {
-                    return true;
-                  }
-                }
-              }
-            }
-            return false;
-          };
-
-          const maxPage = Math.max(
-            2,
-            targetPageNum,
-            ...getDesktopPageKeysForState(drag.initialLayout, tentativeWidgets).map(getDesktopPageNumber)
-          );
-          const fallbackPages = Array.from({ length: maxPage + 1 }, (_, index) => index + 1)
-            .filter((page) => page !== targetPageNum);
-          let inserted = attemptInsert(targetPageNum);
-          for (const page of fallbackPages) {
-            if (inserted) break;
-            inserted = attemptInsert(page);
-          }
-          if (!inserted) return false;
-        }
-        return true;
-      };
-
-      const success = placeWidgetWithBump(draggedWidget, targetPageNum, tRow, tCol, 0);
-
-      if (!success) {
-        // Grid overflow, preview ignores this invalid state
-      } else {
-        const newLayout = cloneDesktopLayout(drag.initialLayout, tentativeWidgets);
-        const affectedPages = getDesktopPageKeysForState(newLayout, tentativeWidgets);
-        for (const pk of affectedPages) {
-          const pn = getDesktopPageNumber(pk) || 1;
-          const newPW = tentativeWidgets.filter((w) => w.page === pn);
-          const { placed, overflow } = displaceIconsForWidgets(newLayout[pk] ?? [], newPW);
-          newLayout[pk] = placed;
-          for (const ov of overflow) {
-            placeIconOnAvailablePage(newLayout, tentativeWidgets, ov, pn + 1);
-          }
-        }
-        suspendGlass();
-        setWidgets(tentativeWidgets);
-        setLayout(trimEmptyTrailingPages(newLayout, tentativeWidgets));
       }
     }
   }
@@ -1933,9 +1822,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     setDock(nextDock);
     setWidgets(drag.initialWidgets);
     setFolders(nextFolders);
-    writeDesktopFolders(nextFolders);
-    kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(trimmed));
-    kvSet(DOCK_LAYOUT_STORAGE_KEY, JSON.stringify(nextDock));
     return true;
   }
 
@@ -1962,6 +1848,9 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       setWidgets(drag.initialWidgets);
       setDock(drag.initialDock);
       setFolders(drag.initialFolders);
+    } else if (drag.widgetTarget) {
+      const target = drag.widgetTarget;
+      handleWidgetsChange(drag.initialWidgets.map(w => w.id === target.id ? target : w));
     } else {
       const srcFolderId = drag.sourceFolderId;
       window.setTimeout(() => {
@@ -2069,7 +1958,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   ) {
     const folder = foldersRef.current[folderId];
     if (!folder || !folder.icons.includes(iconId)) return;
-    setEditMode(true);
+    beginEditing();
     try { navigator.vibrate?.(30); } catch { /* 不支持就算了 */ }
     const activePageKeys = getDesktopPageKeysForState(layoutRef.current, widgetsRef.current);
     const pageKey = activePageKeys[Math.min(currentPageIndexRef.current, activePageKeys.length - 1)] ?? "page1";
@@ -2093,7 +1982,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     if (trimmed === folder.name) return;
     const next = { ...foldersRef.current, [folderId]: { ...folder, name: trimmed } };
     setFolders(next);
-    writeDesktopFolders(next);
+    if (!editStart.current) writeDesktopFolders(next);
   }
 
   function handleItemPointerDown(
@@ -2102,7 +1991,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     itemId: string,
     page: DragPageKey
   ) {
-    if (shouldBypassDesktopItemPointerCapture(e.target)) return;
+    if ((e.target as Element).closest(".widget-editor") || shouldBypassDesktopItemPointerCapture(e.target)) return;
 
     let el = e.currentTarget as HTMLElement;
     // For widgets wrapped in display:contents div, target the widget-glass element
@@ -2130,7 +2019,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     longPressRef.current = {
       timer: setTimeout(() => {
         longPressRef.current = null;
-        setEditMode(true);
+        beginEditing();
         try { navigator.vibrate?.(30); } catch {}
         startDragPending(e.pointerId, e.clientX, e.clientY, itemType, itemId, page, el);
       }, 500),
@@ -2165,6 +2054,22 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       shellRef.current?.removeAttribute("data-glass-busy");
       glassBusyTimerRef.current = 0;
     }, 360);
+  }
+
+  function addWidget({ type, size }: Pick<WidgetInstance, "type" | "size">) {
+    const existing = widgetsRef.current;
+    const grid = buildOccupancyGrid(layoutRef.current[currentPageKey] ?? [], existing, currentPage);
+    setShowWidgetPicker(false);
+    for (let row = 1; row <= GRID_ROWS; row++) {
+      for (let col = 1; col <= GRID_COLS; col++) {
+        if (!canPlaceWidget(grid, size, row, col)) continue;
+        handleWidgetsChange(placeWidget(existing, { type, size, page: currentPage, row, col }));
+        return;
+      }
+    }
+    handleWidgetsChange(placeWidget(existing, { type, size, page: pageCount + 1, row: 1, col: 1 }));
+    setCurrentPageIndex(pageCount);
+    setNotice("当前页已满，已添加到新一页");
   }
 
   function handleWidgetsChange(next: WidgetInstance[]): void {
@@ -2283,84 +2188,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     window.addEventListener("message", handleDiyLongPress);
     return () => window.removeEventListener("message", handleDiyLongPress);
   }, []);
-
-  useEffect(() => {
-    if (activeApp) {
-      return;
-    }
-
-    const grid = iconGridRef.current;
-    if (!grid) {
-      return;
-    }
-
-    let raf = 0;
-    const readGridMetrics = () => {
-      const gridEl = iconGridRef.current;
-      if (!gridEl) {
-        return;
-      }
-
-      const firstGlyph = gridEl.querySelector<HTMLElement>(".icon-glyph-box");
-      if (firstGlyph) {
-        const glyphRect = firstGlyph.getBoundingClientRect();
-        if (glyphRect.width > 0) {
-          const roundedIconWidth = Number(glyphRect.width.toFixed(2));
-          setSlotIconWidth((prev) =>
-            prev !== null && Math.abs(prev - roundedIconWidth) < 0.1 ? prev : roundedIconWidth
-          );
-        }
-        if (glyphRect.height > 0) {
-          const roundedIconHeight = Number(glyphRect.height.toFixed(2));
-          setSlotIconHeight((prev) =>
-            prev !== null && Math.abs(prev - roundedIconHeight) < 0.1 ? prev : roundedIconHeight
-          );
-        }
-      }
-
-      const computed = window.getComputedStyle(gridEl);
-      const rowGap = Number.parseFloat(computed.rowGap || "0");
-      /* rect 高度是 border-box（含 padding），网格行轨道只占内容盒；
-         padding-bottom（--home-grid-bottom-trim）不减掉会让 --slot-row-step
-         虚高 padding/6，跨行组件随之比图标行低。 */
-      const padY =
-        (Number.parseFloat(computed.paddingTop || "0") || 0) +
-        (Number.parseFloat(computed.paddingBottom || "0") || 0);
-      const gridHeight = gridEl.getBoundingClientRect().height - padY;
-      const rowHeight = (gridHeight - (GRID_ROWS - 1) * rowGap) / GRID_ROWS;
-      const nextRowStep = rowHeight + rowGap;
-      if (nextRowStep <= 0) {
-        return;
-      }
-      const roundedRowStep = Number(nextRowStep.toFixed(2));
-      setSlotRowStep((prev) =>
-        prev !== null && Math.abs(prev - roundedRowStep) < 0.1 ? prev : roundedRowStep
-      );
-    };
-
-    raf = window.requestAnimationFrame(readGridMetrics);
-
-    const onResize = () => {
-      window.cancelAnimationFrame(raf);
-      raf = window.requestAnimationFrame(readGridMetrics);
-    };
-    window.addEventListener("resize", onResize);
-
-    const observer =
-      typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(() => {
-          window.cancelAnimationFrame(raf);
-          raf = window.requestAnimationFrame(readGridMetrics);
-        })
-        : null;
-    observer?.observe(grid);
-
-    return () => {
-      window.cancelAnimationFrame(raf);
-      window.removeEventListener("resize", onResize);
-      observer?.disconnect();
-    };
-  }, [activeApp, currentPage, currentPageIndex, currentIcons.length, currentPageWidgets.length]);
 
   const getSwipePageWidth = useCallback(() => {
     return swipeLayerRef.current?.getBoundingClientRect().width || shellRef.current?.getBoundingClientRect().width || 390;
@@ -2498,7 +2325,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
 
     s.deltaX = dx;
     setSwipeDrag(translateX + page * pageWidth);
-  }, [editMode, getSwipePageWidth, pageCount, setSwipeDrag]);
+  }, [editMode, getSwipePageWidth, pageCount, setSwipeDrag, snapWidgets]);
 
   const handleSwipeEnd = useCallback((e: React.PointerEvent) => {
     // Clear long-press
@@ -2509,6 +2336,10 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     // ── Edit mode drag end ──
     const drag = editDragRef.current;
     if (drag && drag.pointerId === e.pointerId) {
+      if (e.type === "pointercancel") {
+        drag.active = false;
+        drag.targetPage = null;
+      }
       commitDrop();
       return;
     }
@@ -2548,7 +2379,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     swipeLayerRef.current?.classList.remove("phone-swipe-dragging");
     setSwipeDrag(0);
     if (targetPageIndex !== page) setCurrentPageIndex(targetPageIndex);
-  }, [editMode, getSwipePageWidth, pageCount, setSwipeDrag]);
+  }, [editMode, getSwipePageWidth, pageCount, setSwipeDrag, snapWidgets]);
 
   return (
     <>
@@ -2590,7 +2421,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                 "--safehouse-icon-radius": `${draftTheme.iconTextureRadius ?? 16}px`,
                 "--safehouse-icon-opacity": String((draftTheme.iconTextureOpacity ?? 100) / 100),
                 "--safehouse-icon-shadow": String((draftTheme.iconTextureShadow ?? 50) / 100),
-                "--safehouse-label-color": draftTheme.desktopLabelColor || "#ffffff",
+                "--safehouse-label-color": draftTheme.desktopLabelColor || "var(--c-home-label)",
                 "--safehouse-icon-tint": draftTheme.desktopIconTint || "",
                 ...(draftTheme.uiScale && draftTheme.uiScale !== 100 ? { zoom: `${draftTheme.uiScale}%` } : {}),
               } as React.CSSProperties}
@@ -2749,19 +2580,14 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                 onPointerUp={handleSwipeEnd}
                 onPointerCancel={handleSwipeEnd}
               >
-                {/* Edit mode Done button */}
                 {editMode && !activeApp && (
-                  <>
-                    <button type="button" className="edit-mode-edit" style={{ left: 16 }} onPointerDown={e => e.stopPropagation()} onClick={() => { setShowWidgetPicker(true); setShowDesktopCustomizer(false); }}>
-                      添加
-                    </button>
-                    <button type="button" className="edit-mode-edit" style={{ left: "50%", transform: "translateX(-50%)" }} onPointerDown={e => e.stopPropagation()} onClick={() => { setShowDesktopCustomizer(true); setShowWidgetPicker(false); }}>
-                      装扮
-                    </button>
-                    <button type="button" className="edit-mode-done" onClick={exitEditMode}>
-                      完成
-                    </button>
-                  </>
+                  <div className="desktop-edit-bar" onPointerDown={e => e.stopPropagation()}>
+                    <button type="button" onClick={() => exitEditMode(false)}>取消</button>
+                    <button type="button" onClick={() => { setShowWidgetPicker(true); setShowDesktopCustomizer(false); }}>添加</button>
+                    <button type="button" onClick={() => { setShowDesktopCustomizer(true); setShowWidgetPicker(false); }}>装扮</button>
+                    <button type="button" aria-pressed={snapWidgets} onClick={() => setSnapWidgets(v => !v)}>吸附</button>
+                    <button type="button" onClick={() => exitEditMode()}>完成</button>
+                  </div>
                 )}
 
                 {/* 桌面常驻挂载：App 打开时只 display:none 隐藏，不卸载。
@@ -2785,19 +2611,9 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                             key={pageKey}
                             ref={(el) => {
                               gridRefs.current[pageKey] = el;
-                              if (pageIndex === 0) iconGridRef.current = el;
                             }}
-                            className={`icon-grid icon-grid-explicit icon-grid-${pageKey}`}
+                            className={`icon-grid icon-grid-${pageKey}`}
                             aria-label={pageIndex === 0 ? TEXT.ariaDesktopIcons : undefined}
-                            style={
-                              slotIconWidth || slotIconHeight || slotRowStep
-                                ? ({
-                                  ...(slotIconWidth ? { "--slot-icon-width": `${slotIconWidth}px` } : {}),
-                                  ...(slotIconHeight ? { "--slot-icon-height": `${slotIconHeight}px` } : {}),
-                                  ...(slotRowStep ? { "--slot-row-step": `${slotRowStep}px` } : {})
-                                } as CSSProperties)
-                                : undefined
-                            }
                           >
                             {/* Render widgets for this page */}
                             {pageWidgets.map((widget) => {
@@ -2813,46 +2629,22 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                                     setWidgetContextTarget({ widget, anchor: { x: e.clientX, y: e.clientY } });
                                   }}
                                 >
-                                  <WidgetRenderer widget={widget} onConfigChange={handleWidgetConfigChange} />
-                                  {editMode && !wDragging && (
-                                    <button
-                                      type="button"
-                                      className="widget-delete-btn"
-                                      style={{
-                                        gridRow: widget.row,
-                                        gridColumn: `${widget.col + WIDGET_SIZE_CELLS[widget.size][1] - 1}`,
-                                      }}
-                                      onPointerDown={(e) => e.stopPropagation()}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleWidgetsChange(widgetsRef.current.filter((w) => w.id !== widget.id));
-                                      }}
-                                      aria-label="删除组件"
-                                    >
-                                      ×
-                                    </button>
-                                  )}
+                                  <WidgetFrame widget={widget} widgets={widgets} icons={pageIcons}
+                                    editing={editMode && !wDragging} snap={snapWidgets} onChange={handleWidgetsChange}>
+                                    <WidgetRenderer widget={widget} onConfigChange={handleWidgetConfigChange} />
+                                  </WidgetFrame>
                                 </div>
                               );
                             })}
 
                             {/* Drop target indicator */}
                             {editMode && dropTarget && dropTarget.page === pageKey && (() => {
-                              if (dragItem?.type === "widget") {
-                                const w = widgets.find((ww) => ww.id === dragItem.id);
-                                if (!w) return null;
-                                const [wr, wc] = WIDGET_SIZE_CELLS[w.size];
+                              if (dropTarget.widget) {
                                 return (
-                                  <div
-                                    className={`drop-indicator widget-${w.size}`}
-                                    style={{
-                                      gridRow: `${dropTarget.row} / span ${wr}`,
-                                      gridColumn: `${dropTarget.col} / span ${wc}`,
-                                      justifySelf: "start",
-                                      alignSelf: "start",
-                                      marginLeft: "var(--slot-icon-offset-x)",
-                                    }}
-                                  />
+                                  <div className="widget-drop" style={frameStyle(widgetRect(dropTarget.widget))}
+                                    data-blocked={dropTarget.note === "与组件重叠"}>
+                                    {dropTarget.note && <span>{dropTarget.note}</span>}
+                                  </div>
                                 );
                               }
                               return (
@@ -3068,24 +2860,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                           key={entry.type}
                           className={`wm-cat-item ${sizeClass}`}
                           role="button"
-                          onClick={() => {
-                            const page = currentPage;
-                            const pageKey = currentPageKey;
-                            const currentWidgets = widgetsRef.current;
-                            const grid = buildOccupancyGrid(layoutRef.current[pageKey] ?? [], currentWidgets, page);
-                            let placed = false;
-                            for (let r = 1; r <= GRID_ROWS && !placed; r++) {
-                              for (let c = 1; c <= GRID_COLS && !placed; c++) {
-                                if (canPlaceWidget(grid, entry.size, r, c)) {
-                                  const next = placeWidget(currentWidgets, { type: entry.type, size: entry.size, page, row: r, col: c });
-                                  handleWidgetsChange(next);
-                                  placed = true;
-                                }
-                              }
-                            }
-                            if (!placed) setNotice("当前页面没有足够空间");
-                            setShowWidgetPicker(false);
-                          }}
+                          onClick={() => addWidget(entry)}
                         >
                           <WidgetRenderer widget={dummyWidget} preview />
                           <span className="wm-cat-name">{entry.name}</span>
@@ -3096,7 +2871,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                     {widgetPickerTab === "freestyle" && mergedCatalog.filter(e => e.track === "freestyle").map(entry => {
                       const sizeClass = `wm-cat-size-${entry.size}`;
                       const dummyWidget: WidgetInstance = { id: `pick-${entry.type}`, type: entry.type, size: entry.size, page: 1, row: 1, col: 1 };
-                      const isDIY = entry.type.startsWith("diy-");
                       return (
                         <div
                           key={entry.type}
@@ -3107,24 +2881,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                           <div
                             role="button"
                             className="w-full h-full flex flex-col items-center gap-2"
-                            onClick={() => {
-                            const page = currentPage;
-                            const pageKey = currentPageKey;
-                            const currentWidgets = widgetsRef.current;
-                            const grid = buildOccupancyGrid(layoutRef.current[pageKey] ?? [], currentWidgets, page);
-                            let placed = false;
-                            for (let r = 1; r <= GRID_ROWS && !placed; r++) {
-                              for (let c = 1; c <= GRID_COLS && !placed; c++) {
-                                if (canPlaceWidget(grid, entry.size, r, c)) {
-                                  const next = placeWidget(currentWidgets, { type: entry.type, size: entry.size, page, row: r, col: c });
-                                  handleWidgetsChange(next);
-                                  placed = true;
-                                }
-                              }
-                            }
-                            if (!placed) setNotice("当前页面没有足够空间");
-                            setShowWidgetPicker(false);
-                          }}
+                            onClick={() => addWidget(entry)}
                         >
                           <WidgetRenderer widget={dummyWidget} preview />
                           <span className="wm-cat-name" style={{ color: "var(--c-home-pink)" }}>{entry.name}</span>
@@ -3240,7 +2997,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                   onClose={() => setWidgetContextTarget(null)}
                   onEditContent={(w) => setEditingCodeWidget(w)}
                   onChangeStyle={() => setShowWidgetPicker(true)}
-                  onEditHomeScreen={() => setEditMode(true)}
+                  onEditHomeScreen={() => beginEditing()}
                 />
               ) : null}
 
