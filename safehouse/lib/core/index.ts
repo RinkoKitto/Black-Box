@@ -1,4 +1,5 @@
 export * from "./app-chat-context";
+export * from "./app-navigation";
 export * from "./app-registry";
 export * from "./builtin-apps";
 export * from "./event-bus";

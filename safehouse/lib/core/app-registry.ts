@@ -1,13 +1,26 @@
 // lib/core/app-registry.ts
-// Pluggable desktop app registry so adding/removing a feature requires
-// deleting its folder + 1 manifest line instead of editing desktop-shell.tsx.
+// Pluggable desktop app registry (`defineApp` + `registerApp`) so adding or removing
+// a feature requires only its own folder + 1 registration call instead of editing desktop-shell.tsx.
 
 import type { ComponentType } from "react";
 import type { IconId } from "@/lib/desktop-config";
+import type { AppNavigationParams } from "./app-navigation";
+import {
+  registerAppChatContext,
+  unregisterAppChatContext,
+  type AppChatContextProvider,
+} from "./app-chat-context";
+import {
+  registerToolHandler,
+  unregisterFeatureTools,
+  type RegisteredToolEntry,
+} from "./tool-registry";
 
 export interface SafehouseAppHostProps {
   onClose: () => void;
   onNotice?: (message: string | null) => void;
+  /** Optional target params passed via `openApp(appId, params)` (e.g. `{ date, eventId }`). */
+  navigationParams?: AppNavigationParams;
 }
 
 export interface SafehouseAppManifest {
@@ -15,10 +28,19 @@ export interface SafehouseAppManifest {
   id: IconId;
   /** Human-readable display label */
   label: string;
+  /** Optional CSS tone color */
+  tone?: string;
   /** Lazy or eager React component rendered inside DesktopShell's AppChunkBoundary */
   Component: ComponentType<SafehouseAppHostProps>;
   /** Optional async storage hydration executed during desktop startup */
   hydrate?: () => Promise<unknown>;
+}
+
+export interface SafehouseAppDefinition extends SafehouseAppManifest {
+  /** Optional read-only Chat Context provider (Chat reads, never mutates App state). */
+  chatContext?: Omit<AppChatContextProvider, "appId" | "label"> & { label?: string };
+  /** Optional AI tools owned by this App, registered into the unified ToolRegistry. */
+  tools?: Array<Omit<RegisteredToolEntry, "ownerFeature">>;
 }
 
 const registry = new Map<string, SafehouseAppManifest>();
@@ -29,6 +51,64 @@ export function registerApp(manifest: SafehouseAppManifest): void {
 
 export function unregisterApp(id: string): void {
   registry.delete(id);
+}
+
+/**
+ * Define a self-contained Safehouse App module with its 3 separated capabilities:
+ * 1. Navigation / UI (`Component`, `hydrate`)
+ * 2. Read-Only Chat Context (`chatContext`)
+ * 3. AI Tools (`tools`)
+ *
+ * Returns `{ register, unregister }` so adding or removing the App is a single call.
+ */
+export function defineApp(definition: SafehouseAppDefinition): {
+  id: IconId;
+  register: () => void;
+  unregister: () => void;
+} {
+  let active = false;
+  return {
+    id: definition.id,
+    register: () => {
+      if (active) return;
+      active = true;
+      registerApp({
+        id: definition.id,
+        label: definition.label,
+        tone: definition.tone,
+        Component: definition.Component,
+        hydrate: definition.hydrate,
+      });
+      if (definition.chatContext) {
+        registerAppChatContext({
+          appId: definition.id,
+          label: definition.chatContext.label ?? definition.label,
+          priority: definition.chatContext.priority,
+          getSnapshot: definition.chatContext.getSnapshot,
+        });
+      }
+      if (definition.tools) {
+        for (const tool of definition.tools) {
+          registerToolHandler({
+            ...tool,
+            ownerFeature: definition.id,
+          });
+        }
+      }
+    },
+    unregister: () => {
+      if (!active) return;
+      active = false;
+      unregisterFullApp(definition.id);
+    },
+  };
+}
+
+/** Remove an App's UI manifest, read-only Chat Context, and registered AI tools in one step. */
+export function unregisterFullApp(id: string): void {
+  registry.delete(id);
+  unregisterAppChatContext(id);
+  unregisterFeatureTools(id);
 }
 
 export function getRegisteredApp(id: string | null | undefined): SafehouseAppManifest | undefined {

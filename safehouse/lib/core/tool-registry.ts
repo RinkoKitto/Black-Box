@@ -10,10 +10,20 @@ export interface RegisteredToolCall {
 
 export type MemoryWriteScope = "main" | "isolated" | "readonly";
 
+/**
+ * Declares the side-effect level of a registered AI tool.
+ * - "read": pure query, safe to replay on network retry
+ * - "write": mutates local/remote state, protected by replay idempotency
+ * - "delete": destructive mutation, protected by replay idempotency
+ */
+export type ToolEffectKind = "read" | "write" | "delete";
+
 export interface RegisteredToolContext {
   characterId: string;
   sessionId?: string;
   isGroup?: boolean;
+  /** Per-turn request identifier used for replay / idempotency protection. */
+  requestId?: string;
   /** Explicit memory write authorization: only "main" (without isIsolatedBranch) may write mainline memory. */
   memoryWriteScope?: MemoryWriteScope;
   /** Hard isolation flag: when true (e.g. IF-line), tools must NOT write to mainline memory. */
@@ -51,6 +61,8 @@ export type ToolHandler = (
 export interface RegisteredToolEntry {
   name: string;
   ownerFeature: string;
+  /** Side-effect classification for safety & replay protection (defaults to "read"). */
+  effect?: ToolEffectKind;
   /** When true, automatically blocked inside isolated IF-line branches. */
   writesMainlineMemory?: boolean;
   handler: ToolHandler;

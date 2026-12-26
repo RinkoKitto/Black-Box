@@ -11,9 +11,14 @@ import { hydrateKvDb, kvGet, kvSet, kvRemove, kvKeysWithPrefix } from "@/lib/kv-
 import { deleteDatabase } from "@/lib/data-management/idb";
 import { hydrateSettingsDb } from "@/lib/settings-db";
 import {
+  closeApp as closeNavApp,
   ensureBuiltinAppsRegistered,
   getRegisteredApp,
   hydrateRegisteredApps,
+  openApp as navigateToApp,
+  subscribeNavigation,
+  syncNavigationState,
+  type AppNavigationParams,
 } from "@/lib/core";
 import {
     DOCK_DEFAULT,
@@ -294,7 +299,11 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   const [glassPaintPass, setGlassPaintPass] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [activeApp, setActiveApp] = useState<DesktopIconId | null>(null);
+  const [activeAppParams, setActiveAppParams] = useState<AppNavigationParams | undefined>(undefined);
   const activeAppRef = useRef<DesktopIconId | null>(null);
+  const handleCloseActiveApp = useCallback(() => {
+    void closeNavApp();
+  }, []);
   useEffect(() => {
     syncCloudLifecycle();
     return () => {
@@ -342,7 +351,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     void CapacitorApp.addListener("backButton", () => {
       const current = activeAppRef.current;
       if (current) {
-        setActiveApp(null);
+        void closeNavApp();
         return;
       }
       if (openFolderIdRef.current) {
@@ -365,7 +374,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     const onIframeMessage = (e: MessageEvent) => {
       if (e.data?.type === "OS_CMD") {
         if (e.data.action === "open_app" && typeof e.data.appId === "string") {
-          setActiveApp(e.data.appId as DesktopIconId);
+          void navigateToApp(e.data.appId as IconId, e.data.params && typeof e.data.params === "object" ? e.data.params : undefined);
         } else if (e.data.action === "show_notice" && typeof e.data.message === "string") {
           setNotice(e.data.message);
         }
@@ -1114,23 +1123,54 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     const builtinIconId = iconId as IconId;
     if (builtinIconId === "resources") setResourcesInitialPage("main");
     if (builtinIconId === "chat") setChatInitSessionId(null);
-    setActiveApp(builtinIconId);
+    void navigateToApp(builtinIconId);
   }
 
-  // Allow other components to switch apps via custom event
+  // Allow other components to switch apps via unified navigation API or legacy custom event
   const [chatInitSessionId, setChatInitSessionId] = useState<string | null>(null);
   const [activeChatSession, setActiveChatSession] = useState<ChatSession | null>(null);
+  useEffect(() => {
+    return subscribeNavigation((target) => {
+      if (!target) {
+        setActiveApp(null);
+        setActiveAppParams(undefined);
+        setActiveChatSession(null);
+        setChatInitSessionId(null);
+        return;
+      }
+      if (target.appId === "resources") {
+        const rp = target.params?.resourcePage;
+        setResourcesInitialPage(rp === "vn_assets" || rp === "memory" ? rp : "main");
+      }
+      if (target.appId === "chat") {
+        const sid = typeof target.params?.sessionId === "string" ? target.params.sessionId : null;
+        setChatInitSessionId(sid);
+      } else {
+        setChatInitSessionId(null);
+      }
+      setActiveApp(target.appId);
+      setActiveAppParams(target.params);
+    });
+  }, []);
+  useEffect(() => {
+    syncNavigationState(
+      activeApp && !isFolderIconId(activeApp)
+        ? { appId: activeApp as IconId, params: activeAppParams }
+        : null,
+    );
+  }, [activeApp, activeAppParams]);
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent).detail;
       if (detail?.appId) {
-        const nextAppId = String(detail.appId);
-        if (detail.appId === "resources") {
-          setResourcesInitialPage(detail.resourcePage === "vn_assets" || detail.resourcePage === "memory" ? detail.resourcePage : "main");
+        const nextAppId = String(detail.appId) as IconId;
+        const params: AppNavigationParams = {};
+        if (detail.resourcePage) params.resourcePage = detail.resourcePage;
+        if (detail.sessionId) params.sessionId = detail.sessionId;
+        if (detail.params && typeof detail.params === "object") {
+          Object.assign(params, detail.params);
         }
-        setActiveApp(nextAppId as DesktopIconId);
-        if (detail.sessionId) setChatInitSessionId(detail.sessionId);
-        else setChatInitSessionId(null);
+        void navigateToApp(nextAppId, Object.keys(params).length > 0 ? params : undefined);
       }
     };
     window.addEventListener("open-app", handler);
@@ -2684,7 +2724,13 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     const registeredApp = getRegisteredApp(activeApp);
     if (registeredApp) {
       const AppComponent = registeredApp.Component;
-      return <AppComponent onClose={() => setActiveApp(null)} onNotice={setNotice} />;
+      return (
+        <AppComponent
+          onClose={handleCloseActiveApp}
+          onNotice={setNotice}
+          navigationParams={activeAppParams}
+        />
+      );
     }
 
     return activeApp in ICONS
