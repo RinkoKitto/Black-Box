@@ -1,12 +1,19 @@
 import { forModel } from "@/lib/ai-history";
 // lib/cloud-sync.ts
 // Safehouse 前端与安全屋云端/盒子后台大脑（cloud/）的实时同步与推送桥梁：
-// - 将后台活动规则 + 启用角色人设与最近对话同步至云端/小盒子
+// - 同步后台角色规则、城市映射与互动概况，不发送聊天原文
 // - 通过 SSE (/events) 实时接收角色在任意随机时刻发出的主动消息，不攒着、保留真实发送时间
 // - 自动写入对应聊天窗口并触发浏览器/系统通知
 
 import { loadCharacters } from "./character-storage";
-import { createOrGetSession, hydrateChatStorage, loadChatMessages, persistCloudChatMessage } from "./chat-storage";
+import { getSystemTimeZone } from "./character-time";
+import { createOrGetSession, hydrateChatStorage, loadChatAppSettings, loadChatMessages, persistCloudChatMessage } from "./chat-storage";
+import { chatDb } from "./chat-db";
+import { autoTranslateMessages } from "./chat-auto-translate";
+import { getChatLanguagePrompt } from "./chat-language";
+import { loadChatSettings } from "@/features/chat-settings/store";
+import { worldSettings } from "@/features/chat-settings/world";
+import { emitAppEvent } from "./core/event-bus";
 import { determineBaseUrl } from "./api-helpers";
 import { loadApiConfigs } from "./settings-storage";
 import { httpFetch } from "./native-http";
@@ -39,8 +46,102 @@ type DeliveryResult = { delivered: boolean; ackable: boolean };
 let activeEventSource: EventSource | null = null;
 let activeEventKey = "";
 let connectionEpoch = 0;
-let autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
-let suppressAutoSyncUntil = 0;
+const worldTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const worldSyncs = new Map<string, Promise<void>>();
+type SyncStatus = { successAt?: number; error?: string; pending?: boolean; unavailable?: boolean };
+const statuses = createKvStore<Record<string, SyncStatus>>("safehouse-world-sync-v1", {});
+
+export function worldSyncStatus(id: string): SyncStatus {
+    if (!isCloudSyncActiveConfig().enabled) return { error: "云端同步未开启", unavailable: true };
+    if (!loadBgActivityConfig().characters.some(c => c.characterId === id)) return { error: "请先将当前角色加入后台活动", unavailable: true };
+    return statuses.load()[id] ?? {};
+}
+
+function recordSync(id: string, status: SyncStatus) {
+    const prev = statuses.load();
+    statuses.save({ ...prev, [id]: { successAt: prev[id]?.successAt, ...status } });
+    emitAppEvent("world-sync-status", { characterId: id });
+}
+
+function savedWorld(id: string, roleZone?: string) {
+    return worldSettings(loadChatSettings(id), roleZone, loadChatAppSettings().timeAware);
+}
+
+const upgrade = "云端未支持世界同步，请升级至 0.1.2 或更高版本";
+
+export function resetWorldStatus(id?: string) {
+    if (!id) statuses.save({});
+    else {
+        const state = statuses.load();
+        delete state[id];
+        statuses.save(state);
+    }
+}
+
+export async function pauseCloud(relayUrl: string, token: string, characterId?: string) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+        const response = await httpFetch(cleanBase(relayUrl) + "/sync/pause", {
+            method: "POST", signal: controller.signal,
+            headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+            body: JSON.stringify({ characterId }),
+        });
+        if (response.ok && (await response.json()).ok) return characterId
+            ? "云端已移除该角色" : "云端已停止主动消息和天气更新。恢复时请重新同步后台规则";
+        if (response.status === 404) return upgrade + "，旧端请手动停止后台活动";
+    } catch { /* The server may still be running. Never confirm an unacknowledged stop. */ }
+    finally { clearTimeout(timer); }
+    return "本机已关闭。未收到云端停用确认，请重试或在盒子上停止后台活动";
+}
+
+export function scheduleWorldSync(id: string, immediate = false) {
+    const { enabled, base, token } = isCloudSyncActiveConfig();
+    if (!id || !enabled || !loadBgActivityConfig().characters.some(c => c.characterId === id)) return;
+    clearTimeout(worldTimers.get(id));
+    recordSync(id, { pending: true });
+    const epoch = connectionEpoch;
+    worldTimers.set(id, setTimeout(() => {
+        worldTimers.delete(id);
+        // Keep writes ordered if another edit arrives before the previous response.
+        const task = (worldSyncs.get(id) ?? Promise.resolve()).then(async () => {
+            if (epoch !== connectionEpoch || !loadBgActivityConfig().characters.some(c => c.characterId === id)) return;
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 10000);
+            let status: SyncStatus;
+            try {
+                const world = savedWorld(id, loadCharacters().find(c => c.id === id)?.timeZone);
+                const response = await httpFetch(base + "/sync/world", {
+                    method: "POST", signal: controller.signal,
+                    headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+                    body: JSON.stringify({ characterId: id, world, languagePrompt: getChatLanguagePrompt(createOrGetSession(id).id) }),
+                });
+                if (response.status === 404) throw new Error(upgrade);
+                if (response.status === 409) throw new Error("请先在云端设置同步角色与后台规则");
+                if (!response.ok) throw new Error("同步失败 HTTP " + response.status);
+                const ack = await response.json();
+                if (!ack.ok || !ack.capabilities?.includes("world-v1")) throw new Error(upgrade);
+                status = { successAt: Date.now() };
+            } catch (error) {
+                status = { error: controller.signal.aborted ? "同步超时" : error instanceof Error ? error.message : "同步失败" };
+            } finally {
+                clearTimeout(timer);
+            }
+            if (epoch === connectionEpoch && !worldTimers.has(id) && worldSyncs.get(id) === task) recordSync(id, status);
+        }).finally(() => {
+            if (worldSyncs.get(id) === task) worldSyncs.delete(id);
+        });
+        worldSyncs.set(id, task);
+    }, immediate ? 0 : 750));
+}
+
+function retryWorldSync() {
+    const state = statuses.load();
+    for (const rule of loadBgActivityConfig().characters) {
+        const entry = state[rule.characterId];
+        if (entry?.pending || entry?.error) scheduleWorldSync(rule.characterId);
+    }
+}
 
 function cleanBase(url: string): string {
     return (url || "").trim().replace(/\/+$/, "");
@@ -62,10 +163,9 @@ function isCloudSyncActiveConfig(): { enabled: boolean; base: string; token: str
  */
 export function stopCloudRealtimeListener(): void {
     connectionEpoch += 1;
-    if (autoSyncTimer) {
-        clearTimeout(autoSyncTimer);
-        autoSyncTimer = null;
-    }
+    for (const timer of worldTimers.values()) clearTimeout(timer);
+    worldTimers.clear();
+    if (typeof window !== "undefined") window.removeEventListener?.("online", retryWorldSync);
     if (activeEventSource) {
         try {
             activeEventSource.close();
@@ -141,9 +241,16 @@ async function deliverCloudMessage(msg: CloudEmittedMessage): Promise<DeliveryRe
             // so cold-boot arrivals never race initial hydration.
             await hydrateChatStorage();
             const session = createOrGetSession(msg.characterId);
+            // Legacy relays may send sticker markup without a permitted local asset.
+            const content = msg.content.replace(/[\[【]\s*(?:表情包?|贴纸|貼紙|sticker|stamp|スタンプ|CHAT_EMOJI)\s*[:：][^\]】]*[\]】]/gi, "").trim();
+            if (!content) {
+                await chatDb.cloudDelivered.put({ id: msg.id, messageId: "cloud_" + msg.id, sessionId: session.id, deliveredAt: Date.now() });
+                recordDeliveredId(msg.id);
+                return { delivered: false, ackable: true };
+            }
             const persisted = await persistCloudChatMessage({
                 sessionId: session.id,
-                content: msg.content,
+                content,
                 createdAt: msg.createdAt,
                 cloudMessageId: msg.id,
             });
@@ -152,7 +259,7 @@ async function deliverCloudMessage(msg: CloudEmittedMessage): Promise<DeliveryRe
             recordDeliveredId(msg.id);
 
             if (persisted.inserted) {
-                suppressAutoSyncUntil = Date.now() + 2000;
+                if (persisted.message) autoTranslateMessages(session.id, [persisted.message]);
                 if (typeof window !== "undefined") {
                     window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId: session.id } }));
                 }
@@ -170,7 +277,7 @@ async function deliverCloudMessage(msg: CloudEmittedMessage): Promise<DeliveryRe
                 if (notifyCfg.browserNotifyEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
                     try {
                         new Notification(msg.characterName || "Safehouse", {
-                            body: msg.content,
+                            body: content,
                             tag: msg.id,
                         });
                     } catch { /* ignore notification errors */ }
@@ -209,14 +316,14 @@ async function deliverAndAckCloudMessages(
     return { deliveredCount, ackIds, ackOk };
 }
 
-export async function testCloudHealth(relayUrl?: string): Promise<{ ok: boolean; version?: string; error?: string }> {
+export async function testCloudHealth(relayUrl?: string): Promise<{ ok: boolean; version?: string; worldSupported?: boolean; error?: string }> {
     const base = cleanBase(relayUrl ?? loadNotifyCloudConfig().relayUrl);
     if (!base) return { ok: false, error: "请先填写云端/盒子地址（如 http://127.0.0.1:18765）" };
     try {
         const res = await httpFetch(`${base}/health`, { method: "GET" });
         if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
-        const data = (await res.json()) as { ok?: boolean; version?: string };
-        return { ok: Boolean(data.ok), version: data.version };
+        const data = await res.json();
+        return { ok: Boolean(data.ok), version: data.version, worldSupported: !!data.capabilities?.includes("world-v1") };
     } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -226,7 +333,7 @@ export async function syncStateToCloud(options?: {
     /** Only transmit model API key when explicitly syncing config (manual sync / trigger). */
     includeApiKey?: boolean;
     manual?: boolean;
-}): Promise<{ ok: boolean; charCount: number; error?: string }> {
+}): Promise<{ ok: boolean; charCount: number; error?: string; warning?: string }> {
     const notifyCfg = loadNotifyCloudConfig();
     const base = cleanBase(notifyCfg.relayUrl);
     if (!base) return { ok: false, charCount: 0, error: "请先填写云端/盒子服务地址" };
@@ -244,16 +351,19 @@ export async function syncStateToCloud(options?: {
     const charactersPayload = bgConfig.characters.map(rule => {
         const char = allChars.find(c => c.id === rule.characterId);
         const session = createOrGetSession(rule.characterId);
-        const recent = forModel(loadChatMessages(session.id, 15)).map(m => ({
-            role: m.role,
-            content: m.content,
-            createdAt: m.createdAt,
-        }));
+        const recent = forModel(loadChatMessages(session.id, 15)).filter(m => m.role === "user" || m.role === "assistant");
+        const users = recent.filter(m => m.role === "user").length;
         return {
-            ...rule,
+            characterId: rule.characterId, frequency: rule.frequency, realisticMode: rule.realisticMode,
+            restraint: rule.restraint, proactivityOffset: rule.proactivityOffset,
+            limitCountEnabled: rule.limitCountEnabled, maxProactiveCount: rule.maxProactiveCount,
             name: char?.name || rule.characterId,
             persona: char?.persona || "",
-            recentMessages: recent,
+            world: savedWorld(rule.characterId, char?.timeZone),
+            languagePrompt: getChatLanguagePrompt(session.id),
+            recentActivity: recent.length
+                ? `近期用户发言 ${users} 条，角色发言 ${recent.length - users} 条，最后一条来自${recent.at(-1)?.role === "user" ? "用户" : "角色"}。`
+                : "暂无近期互动",
         };
     });
 
@@ -276,18 +386,33 @@ export async function syncStateToCloud(options?: {
                 ...(notifyCfg.relayToken ? { Authorization: `Bearer ${notifyCfg.relayToken}` } : {}),
             },
             body: JSON.stringify({
-                bgConfig,
+                bgConfig: {
+                    deviceZone: getSystemTimeZone(),
+                    enabled: bgConfig.enabled, intervalValue: bgConfig.intervalValue, intervalUnit: bgConfig.intervalUnit,
+                    dndEnabled: bgConfig.dndEnabled, dndStart: bgConfig.dndStart, dndEnd: bgConfig.dndEnd,
+                },
                 api: apiPayload,
                 characters: charactersPayload,
             }),
         });
-        if (!res.ok) return { ok: false, charCount: 0, error: `同步失败 (HTTP ${res.status})` };
+        if (!res.ok) throw new Error(`同步失败 (HTTP ${res.status})`);
+        const ack = await res.json();
+        if (!ack.ok) throw new Error("云端未确认同步");
+        const warning = ack.capabilities?.includes("world-v1") ? undefined : upgrade;
+        if (cleanBase(loadNotifyCloudConfig().relayUrl) !== base) return { ok: false, charCount: 0, error: "云端地址已更改" };
+        for (const char of charactersPayload) {
+            recordSync(char.characterId, warning ? { error: warning } : { successAt: Date.now() });
+        }
         if (notifyCfg.syncEnabled) {
             startCloudRealtimeListener();
         }
-        return { ok: true, charCount: charactersPayload.length };
+        return { ok: true, charCount: charactersPayload.length, warning };
     } catch (err) {
-        return { ok: false, charCount: 0, error: err instanceof Error ? err.message : String(err) };
+        const error = err instanceof Error ? err.message : String(err);
+        if (cleanBase(loadNotifyCloudConfig().relayUrl) === base) {
+            for (const char of charactersPayload) recordSync(char.characterId, { error });
+        }
+        return { ok: false, charCount: 0, error };
     }
 }
 
@@ -392,6 +517,8 @@ export function startCloudRealtimeListener(): void {
     const es = new EventSource(`${state.base}/events${qs}`);
     activeEventSource = es;
     activeEventKey = key;
+    window.addEventListener?.("online", retryWorldSync);
+    es.addEventListener("open", retryWorldSync);
 
     const target: CloudAckTarget = { base: state.base, token: state.token };
     es.addEventListener("message", (evt: MessageEvent) => {

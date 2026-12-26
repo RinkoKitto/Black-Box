@@ -1,6 +1,6 @@
 # Safehouse Cloud · 安全屋后台大脑
 
-纯 Python 3.11+ 标准库 + SQLite（零第三方依赖），可运行于：
+Python 3.11+ 标准库、SQLite 和 IANA 时区数据。Linux 镜像已安装系统时区库，Windows 等缺少系统时区库的环境请先运行 `python -m pip install tzdata`。世界同步、升级及回滚见[操作说明](../docs/safehouse-world.md)。支持以下环境：
 - Windows / Mac 本地电脑
 - H618 HAOS 24 小时小盒子
 - Hugging Face Spaces（自带 `Dockerfile`）

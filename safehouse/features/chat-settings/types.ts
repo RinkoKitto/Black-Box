@@ -72,6 +72,13 @@ export type MoodSystemConfig = {
     archive: MoodEntry[];
 };
 
+export type WorldCity = {
+    label: string;
+    zone: string;
+    lat: number;
+    lon: number;
+};
+
 export type WeatherSnapshot = {
     city: string;
     resolvedName: string;
@@ -217,6 +224,8 @@ export type SafehouseChatSettingsData = {
     charVirtualPlace: string;
     charRealCity: string;
     weatherOnlyNoTimezone: boolean;
+    userCity?: WorldCity;
+    charCity?: WorldCity;
     userWeather?: WeatherSnapshot;
     charWeather?: WeatherSnapshot;
 

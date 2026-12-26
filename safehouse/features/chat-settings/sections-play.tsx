@@ -170,46 +170,7 @@ export function TranslationSection({ data, onChange }: PlaySectionProps) {
     );
 }
 
-export function WorldSection({ data, onChange }: PlaySectionProps) {
-    return (
-        <>
-            <div className="px-4 py-3 flex items-center justify-between">
-                <span className="text-[13.5px] font-medium text-slate-800">时间模式</span>
-                <select value={data.timeMode} onChange={(e) => onChange({ timeMode: e.target.value as SafehouseChatSettingsData["timeMode"] })} className="text-[12.5px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
-                    <option value="real">真实时间</option>
-                    <option value="custom">自定义时间</option>
-                    <option value="off">关闭时间感知</option>
-                </select>
-            </div>
-            {data.timeMode === "custom" && (
-                <div className="px-4 py-2.5 bg-slate-50/70">
-                    <input type="text" value={data.customTimeText} onChange={(e) => onChange({ customTimeText: e.target.value })} placeholder="例如：2026年冬夜 23:40" className="w-full text-[12.5px] bg-white border border-slate-200 rounded-lg px-2.5 py-1.5" />
-                </div>
-            )}
-            <SettingSwitchRow label="异地模式（免费天气映射）" desc="填入真实城市后，下一批接入 Open-Meteo 实时天气" badge="接口已就绪" checked={data.longDistanceEnabled} onChange={(v) => onChange({ longDistanceEnabled: v })} />
-            {data.longDistanceEnabled && (
-                <div className="px-4 py-3 grid grid-cols-2 gap-2 bg-slate-50/70">
-                    <div>
-                        <label className="text-[11px] text-slate-500">你的虚拟位置</label>
-                        <input type="text" value={data.userVirtualPlace} onChange={(e) => onChange({ userVirtualPlace: e.target.value })} placeholder="例如：安全屋" className="w-full mt-0.5 text-[12.5px] bg-white border border-slate-200 rounded-lg px-2.5 py-1.5" />
-                    </div>
-                    <div>
-                        <label className="text-[11px] text-slate-500">映射真实城市</label>
-                        <input type="text" value={data.userRealCity} onChange={(e) => onChange({ userRealCity: e.target.value })} placeholder="例如：上海" className="w-full mt-0.5 text-[12.5px] bg-white border border-slate-200 rounded-lg px-2.5 py-1.5" />
-                    </div>
-                    <div>
-                        <label className="text-[11px] text-slate-500">TA 的虚拟位置</label>
-                        <input type="text" value={data.charVirtualPlace} onChange={(e) => onChange({ charVirtualPlace: e.target.value })} placeholder="例如：基地" className="w-full mt-0.5 text-[12.5px] bg-white border border-slate-200 rounded-lg px-2.5 py-1.5" />
-                    </div>
-                    <div>
-                        <label className="text-[11px] text-slate-500">TA 映射真实城市</label>
-                        <input type="text" value={data.charRealCity} onChange={(e) => onChange({ charRealCity: e.target.value })} placeholder="例如：Manchester" className="w-full mt-0.5 text-[12.5px] bg-white border border-slate-200 rounded-lg px-2.5 py-1.5" />
-                    </div>
-                </div>
-            )}
-        </>
-    );
-}
+export { WorldSection } from "./world-section";
 
 export function VoiceSection({ data, onChange, uiState, onUpdateUiState }: PlaySectionProps) {
     const [bookmarkName, setBookmarkName] = useState("");

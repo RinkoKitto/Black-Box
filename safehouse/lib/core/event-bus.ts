@@ -17,6 +17,7 @@ export interface SafehouseEventMap {
   "memory-updated": { characterId?: string };
   "sticker-vision-error": { sessionId: string; message: string };
   "chat-settings-updated": { characterId: string };
+  "world-sync-status": { characterId: string };
   "message-actions-updated": { sessionId: string; systemMessage?: unknown };
   "chat-token-usage": {
     sessionId?: string;

@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import json
 import random
+import re
 import threading
 import time
 import urllib.error
@@ -11,12 +12,13 @@ import urllib.request
 from typing import Any, Callable
 
 from .store import CloudStore
+from .world import WeatherCache, world_prompt, zone
 
 TZ_SHANGHAI = timezone(timedelta(hours=8))
 
 DECISION_SYSTEM_PROMPT = (
-    "你正在扮演指定角色。现在是后台自主活动巡检时刻，请结合你的人设、当前时间、距离上次对话过去的时间、"
-    "最近对话上下文以及主动度设定，自主判断你此刻是否真的想主动给用户发消息。\n"
+    "你正在扮演指定角色。请结合人设、提供的环境与近期互动信息以及主动度设定，判断是否想主动给用户发消息。"
+    "不要猜测未提供的时间、天气或聊天内容。仅发送文字，不要输出表情包指令。\n"
     "规则：\n"
     "1. 如果你觉得此刻没必要打扰、刚聊完不久、或按人设你现在不会主动找对方，请返回 {\"send\": false, \"messages\": []}。\n"
     "2. 如果你想主动发消息，请用角色自然口吻返回 1 到 3 条简短真实的消息，不要像机器人报时。\n"
@@ -146,6 +148,7 @@ class HeartbeatEngine:
         self.on_new_message = on_new_message
         self.llm_caller = llm_caller
         self.push_webhook_url = push_webhook_url
+        self.weather = WeatherCache()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -179,7 +182,9 @@ class HeartbeatEngine:
             return []
 
         cur_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
-        now_dt = now_shanghai(cur_ms)
+        # Legacy payloads used Shanghai. Mapped cities and fixed time never control DND.
+        now_dt = (datetime.fromtimestamp(cur_ms / 1000, tz=zone(bg["deviceZone"]))
+                  if bg.get("deviceZone") else now_shanghai(cur_ms))
         today = now_dt.strftime("%Y-%m-%d")
 
         if not force and is_in_dnd(
@@ -233,13 +238,16 @@ class HeartbeatEngine:
                 str(char.get("frequency") or "medium"),
             )
 
-            recent_lines = "\n".join(
+            world = char.get("world")
+            context = world_prompt(world, cur_ms, self.weather) if world else f"当前时间：{now_dt:%Y-%m-%d %H:%M}"
+            recent_lines = char.get("recentActivity") or "\n".join(
                 f"{'用户' if m.get('role') == 'user' else char_name}：{m.get('content', '')}"
                 for m in (char.get("recentMessages") or [])[-12:]
             ) or "（暂无最近对话）"
 
             user_prompt = (
-                f"当前时间：{now_dt.strftime('%Y-%m-%d %H:%M')}（星期{['一','二','三','四','五','六','日'][now_dt.weekday()]}）\n"
+                f"{context}\n"
+                f"{char.get('languagePrompt', '')}\n"
                 f"角色名：{char_name}\n"
                 f"角色人设：\n{char.get('persona', '')}\n\n"
                 f"后台偏好：真人模式={'开启' if char.get('realisticMode', True) else '关闭'}，"
@@ -256,7 +264,21 @@ class HeartbeatEngine:
 
             should_send = bool(decision.get("send"))
             raw_msgs = decision.get("messages") if isinstance(decision.get("messages"), list) else []
-            clean_msgs = [str(m).strip() for m in raw_msgs if str(m).strip()][:3]
+            clean_msgs = []
+            for message in raw_msgs:
+                if not isinstance(message, str):
+                    continue
+                text = re.sub(r"[\[【]\s*(?:表情包?|贴纸|貼紙|sticker|stamp|スタンプ|CHAT_EMOJI)\s*[:：][^\]】]*[\]】]", "", message, flags=re.I).strip()
+                if text:
+                    clean_msgs.append(text)
+                if len(clean_msgs) == 3:
+                    break
+
+            # A user may have disabled or changed a world while the weather/model was in flight.
+            current = self.store.load_state() or {}
+            latest = next((c for c in current.get("characters", []) if c.get("characterId") == char_id), None)
+            if not latest or latest.get("world") != world or (not force and not current.get("bgConfig", {}).get("enabled")):
+                continue
 
             if not should_send or not clean_msgs:
                 self.store.upsert_schedule(char_id, next_wake, daily_date=today, daily_count=daily_count)

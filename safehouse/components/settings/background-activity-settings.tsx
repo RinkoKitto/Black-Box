@@ -5,6 +5,8 @@ import { Activity, Clock, Moon, MessageCircle, Plus, X, Zap } from "lucide-react
 import { Toggle } from "@/components/ui/form";
 import { loadCharacters } from "@/lib/character-storage";
 import { loadApiConfigs } from "@/lib/settings-storage";
+import { loadNotifyCloudConfig } from "@/lib/cloud-config";
+import { pauseCloud, resetWorldStatus } from "@/lib/cloud-sync";
 import {
     BG_ACTIVITY_STORAGE_KEY,
     loadBgActivityConfig,
@@ -26,6 +28,12 @@ export function BackgroundActivitySettings({ onNotice }: { onNotice?: (msg: stri
     const allApis = loadApiConfigs();
 
     const save = (next: BgActivityConfig, msg?: string) => {
+        const cloud = loadNotifyCloudConfig();
+        const removed = cfg.characters.find(c => !next.characters.some(rule => rule.characterId === c.characterId));
+        if (cloud.syncEnabled && cloud.relayUrl && (removed || (cfg.enabled && !next.enabled))) {
+            resetWorldStatus(removed?.characterId);
+            void pauseCloud(cloud.relayUrl, cloud.relayToken, removed?.characterId).then(note => onNotice?.(note));
+        }
         setCfg(next);
         saveBgActivityConfig(next);
         if (msg) onNotice?.(msg);

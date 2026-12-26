@@ -4,6 +4,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { chatLanguageSettings } from "@/lib/chat-language";
+import { scheduleWorldSync } from "@/lib/cloud-sync";
 import { stickerPreset } from "@/features/stickers/settings";
 import { StickerManager } from "@/components/chat/sticker-manager";
 import { ChevronLeft, Search, X, Download, Upload, Trash2, Sparkles, User, Users } from "lucide-react";
@@ -129,7 +130,7 @@ const SECTION_METAS: Record<ChatSettingsSectionId, SectionMeta> = {
         id: "world",
         title: "世界与感知 (World)",
         keywords: "时间 异地 天气 城市 映射",
-        getSubtitle: (d) => (d.longDistanceEnabled ? "异地天气映射已开启" : "真实时间"),
+        getSubtitle: (d) => [d.timeMode === "off" ? "时间关闭" : d.timeMode === "custom" ? "固定时间" : "真实时间", d.longDistanceEnabled && "异地"].filter(Boolean).join(" · "),
         getQuickToggle: (d) => d.longDistanceEnabled,
         setQuickToggle: (_, v) => ({ longDistanceEnabled: v }),
     },
@@ -253,10 +254,15 @@ export function SafehouseChatSettings({
 
     const updateData = (patch: Partial<SafehouseChatSettingsData>) => {
         const next = { ...data, ...patch };
+        // Pre-mapping presets only contain city strings. Never inherit the previous city's coordinates.
+        if ("userRealCity" in patch && !("userCity" in patch)) delete next.userCity;
+        if ("charRealCity" in patch && !("charCity" in patch)) delete next.charCity;
         setData(next);
         if (characterId) {
             // 关系已统一由档案墙存储，聊天设置 store 内不再重复留存旧字段
             saveChatSettings(characterId, { ...next, userPerceivedRelation: "", charPerceivedRelation: "" });
+            if (Object.keys(patch).some(key => /^(timeMode|customTimeText|longDistanceEnabled|weatherOnlyNoTimezone|outputLanguage|secondLanguage|(user|char)(VirtualPlace|RealCity|City))$/.test(key)))
+                scheduleWorldSync(characterId);
         }
 
         if (session.isGroup) saveChatSettings(`group:${session.id}`, next);
@@ -438,7 +444,7 @@ export function SafehouseChatSettings({
             case "stickers": return <StickersSection {...playProps} sessionId={session.id} openManager={() => setShowStickerManager(true)} />;
             case "listen": return <ListenSection {...playProps} />;
             case "translation": return <TranslationSection {...playProps} />;
-            case "world": return <WorldSection {...playProps} />;
+            case "world": return <WorldSection {...playProps} characterId={characterId} roleZone={character?.timeZone} />;
             case "voice": return <VoiceSection {...playProps} />;
             case "phonePeek": return <PhonePeekSection {...playProps} />;
             case "mascot": return <MascotSection {...playProps} />;

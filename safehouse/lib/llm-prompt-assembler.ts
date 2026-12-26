@@ -289,6 +289,7 @@ function resolveTimeAware(value?: boolean): boolean {
 }
 
 function applyTimeContextToMacroEngine(engine: MacroEngine, timeContext: CharacterTimeContext): void {
+    engine.promptClock = timeContext.promptClock;
     engine.timeContext = timeContext.timeContext;
     engine.systemTimeZone = timeContext.systemTimeZone;
     engine.characterTime = timeContext.characterTime;

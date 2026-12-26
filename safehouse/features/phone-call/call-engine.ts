@@ -5,7 +5,9 @@ import { forModel } from "@/lib/ai-history";
 import type { Character } from "@/lib/character-types";
 import type { ApiConfig } from "@/lib/settings-types";
 import { loadApiConfigs, loadBindingConfig, resolveBinding, resolveUserIdentity } from "@/lib/settings-storage";
-import { loadChatMessages } from "@/lib/chat-storage";
+import { loadChatAppSettings, loadChatMessages } from "@/lib/chat-storage";
+import { chatWorld } from "@/features/chat-settings/world";
+import { getChatLanguagePrompt } from "@/lib/chat-language";
 import { buildChatCompletionsUrl, buildRequestHeaders, determineBaseUrl, extractLLMContent, simpleLLMCall } from "@/lib/api-helpers";
 import { httpFetch } from "@/lib/native-http";
 import { resolveVoiceConfig, synthesizeSpeech } from "@/lib/tts-service";
@@ -60,6 +62,7 @@ function buildCallSystemPrompt(params: {
     const userIdentity = resolveUserIdentity(character.id);
     const userName = settings.userNickname.trim() || userIdentity?.name || "用户";
     const rel = getUserCharRelationPair(character.id, userIdentity?.id);
+    const world = chatWorld(character, loadChatAppSettings().timeAware);
 
     const recentMsgs = forModel(loadChatMessages(sessionId, 10))
         .filter((m) => (m.role === "user" || m.role === "assistant") && m.content.trim())
@@ -78,6 +81,9 @@ function buildCallSystemPrompt(params: {
         (rel.userToChar || rel.charToUser)
             ? `【你们的关系】对方视你为「${rel.userToChar || "未定"}」，你视对方为「${rel.charToUser || rel.userToChar || "未定"}」。`
             : "",
+        world.time.timeContext,
+        world.places,
+        getChatLanguagePrompt(sessionId),
         moodLines ? `【你此刻的心境】${moodLines}` : "",
         recentMsgs.length > 0
             ? `【最近的文字聊天（含通话期间）】\n${recentMsgs

@@ -95,7 +95,7 @@ import { ensureRosterRelationsBridgeRegistered } from "@/lib/roster-relations-st
 import { buildCalendarScheduleMarker, clockForCalendarOwner, getCurrentCalendarScheduleForPrompt } from "./calendar-storage";
 import { formatPresenceForPrompt, resolveCharacterPresence } from "./presence-engine";
 
-import { buildCharacterTimeContext } from "./character-time";
+import { chatWorld } from "@/features/chat-settings/world";
 import { buildTurnGapNote, getPromptTimestampOptionsForTimeContext, resolvePromptTimeAware } from "./prompt-time";
 import { buildDailyWorldMarker } from "./daily-world-storage";
 import { kvGet, kvSet, kvRemove, registerKvMigration } from "./kv-db";
@@ -1691,7 +1691,8 @@ export async function buildChatPromptMessages(
     } = collapseRepeatedAssistantMessages(historyForPrompt);
 
     const now = new Date();
-    const promptTimeContext = buildCharacterTimeContext(character.timeZone, now);
+    const world = chatWorld(character, resolvePromptTimeAware(loadChatAppSettings().timeAware), now);
+    const promptTimeContext = world.time;
     const promptTimestampOptions = getPromptTimestampOptionsForTimeContext(promptTimeContext);
     const memConfig = loadMemoryConfig();
     const isOfflineMode = options?.appTags?.includes("offline") === true;
@@ -1703,6 +1704,7 @@ export async function buildChatPromptMessages(
     const usesNativeActions = Boolean(toolsEnabled && nativeToolProtocolForConfig(config));
     const { recentBlocks, truncatedHistory, wbActivationContext, unifiedRecentItems } = prepareShortTermContext(character.id, resolvedAppId, {
         history: promptHistorySource,
+        timeAware: world.real,
         includeDirectChatEntries: isOfflineMode,
         includeNativeToolHistory: usesNativeActions,
         excludeOfflineSessionId: options?.excludeOfflineSessionId,
@@ -1744,16 +1746,16 @@ export async function buildChatPromptMessages(
     const longTermMemories = memResults ? formatLongTermMemories(memResults) : "";
     const coreMemories = coreResults ? formatCoreMemories(coreResults) : "";
     const scheduleClock = clockForCalendarOwner("character", character.id, now);
-    const dailyWorld = buildDailyWorldMarker(
+    const dailyWorld = world.real && !world.remote && buildDailyWorldMarker(
         character.id,
         scheduleClock.dateIso,
         (id) => chars.find(c => c.id === id)?.name ?? id,
     );
-    const scheduleSummary = [
+    const scheduleSummary = !world.real ? "" : [
         buildCalendarScheduleMarker("character", character.id, scheduleClock.weekStartIso),
         dailyWorld,
     ].filter(Boolean).join("\n");
-    const currentSchedule = getCurrentCalendarScheduleForPrompt("character", character.id, now);
+    const currentSchedule = world.real ? getCurrentCalendarScheduleForPrompt("character", character.id, now) : "";
     const customAppRichMediaDirectives = "";
     const toolsPrompt = toolsEnabled && !usesNativeActions ? formatToolsForPrompt(enabledTools) : "";
     const languageSettings = chatLanguageSettings(session);
@@ -1803,7 +1805,7 @@ export async function buildChatPromptMessages(
         timeContext: promptTimeContext,
         promptTimestampOptions,
         enableVision: config.enableImageRecognition,
-        timeAware: loadChatAppSettings().timeAware,
+        timeAware: world.real,
         tools: toolsPrompt,
         customAppRichMediaDirectives,
         chatBilingualInstruction,
@@ -1848,14 +1850,17 @@ export async function buildChatPromptMessages(
     // 自动经由 prompt-pipeline 注入，chat-engine 不再直接导入任何具体 App。
     // 时间锚点：尾部压一条高显著度"现在"。隔夜续聊时模型容易把"昨晚晚安"当"今天"——
     // 历史里的逐条时间戳不够醒目，末位注入让它在生成时把注意力锚在当前时刻。
-    if (resolvePromptTimeAware(loadChatAppSettings().timeAware)) {
+    if (world.places) llmMessages.push({ role: "system", content: world.places });
+    if (promptTimeContext.timeContext) {
         llmMessages.push({ role: "system", content: `[${promptTimeContext.timeContext}]` });
+    }
+    if (world.real) {
         // 当前日程同样挪到尾部：它随时间变，留在格式手册里会打断前缀缓存
         if (currentSchedule.trim() && currentSchedule.trim() !== "无") {
             llmMessages.push({ role: "system", content: `当前正在进行的日程：${currentSchedule.trim()}` });
         }
         // 当前位置：与"查找"地图 App 同步——用户在地图上看到的钉点必须和角色自述一致
-        if (!session.isGroup) {
+        if (!session.isGroup && !world.remote) {
             const presence = resolveCharacterPresence(character.id, now);
             if (presence) {
                 llmMessages.push({ role: "system", content: `当前位置：${formatPresenceForPrompt(presence)}` });
