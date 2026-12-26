@@ -32,17 +32,7 @@ export function ScenarioSection({ data, onChange }: PlaySectionProps) {
     return (
         <>
             <SettingSwitchRow label="文件附件" checked={data.fileAttachments} onChange={(v) => onChange({ fileAttachments: v })} />
-            <SettingSwitchRow label="线上模式动作描写" desc="允许网聊时使用 *动作* 与内心戏" checked={data.onlineActionDesc} onChange={(v) => onChange({ onlineActionDesc: v })} />
-            <SettingSwitchRow label="NPC / 角色联动" checked={data.npcLinkageEnabled} onChange={(v) => onChange({ npcLinkageEnabled: v })} />
-            {data.npcLinkageEnabled && (
-                <div className="px-4 py-3 flex items-center justify-between gap-2 bg-slate-50/70">
-                    <span className="text-[13px] font-medium text-slate-700">NPC 消息模式</span>
-                    <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5 text-[12px]">
-                        <button type="button" onClick={() => onChange({ npcMessageMode: "merge" })} className={`px-2.5 py-1 rounded-md ${data.npcMessageMode === "merge" ? "bg-white text-slate-900 shadow-sm font-medium" : "text-slate-500"}`}>合并</button>
-                        <button type="button" onClick={() => onChange({ npcMessageMode: "independent" })} className={`px-2.5 py-1 rounded-md ${data.npcMessageMode === "independent" ? "bg-white text-slate-900 shadow-sm font-medium" : "text-slate-500"}`}>独立</button>
-                    </div>
-                </div>
-            )}
+            <SettingSwitchRow label="线上模式动作描写" desc="开启后，动作与内心戏会以低透明度小底框贴在气泡上下方" checked={data.onlineActionDesc} onChange={(v) => onChange({ onlineActionDesc: v })} />
             <SettingSwitchRow label="线下面对面模式" desc="自动线下邀请入口（后续线下模块接入）" badge="入口" checked={data.autoOfflineInvite} onChange={(v) => onChange({ autoOfflineInvite: v })} />
             <SettingSwitchRow label="延迟自动回复" desc="发完消息后在设定分钟区间内随机自己回" checked={data.delayedAutoReply} onChange={(v) => onChange({ delayedAutoReply: v })} />
             {data.delayedAutoReply && (
@@ -54,24 +44,31 @@ export function ScenarioSection({ data, onChange }: PlaySectionProps) {
                     <span>分钟内</span>
                 </div>
             )}
-            <SettingSwitchRow label="角色发名片" checked={data.charSendContactCard} onChange={(v) => onChange({ charSendContactCard: v })} />
-            <SettingSwitchRow label="角色潜台词" desc="气泡下方小眼睛偷看言下之意" checked={data.charSubtext} onChange={(v) => onChange({ charSubtext: v })} />
+            <SettingSwitchRow label="角色发名片" desc="问角色要某人联系方式时可发送名片并一键建档为专属 NPC" checked={data.charSendContactCard} onChange={(v) => onChange({ charSendContactCard: v })} />
             <SettingSwitchRow label="关键词特效" desc="烟花/爱心雨/炸弹与自定义特效入口" checked={data.keywordEffectsEnabled} onChange={(v) => onChange({ keywordEffectsEnabled: v })} />
-            <SettingSwitchRow label="启用拍一拍动作" desc="双击头像触发，支持 {user}、{char}" checked={data.pokeEnabled} onChange={(v) => onChange({ pokeEnabled: v })} />
+            <SettingSwitchRow label="启用拍一拍动作" desc="双击头像触发动作（自动使用备注名/群名片），支持 {char}" checked={data.pokeEnabled} onChange={(v) => onChange({ pokeEnabled: v })} />
             {data.pokeEnabled && (
-                <div className="px-4 py-3 space-y-2 bg-slate-50/70">
-                    {data.pokeUserTemplates.map((tpl, idx) => (
-                        <div key={idx} className="flex items-center justify-between gap-2 bg-white border border-slate-200/80 rounded-lg px-2.5 py-1.5 text-[12.5px]">
-                            <span className="truncate">{tpl}</span>
-                            <button type="button" onClick={() => onChange({ pokeUserTemplates: data.pokeUserTemplates.filter((_, i) => i !== idx) })} className="text-slate-300 hover:text-rose-500">
-                                <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                <div className="bg-slate-50/70 divide-y divide-slate-200/60">
+                    <div className="px-4 py-3 space-y-2">
+                        {data.pokeUserTemplates.map((tpl, idx) => (
+                            <div key={idx} className="flex items-center justify-between gap-2 bg-white border border-slate-200/80 rounded-lg px-2.5 py-1.5 text-[12.5px]">
+                                <span className="truncate">{tpl}</span>
+                                <button type="button" onClick={() => onChange({ pokeUserTemplates: data.pokeUserTemplates.filter((_, i) => i !== idx) })} className="text-slate-300 hover:text-rose-500">
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                            </div>
+                        ))}
+                        <div className="flex gap-1.5">
+                            <input type="text" value={newPoke} onChange={(e) => setNewPoke(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addPoke()} placeholder="例如：拍了拍{char}的脑袋" className="flex-1 text-[12.5px] bg-white border border-slate-200 rounded-lg px-2.5 py-1.5" />
+                            <button type="button" onClick={addPoke} className="px-3 py-1.5 rounded-lg bg-[#576b95] text-white text-[12px]">添加</button>
                         </div>
-                    ))}
-                    <div className="flex gap-1.5">
-                        <input type="text" value={newPoke} onChange={(e) => setNewPoke(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addPoke()} placeholder="例如：拍了拍{char}的脑袋" className="flex-1 text-[12.5px] bg-white border border-slate-200 rounded-lg px-2.5 py-1.5" />
-                        <button type="button" onClick={addPoke} className="px-3 py-1.5 rounded-lg bg-[#576b95] text-white text-[12px]">添加</button>
                     </div>
+                    <SettingSwitchRow
+                        label="角色动作由 AI 即兴生成"
+                        desc="开启后，角色对你做动作时 AI 会根据当下剧情即兴产出（任意肢体动作）"
+                        checked={data.pokeAiImprov}
+                        onChange={(v) => onChange({ pokeAiImprov: v })}
+                    />
                 </div>
             )}
         </>

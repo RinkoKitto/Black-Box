@@ -12,6 +12,7 @@ export type CallHistoryRecord = {
     durationSec: number;
     endedBy: "user" | "ai" | "declined";
     turns: CallTurn[];
+    summary?: string;
     createdAt: string;
 };
 
@@ -33,6 +34,25 @@ export function appendCallHistory(record: Omit<CallHistoryRecord, "id" | "create
     };
     callHistoryStore.update((list) => [full, ...list].slice(0, MAX_RECORDS));
     return full;
+}
+
+export function getCallHistoryById(id: string): CallHistoryRecord | null {
+    if (!id) return null;
+    const hit = loadCallHistory().find((r) => r.id === id);
+    return hit ?? null;
+}
+
+export function updateCallHistorySummary(id: string, summary: string): CallHistoryRecord | null {
+    if (!id) return null;
+    let updated: CallHistoryRecord | null = null;
+    callHistoryStore.update((list) =>
+        list.map((r) => {
+            if (r.id !== id) return r;
+            updated = { ...r, summary };
+            return updated;
+        }),
+    );
+    return updated;
 }
 
 export function deleteCallHistoryRecord(id: string): CallHistoryRecord[] {

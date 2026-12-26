@@ -145,6 +145,14 @@ export function useChatProjection(
             }
             if (part.mediaType === "poke") {
                 const pokeSender = (part.mediaData?.pokeSender === "我" ? charN : part.mediaData?.pokeSender) || charN;
+                const pokeAction = part.mediaData?.pokeAction?.trim();
+                if (pokeAction) {
+                    return [{
+                        content: `${pokeSender}${pokeAction}`,
+                        mediaType: "poke" as const,
+                        mediaData: { pokeSender, pokeAction },
+                    }];
+                }
                 const pokeTarget = part.mediaData?.pokeTarget || userN;
                 return [{
                     content: `${pokeSender} 拍了拍 ${pokeTarget}`,

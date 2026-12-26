@@ -242,15 +242,16 @@ export function createReplyWriter({
                 // Poke: keep it as a poke media message so UI renders it as a system notice.
                 if (part.mediaType === "poke") {
                     const pokeSender = (part.mediaData?.pokeSender === "我" ? r.characterName : part.mediaData?.pokeSender) || r.characterName;
+                    const pokeAction = part.mediaData?.pokeAction?.trim();
                     const pokeTarget = part.mediaData?.pokeTarget || "某人";
                     if (!isFirst) await abortableDelay(800, guard?.signal);
                     throwIfGenerationStopped(guard);
                     isFirst = false;
                     const msg = pushChatMessage({
                         sessionId: session.id, role: "assistant",
-                        content: `${pokeSender} 拍了拍 ${pokeTarget}`,
+                        content: pokeAction ? `${pokeSender}${pokeAction}` : `${pokeSender} 拍了拍 ${pokeTarget}`,
                         mediaType: "poke",
-                        mediaData: { pokeSender, pokeTarget },
+                        mediaData: pokeAction ? { pokeSender, pokeAction } : { pokeSender, pokeTarget },
                         responseBatchId,
                         rawResponseText: r.responseText,
                         responseRoundId,
@@ -465,6 +466,15 @@ export function createReplyWriter({
             // Poke: keep mediaType so UI renders it as a system notice, while preserving response order.
             if (p.mediaType === "poke") {
                 const pokeSender = (p.mediaData?.pokeSender === "我" ? charN : p.mediaData?.pokeSender) || charN;
+                const pokeAction = p.mediaData?.pokeAction?.trim();
+                if (pokeAction) {
+                    pushFilteredPart({
+                        content: `${pokeSender}${pokeAction}`,
+                        mediaType: "poke",
+                        mediaData: { pokeSender, pokeAction },
+                    });
+                    continue;
+                }
                 const pokeTarget = p.mediaData?.pokeTarget || userN;
                 pushFilteredPart({
                     content: `${pokeSender} 拍了拍 ${pokeTarget}`,

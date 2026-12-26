@@ -87,7 +87,7 @@ import { collectAppChatMacros } from "./core/app-chat-context";
 import { emitAppEvent } from "@/lib/core/event-bus";
 import { ensureChatSettingsBridgeRegistered, estimateMessagesTokens, extractAndApplyNicknameTag } from "@/features/chat-settings/chat-settings-bridge";
 import { processMoodAfterReply } from "@/features/chat-settings/mood-engine";
-import { ensureMessageActionsBridgeRegistered, extractAndApplyAiFavoriteTag } from "@/features/message-actions/store";
+import { ensureMessageActionsBridgeRegistered, extractAndApplyAiFavoriteTag, extractAndApplyAiReactionTag } from "@/features/message-actions/store";
 import { ensureRosterRelationsBridgeRegistered } from "@/lib/roster-relations-store";
 import { buildCalendarScheduleMarker, clockForCalendarOwner, getCurrentCalendarScheduleForPrompt } from "./calendar-storage";
 import { formatPresenceForPrompt, resolveCharacterPresence } from "./presence-engine";
@@ -2086,17 +2086,8 @@ async function generateNativeChatCompletion(
             parts.push({ text: afterActionStrip });
         }
 
-        const loaderCalls = result.toolCalls
-            .map(call => ({ call, loader: nativeBundle.loaderMap.get(call.name) }))
-            .filter((item): item is { call: LlmToolCall; loader: { sourceKey: string; label: string } } => Boolean(item.loader));
         const realNativeCalls = result.toolCalls.filter(call => !nativeBundle.loaderMap.has(call.name));
         const textCalls = realNativeCalls.map((call) => nativeChatToolCallToTextCall(call, nativeBundle));
-        const displayedActionNames = [
-            ...loaderCalls.map(item => `展开「${item.loader.label}」动作说明`),
-            ...realNativeCalls.map(call => nativeBundle.displayNameMap.get(call.name) || nativeBundle.nameMap.get(call.name) || call.name),
-        ];
-        const actorName = character.name;
-        callbacks?.onToolNotice?.(`${actorName}正在${displayedActionNames.join("、")}...`);
 
         let realResults: Awaited<ReturnType<typeof executeToolCalls>> = [];
         try {
@@ -2174,12 +2165,6 @@ async function generateNativeChatCompletion(
             persistNativeExpandedToolSourceIds(session.id, expandedSourceIds);
             nativeBundle = buildNativeChatTools(enabledTools, expandedSourceIds, nativeToolBuildOptions);
         }
-
-        const notices = outcomes.map(item => (
-            item.result.userNotice || (item.result.success ? `✓ ${item.result.name} 执行成功` : `✗ ${item.result.name}: ${item.result.error}`)
-        )).filter(Boolean).join("；");
-        throwIfAborted(options?.signal);
-        if (notices) callbacks?.onToolNotice?.(notices);
 
         throwIfAborted(options?.signal);
         requestMessages.push({
@@ -2356,9 +2341,6 @@ async function generateChatCompletionCore(
         if (toolFetches.length > 0) {
             for (const fetch of toolFetches) {
                 throwIfAborted(options?.signal);
-                const actorName = fetch.actor || character.name;
-                const toolNotice = `${actorName}正在获取「${fetch.name}」指令...`;
-                callbacks?.onToolNotice?.(toolNotice);
 
                 const tool = findEnabledToolForSchema(fetch.name, options?.appId ?? "chat", {
                     characterName: character.name,
@@ -2385,10 +2367,6 @@ async function generateChatCompletionCore(
 
         // Handle [执行动作:xxx({...})] — execute calls
         if (toolCalls.length > 0) {
-            const actorName = toolCalls[0]?.actor || character.name;
-            const toolNotice = `${actorName}正在${toolCalls.map(t => t.name).join("、")}...`;
-            callbacks?.onToolNotice?.(toolNotice);
-
             let results: Awaited<ReturnType<typeof executeToolCalls>>;
             try {
                 results = await executeToolCalls(toolCalls, {
@@ -2401,8 +2379,6 @@ async function generateChatCompletionCore(
                     signal: options?.signal,
                 });
                 throwIfAborted(options?.signal);
-                const resultNotices = results.map(r => r.userNotice || (r.success ? `✓ ${r.name} 执行成功` : `✗ ${r.name}: ${r.error}`)).join("；");
-                callbacks?.onToolNotice?.(resultNotices);
             } catch (err) {
                 throwIfAborted(options?.signal);
                 const errMsg = `⚠️ 动作执行失败: ${err instanceof Error ? err.message : String(err)}`;
@@ -2589,7 +2565,8 @@ export async function previewPromptRequestSnapshot(
 function applyPrivateReplyTags(characterId: string, sessionId: string, name: string, text: string) {
     const renamed = extractAndApplyNicknameTag(characterId, sessionId, name, text);
     const cleaned = processMoodAfterReply(characterId, renamed);
-    return extractAndApplyAiFavoriteTag(characterId, sessionId, name, cleaned);
+    const favCleaned = extractAndApplyAiFavoriteTag(characterId, sessionId, name, cleaned);
+    return extractAndApplyAiReactionTag(sessionId, favCleaned);
 }
 
 function reportChatUsage(sessionId: string | undefined, messages: Array<{ content?: unknown }>,

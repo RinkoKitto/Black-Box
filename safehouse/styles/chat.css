@@ -744,40 +744,47 @@
 
 .chat-role-badge-admin { background: #4f9cf0; }
 
-/* ── Gift Card ── */
+/* ── Gift Card（统一 iOS 27 浅蓝毛玻璃风格）── */
 .chat-gift-card {
-  background: #ffffff;
-  border: none;
-  border-radius: 0;
-  overflow: visible;
-  box-shadow: 0 1px 4px rgba(0,0,0,0.025);
+  background: radial-gradient(circle at 88% 18%, rgba(59, 147, 247, 0.16) 0%, transparent 56%), rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(14px) saturate(165%);
+  -webkit-backdrop-filter: blur(14px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.92), 0 4px 14px rgba(30, 60, 110, 0.08);
   margin: 2px 0 4px;
 }
 
 .chat-gift-card-body {
-  background: #ffffff;
-  border-radius: 0;
-  overflow: visible;
+  background: transparent;
+  border-radius: 18px;
+  overflow: hidden;
 }
 
 .chat-gift-card-status {
-  color: var(--c-text-title);
-  background: rgba(0,0,0,0.055);
+  color: #3b82f6;
+  background: rgba(59, 147, 247, 0.12);
+  border-radius: 999px;
 }
 
 .chat-gift-card-divider {
-  background: color-mix(in srgb, var(--c-border) 82%, transparent);
+  background: rgba(15, 23, 42, 0.08);
 }
 
 .chat-gift-card-footer {
-  border-top: 1px solid color-mix(in srgb, var(--c-border) 82%, transparent);
+  border-top: 1px solid rgba(15, 23, 42, 0.08);
 }
 
 /* ── Text Photo Card ── */
 .chat-photo-card {
-  background: #ffffff;
-  border: none;
-  border-radius: 0;
+  background: radial-gradient(circle at 88% 20%, rgba(59, 147, 247, 0.14) 0%, transparent 56%), rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(14px) saturate(165%);
+  -webkit-backdrop-filter: blur(14px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.92), 0 4px 14px rgba(30, 60, 110, 0.08);
   overflow: visible;
   box-shadow: 0 1px 4px rgba(0,0,0,0.025);
   margin: 2px 0 4px;
@@ -2665,27 +2672,182 @@
 .im-chat-room .chat-bubble-role-assistant::after {
   content: "";
   position: absolute;
-  bottom: -3px;
-  width: 13px;
-  height: 13px;
+  bottom: -5px;
+  top: auto;
+  width: 15px;
+  height: 15px;
   background-repeat: no-repeat;
   background-size: contain;
   pointer-events: none;
+  z-index: 3;
+  display: none;
 }
 
-.im-chat-room .chat-bubble-role-user::after {
-  right: -3px;
+.im-chat-room .chat-bubble-role-user[data-tail="1"]:not(.chat-bubble-media):not(.chat-bubble-html-preview)::after {
+  display: block;
+  right: 6px;
+  left: auto;
+  transform-origin: bottom left;
+  transform: rotate(16deg);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'%3E%3Cpath d='M14.385 165.341h723.828s-102.718 111.789 136.16 498.070c199.609 111.789 29.591 144.852-58.757 137.075-97.893-15.633-301.441-20.846-861.266-208.137z' fill='%233b93f7'/%3E%3C/svg%3E");
 }
 
-.im-chat-room .chat-bubble-role-assistant::after {
-  left: -3px;
+.im-chat-room .chat-bubble-role-assistant[data-tail="1"]:not(.chat-bubble-media):not(.chat-bubble-html-preview)::after {
+  display: block;
+  left: 6px;
+  right: auto;
+  transform-origin: bottom right;
+  transform: rotate(-16deg);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'%3E%3Cg transform='translate(1024,0) scale(-1,1)'%3E%3Cpath d='M14.385 165.341h723.828s-102.718 111.789 136.16 498.070c199.609 111.789 29.591 144.852-58.757 137.075-97.893-15.633-301.441-20.846-861.266-208.137z' fill='%23e5e6eb'/%3E%3C/g%3E%3C/svg%3E");
 }
 
-/* 底部悬浮透明毛玻璃输入栏 */
+/* ── 浅蓝毛玻璃卡片（转账 / 红包 / 代付 / 位置 / 名片，统一 iOS 27 参考样式）── */
+.chat-transfer-card,
+.chat-red-packet-card,
+.chat-payment-request-card,
+.chat-location-card,
+.chat-contact-card {
+  background: radial-gradient(circle at 88% 22%, rgba(59, 147, 247, 0.16) 0%, transparent 56%), rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(14px) saturate(165%);
+  -webkit-backdrop-filter: blur(14px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  border-radius: 18px;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.92), 0 4px 14px rgba(30, 60, 110, 0.08);
+  color: #14181f;
+}
+
+.chat-location-card .chat-location-label,
+.chat-contact-card .chat-contact-card-footer {
+  background: transparent;
+}
+
+.im-card-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #56a8ff 0%, #2b82f6 100%);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 2px 5px rgba(43, 130, 246, 0.28);
+  flex-shrink: 0;
+}
+
+.im-card-status-btn {
+  width: 100%;
+  padding: 6px 0;
+  border-radius: 10px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.im-card-status-btn.is-pending {
+  background: linear-gradient(90deg, #4da1ff 0%, #2b86f6 100%);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(43, 134, 246, 0.22);
+}
+
+.im-card-status-btn.is-done {
+  background: rgba(59, 147, 247, 0.12);
+  color: #4a8ad4;
+}
+
+.im-card-status-btn.is-declined {
+  background: rgba(148, 163, 184, 0.16);
+  color: #64748b;
+}
+
+/* ── 引用回复：悬浮在主气泡上方的白色小胶囊 + 细弯折指向箭头（对齐 iOS 27 参考样式）── */
+.im-chat-room .chat-msg-content-wrap:has(.chat-quote-preview) {
+  margin-top: 34px;
+}
+
+.im-chat-room .chat-quote-preview {
+  position: absolute;
+  top: -34px;
+  height: 26px;
+  max-width: 210px;
+  width: max-content;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
+  color: #4b5563;
+  font-size: calc(12px * var(--app-text-scale, 1));
+  line-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.im-chat-room .chat-quote-preview-text {
+  display: block;
+  max-width: 184px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.im-chat-room .chat-bubble-role-assistant .chat-quote-preview {
+  left: 20px;
+  right: auto;
+}
+
+.im-chat-room .chat-bubble-role-assistant .chat-quote-preview::before {
+  content: "";
+  position: absolute;
+  left: -17px;
+  bottom: -10px;
+  width: 15px;
+  height: 24px;
+  background-repeat: no-repeat;
+  background-size: contain;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 24' fill='none'%3E%3Cpath d='M2 23V9Q2 4 7 4H14M11 1.2L14.2 4L11 6.8' stroke='%239ca3af' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+.im-chat-room .chat-bubble-role-user .chat-quote-preview {
+  right: 20px;
+  left: auto;
+}
+
+.im-chat-room .chat-bubble-role-user .chat-quote-preview::after {
+  content: "";
+  position: absolute;
+  right: -17px;
+  bottom: -10px;
+  width: 15px;
+  height: 24px;
+  background-repeat: no-repeat;
+  background-size: contain;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 24' fill='none'%3E%3Cg transform='translate(16,0) scale(-1,1)'%3E%3Cpath d='M2 23V9Q2 4 7 4H14M11 1.2L14.2 4L11 6.8' stroke='%239ca3af' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* ── 时间戳与系统提示：纯净无底色 ── */
+.im-chat-room .chat-sys-msg {
+  background: transparent;
+  box-shadow: none;
+  border: none;
+  color: #8e8e93;
+  font-size: calc(11px * var(--app-text-scale, 1));
+  padding: 2px 4px;
+}
+
+/* 底部悬浮透明输入栏（仅气泡本身有毛玻璃，外层绝不加矩形晕染） */
 .im-chat-room .chat-input-bar {
   background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-top: none;
   box-shadow: none;
   padding: 6px 12px calc(env(safe-area-inset-bottom, 0px) + 10px);
@@ -2820,24 +2982,59 @@
   color: rgba(255, 255, 255, 0.85);
 }
 
-.im-chat-room[data-has-bg-image] .chat-bubble-role-assistant {
-  background-color: rgba(33, 46, 52, 0.72);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.42);
+.im-chat-room[data-has-bg-image] .chat-bubble-role-assistant:not(.chat-bubble-media):not(.chat-bubble-html-preview) {
+  background-color: #212e34;
+  border: none;
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.48);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   color: #ffffff;
-  text-shadow: 0 0 1px rgba(255, 255, 255, 0.45), 0 0.5px 1.5px rgba(0, 0, 0, 0.32);
+  -webkit-text-fill-color: #ffffff;
+  text-shadow: 0 0 1px rgba(255, 255, 255, 0.65), 0 0.5px 1.5px rgba(0, 0, 0, 0.35);
+  opacity: 0.70;
+  filter: contrast(1.16) brightness(1.08);
 }
 
-.im-chat-room[data-has-bg-image] .chat-bubble-role-assistant::after {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'%3E%3Cg transform='translate(1024,0) scale(-1,1)'%3E%3Cpath d='M14.385 165.341h723.828s-102.718 111.789 136.16 498.070c199.609 111.789 29.591 144.852-58.757 137.075-97.893-15.633-301.441-20.846-861.266-208.137z' fill='rgba(33,46,52,0.72)'/%3E%3C/g%3E%3C/svg%3E");
+/* 有背景时与气泡本体同色实心叠加，再由整块气泡统一 opacity 合成：零接缝、零白线割裂 */
+.im-chat-room[data-has-bg-image] .chat-bubble-role-assistant[data-tail="1"]:not(.chat-bubble-media):not(.chat-bubble-html-preview)::after {
+  display: block;
+  left: 6px;
+  right: auto;
+  bottom: -5px;
+  top: auto;
+  width: 15px;
+  height: 15px;
+  transform-origin: bottom right;
+  transform: rotate(-16deg);
+  z-index: 3;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024' width='128' height='128'%3E%3Cg transform='translate(1024,0) scale(-1,1)'%3E%3Cpath d='M14.385 165.341h723.828s-102.718 111.789 136.16 498.070c199.609 111.789 29.591 144.852-58.757 137.075-97.893-15.633-301.441-20.846-861.266-208.137z' fill='%23212e34'/%3E%3Cpath d='M738.213 165.341s-102.718 111.789 136.16 498.070c199.609 111.789 29.591 144.852-58.757 137.075-97.893-15.633-301.441-20.846-861.266-208.137' fill='none' stroke='rgba(255,255,255,0.48)' stroke-width='36' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* 有背景时引用胶囊：与主气泡同款通透暗玻璃，透明度更低一点 */
+.im-chat-room[data-has-bg-image] .chat-quote-preview {
+  background: rgba(33, 46, 52, 0.30);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 0.6px solid rgba(255, 255, 255, 0.28);
+  box-shadow: none;
+  color: rgba(255, 255, 255, 0.88);
+  text-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.28);
+}
+
+.im-chat-room[data-has-bg-image] .chat-bubble-role-assistant .chat-quote-preview::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 24' fill='none'%3E%3Cpath d='M2 23V9Q2 4 7 4H14M11 1.2L14.2 4L11 6.8' stroke='rgba(255,255,255,0.62)' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+.im-chat-room[data-has-bg-image] .chat-bubble-role-user .chat-quote-preview::after {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 24' fill='none'%3E%3Cg transform='translate(16,0) scale(-1,1)'%3E%3Cpath d='M2 23V9Q2 4 7 4H14M11 1.2L14.2 4L11 6.8' stroke='rgba(255,255,255,0.62)' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/g%3E%3C/svg%3E");
 }
 
 .im-chat-room[data-has-bg-image] .chat-sys-msg {
-  background: rgba(15, 23, 42, 0.34);
-  color: rgba(255, 255, 255, 0.9);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.86);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 /* 重 Roll 紧贴消息下方的轻巧毛玻璃小胶囊 */
@@ -2906,19 +3103,62 @@
   background: rgba(15, 23, 42, 0.08);
 }
 
-/* 贴表情小徽章（紧贴消息气泡右下角，精致小白圆） */
+/* 贴表情小徽章（挂在气泡外层，100% 不透明实心小白圆：我发的消息在左上角，角色发的消息在右上角） */
 .chat-msg-content-wrap[data-has-reactions] {
-  margin-bottom: 10px;
+  margin-top: 10px;
 }
 
 .im-reaction-row {
   position: absolute;
-  right: -4px;
-  bottom: -10px;
+  top: -11px;
+  bottom: auto;
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  z-index: 8;
+  z-index: 10;
+}
+
+.chat-msg-content-wrap[data-role="user"] > .im-reaction-row {
+  left: -6px;
+  right: auto;
+}
+
+.chat-msg-content-wrap[data-role="assistant"] > .im-reaction-row {
+  right: -6px;
+  left: auto;
+}
+
+/* 线上模式动作描写：紧贴发送方气泡上/下方的更低透明度独立底框 */
+.im-action-strip {
+  max-width: 100%;
+  padding: 5px 11px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 0.6px solid rgba(15, 23, 42, 0.08);
+  color: #556070;
+  font-size: calc(12px * var(--app-text-scale, 1));
+  line-height: 1.45;
+  font-style: italic;
+  word-break: break-word;
+}
+
+.im-action-strip.is-before {
+  margin-bottom: 4px;
+}
+
+.im-action-strip.is-after {
+  margin-top: 4px;
+}
+
+.im-chat-room[data-has-bg-image] .im-action-strip {
+  background: rgba(33, 46, 52, 0.30);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 0.6px solid rgba(255, 255, 255, 0.24);
+  color: rgba(255, 255, 255, 0.84);
+  text-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.28);
 }
 
 .im-reaction-chip {

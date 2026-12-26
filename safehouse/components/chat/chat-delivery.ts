@@ -19,11 +19,12 @@ type DeliveryContext = {
     appendMessages: (message: ChatMessage) => void;
     showChatToast: (text: string) => void;
     triggerAIResponse: () => Promise<void>;
+    getPokeOptions?: () => { remarkTarget?: string; templates?: string[] };
 };
 
 export function createChatDelivery({
     session, character, userIdentity, isGenerating, quotingMessage, setQuotingMessage,
-    setPendingGenerate, appendMessages, showChatToast, triggerAIResponse,
+    setPendingGenerate, appendMessages, showChatToast, triggerAIResponse, getPokeOptions,
 }: DeliveryContext) {
     // 围观群/被禁言时用户不能发言
     const ensureGroupSpeakPermission = (): boolean => {
@@ -85,14 +86,24 @@ export function createChatDelivery({
         cancelFollowUp(session.id);
 
         if (mediaType === "poke") {
-            const pokeSender = userIdentity?.name || "你";
-            const pokeTarget = mediaData?.pokeTarget || character?.name || "对方";
+            const pokeOpts = getPokeOptions?.();
+            const remarkTarget = !session.isGroup && pokeOpts?.remarkTarget?.trim()
+                ? pokeOpts.remarkTarget.trim()
+                : (mediaData?.pokeTarget || character?.name || "对方");
+            const templates = pokeOpts?.templates?.filter((t) => t.trim()) || [];
+            const picked = templates.length > 0
+                ? templates[Math.floor(Math.random() * templates.length)]
+                : "拍了拍 {char}";
+            const rendered = picked
+                .replace(/\{user\}/g, "我")
+                .replace(/\{char\}/g, remarkTarget);
+            const finalText = rendered.startsWith("我") ? rendered : `我${rendered}`;
             const sysMsg = pushChatMessage({
                 sessionId: session.id,
                 role: "user",
-                content: `${pokeSender} 拍了拍 ${pokeTarget}`,
+                content: finalText,
                 mediaType: "poke",
-                mediaData: { pokeSender, pokeTarget },
+                mediaData: { pokeSender: "我", pokeTarget: remarkTarget },
             });
             publish(sysMsg);
             return true;

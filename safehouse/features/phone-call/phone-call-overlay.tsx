@@ -20,7 +20,12 @@ import type { Character } from "@/lib/character-types";
 import { createSTTSession, type STTSession } from "@/lib/stt-service";
 import { getCallPreferences, setCallSilenceMode } from "@/features/chat-settings";
 import { CallBudget } from "./call-budget";
-import { playCallSpeech, requestCallReply } from "./call-engine";
+import { playCallSpeech, requestCallReply, splitCallReplyBubbles } from "./call-engine";
+import {
+    clearActiveCallSnapshot,
+    saveActiveCallSnapshot,
+    type ActiveCallSnapshot,
+} from "./call-recovery-store";
 import {
     CALL_SILENCE_OPTIONS,
     formatCallDuration,
@@ -31,11 +36,27 @@ import {
     type CallTurn,
 } from "./types";
 
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return Promise.resolve(false);
+    return new Promise((resolve) => {
+        const timer = window.setTimeout(() => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve(true);
+        }, ms);
+        const onAbort = () => {
+            window.clearTimeout(timer);
+            resolve(false);
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
+    });
+}
+
 export type PhoneCallOverlayProps = {
     character: Character;
     sessionId: string;
     mode: CallMode;
     incoming?: boolean;
+    resumeSnapshot?: ActiveCallSnapshot;
     onEnded: (summary: {
         mode: CallMode;
         durationSec: number;
@@ -49,15 +70,20 @@ export function PhoneCallOverlay({
     sessionId,
     mode,
     incoming = false,
+    resumeSnapshot,
     onEnded,
 }: PhoneCallOverlayProps) {
     const initialSettings = getCallPreferences(character.id);
     const budget = useRef(new CallBudget());
 
-    const [phase, setPhase] = useState<CallPhase>(incoming ? "incoming" : "ringing");
-    const [durationSec, setDurationSec] = useState(0);
-    const [turns, setTurns] = useState<CallTurn[]>([]);
-    const [statusText, setStatusText] = useState(incoming ? "邀请你通话..." : "正在呼叫...");
+    const [phase, setPhase] = useState<CallPhase>(
+        resumeSnapshot ? "connected" : incoming ? "incoming" : "ringing",
+    );
+    const [durationSec, setDurationSec] = useState(resumeSnapshot?.durationSec ?? 0);
+    const [turns, setTurns] = useState<CallTurn[]>(resumeSnapshot?.turns ?? []);
+    const [statusText, setStatusText] = useState(
+        resumeSnapshot ? "已恢复通话" : incoming ? "邀请你通话..." : "正在呼叫...",
+    );
     const [isThinking, setIsThinking] = useState(false);
     const [isSpeaking, setIsSpeaking] = useState(false);
 
@@ -72,9 +98,11 @@ export function PhoneCallOverlay({
     const [showSilencePicker, setShowSilencePicker] = useState(false);
 
     const closedRef = useRef(false);
-    const turnsRef = useRef<CallTurn[]>([]);
-    const durationRef = useRef(0);
+    const phaseRef = useRef<CallPhase>(phase);
+    const turnsRef = useRef<CallTurn[]>(resumeSnapshot?.turns ?? []);
+    const durationRef = useRef(resumeSnapshot?.durationSec ?? 0);
     const abortRef = useRef<AbortController | null>(null);
+    const runSeqRef = useRef(0);
     const audioRef = useRef<HTMLAudioElement | null>(null);
     const sttRef = useRef<STTSession | null>(null);
     const silenceTimerRef = useRef<number | null>(null);
@@ -85,6 +113,23 @@ export function PhoneCallOverlay({
     const speakerMutedRef = useRef(speakerMuted);
     const silenceModeRef = useRef(silenceMode);
     const busyRef = useRef(false);
+
+    useEffect(() => {
+        phaseRef.current = phase;
+    }, [phase]);
+
+    const persistSnapshot = useCallback(() => {
+        if (closedRef.current || phaseRef.current !== "connected") return;
+        saveActiveCallSnapshot({
+            sessionId,
+            characterId: character.id,
+            characterName: character.name,
+            mode,
+            durationSec: durationRef.current,
+            turns: turnsRef.current,
+            updatedAt: new Date().toISOString(),
+        });
+    }, [character.id, character.name, mode, sessionId]);
 
     useEffect(() => {
         speakerMutedRef.current = speakerMuted;
@@ -131,6 +176,7 @@ export function PhoneCallOverlay({
             closedRef.current = true;
             setPhase("ended");
             stopAllHardware();
+            clearActiveCallSnapshot(sessionId);
             onEnded({
                 mode,
                 durationSec: durationRef.current,
@@ -138,17 +184,23 @@ export function PhoneCallOverlay({
                 endedBy,
             });
         },
-        [mode, onEnded, stopAllHardware],
+        [mode, onEnded, sessionId, stopAllHardware],
     );
 
-    // 卸载时兜底释放所有硬件与定时器
+    // 卸载时兜底释放所有硬件与定时器（非正常挂断时保留中断快照以便恢复）
     useEffect(() => {
         closedRef.current = false;
+        const onPageHide = () => persistSnapshot();
+        window.addEventListener("pagehide", onPageHide);
+        window.addEventListener("beforeunload", onPageHide);
         return () => {
+            window.removeEventListener("pagehide", onPageHide);
+            window.removeEventListener("beforeunload", onPageHide);
+            persistSnapshot();
             closedRef.current = true;
             stopAllHardware();
         };
-    }, [stopAllHardware]);
+    }, [persistSnapshot, stopAllHardware]);
 
     // 捕获一帧摄像头画面（视频通话且摄像头开启时）
     const captureVideoFrame = useCallback((): string | null => {
@@ -178,7 +230,22 @@ export function PhoneCallOverlay({
         };
         turnsRef.current = [...turnsRef.current, next];
         setTurns(turnsRef.current);
+        persistSnapshot();
         return next;
+    }, [persistSnapshot]);
+
+    const abortInFlightAssistant = useCallback(() => {
+        runSeqRef.current += 1;
+        abortRef.current?.abort();
+        abortRef.current = null;
+        if (audioRef.current) {
+            audioRef.current.pause();
+            audioRef.current.src = "";
+            audioRef.current = null;
+        }
+        busyRef.current = false;
+        setIsThinking(false);
+        setIsSpeaking(false);
     }, []);
 
     // 安排下一次沉默自动接话
@@ -186,8 +253,14 @@ export function PhoneCallOverlay({
 
     const runAssistantTurn = useCallback(
         async (trigger: "greeting" | "user" | "silence", silenceMinutes?: number) => {
-            if (closedRef.current || busyRef.current) return;
+            if (closedRef.current) return;
+            if (trigger === "user" && busyRef.current) {
+                abortInFlightAssistant();
+            } else if (busyRef.current) {
+                return;
+            }
             if (!budget.current.begin(trigger)) return;
+            const mySeq = ++runSeqRef.current;
             let succeeded = false;
             busyRef.current = true;
             clearSilenceTimer();
@@ -211,7 +284,7 @@ export function PhoneCallOverlay({
                     signal: controller.signal,
                 });
 
-                if (closedRef.current || controller.signal.aborted) return;
+                if (closedRef.current || controller.signal.aborted || mySeq !== runSeqRef.current) return;
 
                 if (res.error) {
                     setStatusText(res.error);
@@ -219,24 +292,34 @@ export function PhoneCallOverlay({
                 }
 
                 succeeded = Boolean(res.text || res.shouldHangup);
-                if (res.text) {
-                    appendTurn("assistant", res.text);
+                const bubbles = splitCallReplyBubbles(res.text);
+                if (bubbles.length > 0) {
                     setIsThinking(false);
                     setIsSpeaking(true);
                     setStatusText("对方正在说话...");
 
-                    await playCallSpeech({
-                        characterId: character.id,
-                        text: res.text,
-                        muted: speakerMutedRef.current,
-                        signal: controller.signal,
-                        onAudioCreated: (a) => {
-                            audioRef.current = a;
-                        },
-                    });
+                    for (let i = 0; i < bubbles.length; i += 1) {
+                        if (closedRef.current || controller.signal.aborted || mySeq !== runSeqRef.current) break;
+                        appendTurn("assistant", bubbles[i]);
+
+                        const spoke = await playCallSpeech({
+                            characterId: character.id,
+                            text: bubbles[i],
+                            muted: speakerMutedRef.current,
+                            signal: controller.signal,
+                            onAudioCreated: (a) => {
+                                audioRef.current = a;
+                            },
+                        });
+                        if (closedRef.current || controller.signal.aborted || mySeq !== runSeqRef.current) break;
+                        if (!spoke && i < bubbles.length - 1) {
+                            const ok = await abortableSleep(550, controller.signal);
+                            if (!ok) break;
+                        }
+                    }
                 }
 
-                if (closedRef.current || controller.signal.aborted) return;
+                if (closedRef.current || controller.signal.aborted || mySeq !== runSeqRef.current) return;
 
                 if (res.shouldHangup) {
                     setStatusText(`${character.name} 挂断了电话`);
@@ -247,18 +330,22 @@ export function PhoneCallOverlay({
                 setStatusText("通话中");
                 lastActivityRef.current = Date.now();
             } catch {
-                if (!closedRef.current) setStatusText("通话请求失败，请稍后再试");
+                if (!closedRef.current && mySeq === runSeqRef.current) {
+                    setStatusText("通话请求失败，请稍后再试");
+                }
             } finally {
-                budget.current.finish(succeeded);
-                busyRef.current = false;
-                setIsThinking(false);
-                setIsSpeaking(false);
-                if (!closedRef.current) {
-                    scheduleSilenceCheckRef.current();
+                if (mySeq === runSeqRef.current) {
+                    budget.current.finish(succeeded);
+                    busyRef.current = false;
+                    setIsThinking(false);
+                    setIsSpeaking(false);
+                    if (!closedRef.current) {
+                        scheduleSilenceCheckRef.current();
+                    }
                 }
             }
         },
-        [appendTurn, captureVideoFrame, character, clearSilenceTimer, finishCall, mode, sessionId],
+        [abortInFlightAssistant, appendTurn, captureVideoFrame, character, clearSilenceTimer, finishCall, mode, sessionId],
     );
 
     const scheduleSilenceCheck = useCallback(() => {
@@ -306,33 +393,62 @@ export function PhoneCallOverlay({
         return () => window.clearTimeout(timer);
     }, [phase, runAssistantTurn]);
 
-    // 通话计时器
+    // 通话计时器（每 5 秒同步一次中断恢复快照）
     useEffect(() => {
         if (phase !== "connected") return;
+        persistSnapshot();
+        scheduleSilenceCheck();
         const id = window.setInterval(() => {
             durationRef.current += 1;
             setDurationSec(durationRef.current);
+            if (durationRef.current % 5 === 0) persistSnapshot();
         }, 1000);
         return () => window.clearInterval(id);
-    }, [phase]);
+    }, [phase, persistSnapshot, scheduleSilenceCheck]);
 
-    // 用户说出一句话（来自 STT 或键盘兜底）
-    const submitUserUtterance = useCallback(
-        (raw: string) => {
+    // 仅追加用户发言气泡（不立即请求模型，支持像微信一样回车连发多条）
+    const appendUserBubble = useCallback(
+        (raw: string): boolean => {
             const text = raw.trim();
-            if (!text || closedRef.current || phase !== "connected") return;
-            // 若对方正在说话，打断播放
-            if (audioRef.current) {
+            if (!text || closedRef.current || phase !== "connected") return false;
+            if (busyRef.current) {
+                abortInFlightAssistant();
+            } else if (audioRef.current) {
                 audioRef.current.pause();
                 audioRef.current = null;
             }
             lastActivityRef.current = Date.now();
             clearSilenceTimer();
             appendTurn("user", text);
-            void runAssistantTurn("user");
+            setStatusText("点右侧小飞机让 TA 回应...");
+            return true;
         },
-        [appendTurn, clearSilenceTimer, phase, runAssistantTurn],
+        [abortInFlightAssistant, appendTurn, clearSilenceTimer, phase],
     );
+
+    // 用户说完一句语音（STT）立即发送并触发对方回应
+    const submitUserUtterance = useCallback(
+        (raw: string) => {
+            if (appendUserBubble(raw)) {
+                void runAssistantTurn("user");
+            }
+        },
+        [appendUserBubble, runAssistantTurn],
+    );
+
+    // 点击打字栏右侧小飞机：若输入框有字先上屏，再把连发的消息一起交给 TA 回应
+    const handleKeyboardSendReply = useCallback(() => {
+        if (phase !== "connected" || closedRef.current) return;
+        if (draftInput.trim()) {
+            const text = draftInput;
+            setDraftInput("");
+            appendUserBubble(text);
+        }
+        const hasUserTurn = turnsRef.current.some((t) => t.role === "user");
+        if (hasUserTurn) {
+            void runAssistantTurn("user");
+        }
+    }, [appendUserBubble, draftInput, phase, runAssistantTurn]);
 
     const toggleMic = () => {
         if (phase !== "connected") return;
@@ -420,7 +536,12 @@ export function PhoneCallOverlay({
     const currentSilenceOpt = CALL_SILENCE_OPTIONS.find((o) => o.value === silenceMode) || CALL_SILENCE_OPTIONS[6];
 
     return (
-        <div className="fixed inset-0 z-[120] flex flex-col bg-slate-950 text-white overflow-hidden select-none">
+        <div
+            className="absolute inset-0 z-[120] flex flex-col bg-slate-950 text-white overflow-hidden select-none"
+            onClick={() => {
+                if (showSilencePicker) setShowSilencePicker(false);
+            }}
+        >
             {/* 毛玻璃背景层 */}
             {character.avatar && (
                 <img
@@ -432,8 +553,11 @@ export function PhoneCallOverlay({
             )}
             <div className="absolute inset-0 bg-gradient-to-b from-slate-950/65 via-slate-900/55 to-slate-950/90 pointer-events-none" />
 
-            {/* 顶部状态栏 + 沉默接话快捷切换 */}
-            <div className="relative z-20 pt-14 px-5 pb-3 flex items-center justify-between">
+            {/* 复用手机壳统一安全区占位，避开顶部状态栏与灵动岛 */}
+            <div className="page-header-safe-area relative z-30 shrink-0" />
+
+            {/* 顶部控制行 + 沉默接话快捷切换 */}
+            <div className="relative z-30 px-5 pt-2 pb-3 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                     <span className="px-2.5 py-1 rounded-full bg-white/10 backdrop-blur-md text-[11px] text-white/85">
                         {mode === "video" ? "视频通话" : "语音通话"}
@@ -446,18 +570,18 @@ export function PhoneCallOverlay({
                 </div>
 
                 {phase === "connected" && (
-                    <div className="relative">
+                    <div className="relative" onClick={(e) => e.stopPropagation()}>
                         <button
                             type="button"
                             onClick={() => setShowSilencePicker((v) => !v)}
-                            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/12 hover:bg-white/20 backdrop-blur-md text-[11px] text-white/90"
+                            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/12 hover:bg-white/20 backdrop-blur-md text-[11px] text-white/90 cursor-pointer"
                             title="设置安静多久后由 TA 自然接话"
                         >
                             <Clock className="w-3.5 h-3.5" />
                             <span>安静接话: {currentSilenceOpt.shortLabel}</span>
                         </button>
                         {showSilencePicker && (
-                            <div className="absolute right-0 mt-1.5 w-40 rounded-2xl bg-slate-900/95 border border-white/15 shadow-2xl p-1.5 backdrop-blur-xl z-40">
+                            <div className="absolute right-0 mt-1.5 w-44 rounded-2xl bg-slate-900/95 border border-white/15 shadow-2xl p-1.5 backdrop-blur-xl z-50">
                                 {CALL_SILENCE_OPTIONS.map((opt) => (
                                     <button
                                         key={opt.value}
@@ -534,7 +658,7 @@ export function PhoneCallOverlay({
                 </div>
             </div>
 
-            {/* 键盘打字兜底栏 */}
+            {/* 键盘打字兜底栏（回车连发多条，点右侧小飞机让 TA 统一回应） */}
             {phase === "connected" && showKeyboard && (
                 <div className="relative z-20 px-4 pb-3">
                     <div className="flex items-center gap-2 bg-white/12 backdrop-blur-xl rounded-full px-3.5 py-1.5 border border-white/15">
@@ -543,26 +667,22 @@ export function PhoneCallOverlay({
                             value={draftInput}
                             onChange={(e) => setDraftInput(e.target.value)}
                             onKeyDown={(e) => {
-                                if (e.key === "Enter" && draftInput.trim()) {
+                                if (e.key === "Enter" && !e.nativeEvent.isComposing && draftInput.trim()) {
                                     e.preventDefault();
                                     const text = draftInput;
                                     setDraftInput("");
-                                    submitUserUtterance(text);
+                                    appendUserBubble(text);
                                 }
                             }}
-                            placeholder="打字和 TA 说（回车发送）..."
+                            placeholder="回车连发，点右侧小飞机让 TA 回应..."
                             className="flex-1 bg-transparent text-[13.5px] text-white placeholder:text-white/50 outline-none"
                         />
                         <button
                             type="button"
-                            onClick={() => {
-                                if (!draftInput.trim()) return;
-                                const text = draftInput;
-                                setDraftInput("");
-                                submitUserUtterance(text);
-                            }}
-                            className="w-8 h-8 rounded-full bg-white text-slate-900 flex items-center justify-center shrink-0"
-                            aria-label="发送"
+                            onClick={handleKeyboardSendReply}
+                            className="w-8 h-8 rounded-full bg-white text-slate-900 flex items-center justify-center shrink-0 cursor-pointer"
+                            aria-label="发送并让对方回应"
+                            title="发送并让对方回应（回车仅上屏可连发）"
                         >
                             <Send className="w-3.5 h-3.5" />
                         </button>

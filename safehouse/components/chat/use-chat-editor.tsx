@@ -146,6 +146,14 @@ export function useChatEditor({
                 const sender = (part.mediaData?.pokeSender === "我" ? senderNameOverride : part.mediaData?.pokeSender)
                     || senderNameOverride
                     || (character?.name || "对方");
+                if (part.mediaData?.pokeAction) {
+                    const action = part.mediaData.pokeAction.trim();
+                    return [{
+                        content: `${sender}${action}`,
+                        mediaType: "poke" as const,
+                        mediaData: { pokeSender: sender, pokeAction: action },
+                    }];
+                }
                 const target = part.mediaData?.pokeTarget || (userIdentity?.name || "你");
                 return [{
                     content: `${sender} 拍了拍 ${target}`,

@@ -15,6 +15,7 @@ export interface SafehouseEventMap {
   "moments-updated": void;
   "memory-updated": { characterId?: string };
   "chat-settings-updated": { characterId: string };
+  "message-actions-updated": { sessionId: string; systemMessage?: unknown };
   "chat-token-usage": {
     sessionId?: string;
     characterId?: string;

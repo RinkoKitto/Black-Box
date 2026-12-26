@@ -189,6 +189,25 @@ const TOOLBOX_TOOLS: RegisteredToolEntry[] = TOOLBOX_TOOL_META.map(({ name, effe
   },
 }));
 
+const MAX_GENERATED_FILE_BYTES = 512 * 1024;
+
+function resolveGeneratedFileMeta(filename: string, title: string, content: string): { name: string; mime: string } {
+  const looksHtml = /^\s*(<!doctype\s+html|<html[\s>])/i.test(content);
+  let name = (filename || title || (looksHtml ? "page.html" : "document.md")).trim();
+  name = name.replace(/[\\/:*?"<>|]+/g, "_").slice(0, 80) || (looksHtml ? "page.html" : "document.txt");
+  if (!/\.[a-z0-9]{1,8}$/i.test(name)) {
+    name += looksHtml ? ".html" : ".md";
+  }
+  const lower = name.toLowerCase();
+  if (lower.endsWith(".html") || lower.endsWith(".htm")) return { name, mime: "text/html;charset=utf-8" };
+  if (lower.endsWith(".md") || lower.endsWith(".markdown")) return { name, mime: "text/markdown;charset=utf-8" };
+  if (lower.endsWith(".json")) return { name, mime: "application/json;charset=utf-8" };
+  if (lower.endsWith(".css")) return { name, mime: "text/css;charset=utf-8" };
+  if (lower.endsWith(".js") || lower.endsWith(".ts")) return { name, mime: "text/javascript;charset=utf-8" };
+  if (lower.endsWith(".csv")) return { name, mime: "text/csv;charset=utf-8" };
+  return { name, mime: "text/plain;charset=utf-8" };
+}
+
 const SEND_FILE_TOOL: RegisteredToolEntry = {
   name: "发送文件",
   ownerFeature: "system",
@@ -207,11 +226,38 @@ const SEND_FILE_TOOL: RegisteredToolEntry = {
 
     const args = call.arguments ?? {};
     const rawUrl = typeof args.url === "string" ? args.url.trim() : "";
+    const rawContent = typeof args.content === "string" ? args.content : "";
+    const rawFilename = typeof args.filename === "string" ? args.filename.trim() : "";
     const fileType = typeof args.type === "string" ? args.type : "";
     const title = typeof args.title === "string" ? args.title.trim() : "";
 
+    // 分支 1：直接生成文档 / HTML / 文本文件
+    if (rawContent) {
+      const byteSize = new Blob([rawContent]).size;
+      if (byteSize > MAX_GENERATED_FILE_BYTES) {
+        return { name: call.name, success: false, error: "文件内容超过 512KB 上限", continueConversation: false };
+      }
+      const { name, mime } = resolveGeneratedFileMeta(rawFilename, title, rawContent);
+      const blob = new Blob([rawContent], { type: mime });
+      const storedUrl = await storeMediaBlob(blob, mime, "file");
+      const attachment: MediaAttachment = {
+        type: "file",
+        url: storedUrl,
+        title: name,
+      };
+      return {
+        name: call.name,
+        success: true,
+        data: `已生成并发送文件：${name}`,
+        continueConversation: true,
+        persistToHistory: false,
+        extra: { mediaAttachments: [attachment] },
+      };
+    }
+
+    // 分支 2：发送已有外部 URL 文件
     if (!rawUrl) {
-      return { name: call.name, success: false, error: "缺少文件 URL", continueConversation: false };
+      return { name: call.name, success: false, error: "请提供文件 content 或 url", continueConversation: false };
     }
 
     const validTypes = ["audio", "image", "video", "file"] as const;

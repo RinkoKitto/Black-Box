@@ -1,147 +1,273 @@
 "use client";
 
-// features/phone-call/call-history-modal.tsx — 通话记录查看面板
+// features/phone-call/call-history-modal.tsx — iOS 风格全屏「通话记录」页（P3）+ 内联跳转「通话详情」（P4）
 
 import { useState } from "react";
-import { ChevronDown, ChevronRight, Phone, Trash2, Video, X } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, MinusCircle, Phone, Video } from "lucide-react";
+import { PageShell } from "@/components/ui/page-shell";
+import { CallDetailView } from "./call-detail-view";
 import { deleteCallHistoryRecord, loadCallHistory, type CallHistoryRecord } from "./call-history-store";
-import { formatCallDuration } from "./types";
+import { loadActiveCallSnapshot, type ActiveCallSnapshot } from "./call-recovery-store";
+import { formatCallDuration, type CallMode } from "./types";
 
 type CallHistoryModalProps = {
     characterId: string;
     characterName: string;
+    characterAvatar?: string;
+    sessionId?: string;
+    userName?: string;
+    initialRecordId?: string;
     onClose: () => void;
-    onStartCall?: (mode: "voice" | "video") => void;
+    onStartCall?: (mode: CallMode) => void;
+    onResumeInterrupted?: (snapshot: ActiveCallSnapshot) => void;
 };
+
+function formatSmartDate(iso: string): string {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const target = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const diffDays = Math.round((today - target) / 86_400_000);
+    if (diffDays === 0) {
+        return d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+    }
+    if (diffDays === 1) return "昨天";
+    if (diffDays > 1 && diffDays < 7) {
+        const weekdays = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+        return weekdays[d.getDay()];
+    }
+    return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+}
 
 export function CallHistoryModal({
     characterId,
     characterName,
+    characterAvatar,
+    sessionId,
+    userName = "我",
+    initialRecordId,
     onClose,
     onStartCall,
+    onResumeInterrupted,
 }: CallHistoryModalProps) {
     const [records, setRecords] = useState<CallHistoryRecord[]>(() => loadCallHistory(characterId));
-    const [expandedId, setExpandedId] = useState<string | null>(null);
+    const [editing, setEditing] = useState(false);
+    const [selectedRecordId, setSelectedRecordId] = useState<string | null>(initialRecordId ?? null);
+
+    const interrupted = sessionId ? loadActiveCallSnapshot(sessionId) : null;
+
+    if (selectedRecordId) {
+        return (
+            <CallDetailView
+                recordId={selectedRecordId}
+                characterName={characterName}
+                characterAvatar={characterAvatar}
+                userName={userName}
+                onBack={() => {
+                    if (initialRecordId) {
+                        onClose();
+                    } else {
+                        setSelectedRecordId(null);
+                        setRecords(loadCallHistory(characterId));
+                    }
+                }}
+                onStartCall={
+                    onStartCall
+                        ? (mode) => {
+                            onClose();
+                            onStartCall(mode);
+                        }
+                        : undefined
+                }
+            />
+        );
+    }
 
     const handleDelete = (id: string) => {
-        if (!window.confirm("仅从通话列表移除这条记录？聊天中的通话摘要和已形成的记忆会保留。")) return;
         deleteCallHistoryRecord(id);
         setRecords(loadCallHistory(characterId));
-        if (expandedId === id) setExpandedId(null);
     };
 
     return (
         <div
-            className="fixed inset-0 z-[115] flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-sm p-3"
-            onClick={onClose}
+            className="absolute inset-0 z-[115] bg-white"
+            style={{ ["--c-page-body-bg" as string]: "#ffffff" }}
         >
-            <div
-                className="w-full max-w-sm max-h-[78vh] flex flex-col rounded-3xl bg-white/95 backdrop-blur-xl border border-white/80 shadow-2xl overflow-hidden"
-                onClick={(e) => e.stopPropagation()}
-            >
-                <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
-                    <div>
-                        <h3 className="text-[15px] font-semibold text-slate-900">通话记录</h3>
-                        <p className="text-[11.5px] text-slate-400 mt-0.5">{characterName} · 共 {records.length} 通</p>
-                    </div>
+            <PageShell
+                title={<span className="text-[15.5px] font-semibold text-slate-900">{characterName}</span>}
+                className="bg-white [&>.page-header]:bg-white [&>.page-header]:border-b [&>.page-header]:border-slate-100 [&>.page-header]:shadow-none [&>.page-body]:!bg-white"
+                leftAction={
                     <button
                         type="button"
                         onClick={onClose}
-                        className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500"
-                        aria-label="关闭"
+                        aria-label="返回"
+                        className="w-8 h-8 rounded-full bg-white border border-slate-200/80 shadow-[0_1px_4px_rgba(15,23,42,0.06)] flex items-center justify-center text-slate-800 active:scale-95 transition-transform cursor-pointer"
                     >
-                        <X className="w-4 h-4" />
+                        <ChevronLeft className="w-[18px] h-[18px]" strokeWidth={2} />
                     </button>
-                </div>
+                }
+                rightAction={
+                    records.length > 0 ? (
+                        <button
+                            type="button"
+                            onClick={() => setEditing((v) => !v)}
+                            className="px-3.5 py-1 rounded-full bg-white border border-slate-200/80 shadow-[0_1px_4px_rgba(15,23,42,0.06)] text-[12.5px] font-medium text-slate-800 cursor-pointer whitespace-nowrap active:scale-95 transition-transform"
+                        >
+                            {editing ? "完成" : "编辑"}
+                        </button>
+                    ) : undefined
+                }
+            >
+                <div className="px-4 pt-2 pb-10 bg-white">
+                    <h1 className="text-[24px] font-bold tracking-tight text-slate-900 mb-2">
+                        通话记录
+                    </h1>
 
-                <div className="flex-1 overflow-y-auto p-3 space-y-2">
-                    {records.length === 0 ? (
-                        <div className="py-12 text-center space-y-3">
-                            <p className="text-[13px] text-slate-400">还没有和 {characterName} 的通话记录</p>
+                    {interrupted && (
+                        <button
+                            type="button"
+                            onClick={() => onResumeInterrupted?.(interrupted)}
+                            className="w-full flex items-center gap-3 py-2.5 border-b border-[#efefef] text-left cursor-pointer hover:bg-amber-50/40 rounded-lg px-1 -mx-1"
+                        >
+                            <div className="w-10 h-10 rounded-full overflow-hidden bg-slate-100 shrink-0 flex items-center justify-center">
+                                {characterAvatar ? (
+                                    <img src={characterAvatar} alt={characterName} className="w-full h-full object-cover" />
+                                ) : (
+                                    <span className="text-[13.5px] font-semibold text-slate-500">
+                                        {characterName.slice(0, 1)}
+                                    </span>
+                                )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                                <div className="text-[14.5px] font-semibold text-slate-900 truncate">
+                                    {characterName}
+                                </div>
+                                <div className="mt-0.5 flex items-center gap-1 text-[12px] text-amber-600 truncate">
+                                    <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+                                    <span>
+                                        {interrupted.mode === "video" ? "视频" : "语音"} · 通话意外中断 · {formatCallDuration(interrupted.durationSec)}
+                                    </span>
+                                </div>
+                            </div>
+                            <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-700 text-[11px] font-medium shrink-0">
+                                继续
+                            </span>
+                        </button>
+                    )}
+
+                    {records.length === 0 && !interrupted ? (
+                        <div className="py-20 text-center space-y-4">
+                            <p className="text-[13.5px] text-slate-400">
+                                还没有和 {characterName} 的通话记录
+                            </p>
                             {onStartCall && (
-                                <div className="flex items-center justify-center gap-2">
+                                <div className="flex items-center justify-center gap-2.5">
                                     <button
                                         type="button"
-                                        onClick={() => { onClose(); onStartCall("voice"); }}
-                                        className="px-3.5 py-1.5 rounded-full bg-slate-900 text-white text-[12px] font-medium flex items-center gap-1.5"
+                                        onClick={() => {
+                                            onClose();
+                                            onStartCall("voice");
+                                        }}
+                                        className="px-4 py-2 rounded-full bg-[#1677ff] text-white text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                                     >
-                                        <Phone className="w-3.5 h-3.5" /> 语音通话
+                                        <Phone className="w-4 h-4" />
+                                        <span>语音通话</span>
                                     </button>
                                     <button
                                         type="button"
-                                        onClick={() => { onClose(); onStartCall("video"); }}
-                                        className="px-3.5 py-1.5 rounded-full bg-slate-100 text-slate-700 text-[12px] font-medium flex items-center gap-1.5"
+                                        onClick={() => {
+                                            onClose();
+                                            onStartCall("video");
+                                        }}
+                                        className="px-4 py-2 rounded-full bg-slate-100 text-slate-700 text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                                     >
-                                        <Video className="w-3.5 h-3.5" /> 视频通话
+                                        <Video className="w-4 h-4" />
+                                        <span>视频通话</span>
                                     </button>
                                 </div>
                             )}
                         </div>
                     ) : (
-                        records.map((rec) => {
-                            const expanded = expandedId === rec.id;
-                            const timeLabel = new Date(rec.createdAt).toLocaleString("zh-CN", {
-                                month: "numeric",
-                                day: "numeric",
-                                hour: "2-digit",
-                                minute: "2-digit",
-                            });
-                            const spoken = rec.turns.filter((t) => t.role === "user" || t.role === "assistant");
-                            return (
-                                <div key={rec.id} className="rounded-2xl bg-slate-50/90 border border-slate-200/70 overflow-hidden">
-                                    <div className="flex items-center justify-between px-3.5 py-3 gap-2">
+                        <div className="divide-y divide-[#efefef]">
+                            {records.map((rec) => {
+                                const isMissed = rec.endedBy === "declined";
+                                const modeLabel = rec.mode === "video" ? "视频" : "语音";
+                                return (
+                                    <div key={rec.id} className="flex items-center gap-3 py-2.5">
+                                        {editing && (
+                                            <button
+                                                type="button"
+                                                onClick={() => handleDelete(rec.id)}
+                                                className="text-rose-500 shrink-0 cursor-pointer"
+                                                aria-label="删除通话记录"
+                                            >
+                                                <MinusCircle className="w-5 h-5" />
+                                            </button>
+                                        )}
+
                                         <button
                                             type="button"
-                                            onClick={() => setExpandedId(expanded ? null : rec.id)}
-                                            className="flex-1 flex items-center gap-2.5 text-left min-w-0"
+                                            onClick={() => setSelectedRecordId(rec.id)}
+                                            className="flex-1 flex items-center gap-3 text-left min-w-0 cursor-pointer"
                                         >
-                                            <span className="w-8 h-8 rounded-full bg-white border border-slate-200/80 flex items-center justify-center text-slate-700 shrink-0">
-                                                {rec.mode === "video" ? <Video className="w-4 h-4" /> : <Phone className="w-4 h-4" />}
-                                            </span>
-                                            <div className="min-w-0 flex-1">
-                                                <div className="text-[13px] font-medium text-slate-800 flex items-center gap-1.5">
-                                                    <span>{rec.mode === "video" ? "视频通话" : "语音通话"}</span>
-                                                    <span className="text-[11px] font-mono text-slate-500">
-                                                        {rec.endedBy === "declined" ? "未接听" : formatCallDuration(rec.durationSec)}
+                                            <div className="w-10 h-10 rounded-full overflow-hidden bg-slate-100 shrink-0 flex items-center justify-center">
+                                                {characterAvatar ? (
+                                                    <img src={characterAvatar} alt={characterName} className="w-full h-full object-cover" />
+                                                ) : (
+                                                    <span className="text-[13.5px] font-semibold text-slate-500">
+                                                        {characterName.slice(0, 1)}
                                                     </span>
+                                                )}
+                                            </div>
+                                            <div className="min-w-0 flex-1">
+                                                <div
+                                                    className={`text-[14.5px] font-semibold truncate ${
+                                                        isMissed ? "text-rose-500" : "text-slate-900"
+                                                    }`}
+                                                >
+                                                    {characterName}
                                                 </div>
-                                                <div className="text-[11px] text-slate-400">
-                                                    {timeLabel}
-                                                    {rec.endedBy === "ai" ? ` · ${characterName}挂断` : ""}
-                                                    {spoken.length > 0 ? ` · ${spoken.length} 句` : ""}
+                                                <div className="mt-0.5 flex items-center gap-1 text-[12px] text-slate-400 truncate">
+                                                    <ArrowUpRight className={`w-3.5 h-3.5 shrink-0 ${isMissed ? "text-rose-400" : "text-slate-400"}`} />
+                                                    <span>
+                                                        {isMissed
+                                                            ? "未接通"
+                                                            : `${modeLabel} · 呼出通话 · ${formatCallDuration(rec.durationSec)}`}
+                                                    </span>
                                                 </div>
                                             </div>
-                                            {spoken.length > 0 && (
-                                                expanded ? <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" /> : <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-                                            )}
                                         </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => handleDelete(rec.id)}
-                                            className="p-1.5 text-slate-300 hover:text-rose-500 shrink-0"
-                                            aria-label="仅从通话列表移除"
-                                        >
-                                            <Trash2 className="w-3.5 h-3.5" />
-                                        </button>
+
+                                        <span className="text-[12px] text-slate-400 shrink-0">
+                                            {formatSmartDate(rec.createdAt)}
+                                        </span>
+
+                                        {!editing && onStartCall && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    onClose();
+                                                    onStartCall(rec.mode);
+                                                }}
+                                                className="w-8 h-8 rounded-full bg-[#f2f4f7] hover:bg-[#e5ecf6] text-[#007aff] flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition-transform"
+                                                title={rec.mode === "video" ? "回拨视频通话" : "回拨语音通话"}
+                                                aria-label={rec.mode === "video" ? "回拨视频通话" : "回拨语音通话"}
+                                            >
+                                                {rec.mode === "video" ? (
+                                                    <Video className="w-[15px] h-[15px] fill-current" strokeWidth={1.6} />
+                                                ) : (
+                                                    <Phone className="w-[14px] h-[14px] fill-current" strokeWidth={1.6} />
+                                                )}
+                                            </button>
+                                        )}
                                     </div>
-                                    {expanded && spoken.length > 0 && (
-                                        <div className="px-3.5 pb-3 pt-1 border-t border-slate-200/60 space-y-1.5 max-h-52 overflow-y-auto">
-                                            {spoken.map((t) => (
-                                                <div key={t.id} className="text-[12px] leading-relaxed">
-                                                    <span className="font-medium text-slate-500 mr-1.5">
-                                                        {t.role === "user" ? "我:" : `${characterName}:`}
-                                                    </span>
-                                                    <span className="text-slate-700">{t.text}</span>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                            );
-                        })
+                                );
+                            })}
+                        </div>
                     )}
                 </div>
-            </div>
+            </PageShell>
         </div>
     );
 }

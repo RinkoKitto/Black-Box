@@ -10,7 +10,10 @@ import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { Character } from "@/lib/character-types";
 
 import { loadAllReactions, toggleMessageReaction } from "@/features/message-actions/store";
+import { CallSummaryCard } from "@/features/phone-call/call-summary-card";
 import { type RerollSlotState } from "@/features/chat-settings/reroll-versions";
+import { splitActionNarration } from "@/features/chat-settings/chat-settings-bridge";
+import { loadChatSettings } from "@/features/chat-settings/store";
 import type { UserIdentity } from "@/components/settings/user-identity";
 import { Check, User, ChevronRight, Clock } from "lucide-react";
 import { formatChatUiTime } from "@/lib/chat-time";
@@ -71,6 +74,7 @@ type StageProps = {
     editingMessageId: string | null;
     isGenerating: boolean;
     showThinkingChain: boolean;
+    onlineActionDesc?: boolean;
     effectiveUserAvatar?: string | null;
     statusRegionCfg: ReturnType<typeof getStatusRegionConfig>;
     rerollSlot: RerollSlotState | null;
@@ -86,6 +90,7 @@ type StageProps = {
     setMediaDetailMsg: (message: ChatMessage) => void;
     showChatToast: (text: string) => void;
     closePanels: () => void;
+    onOpenCallNote?: (callHistoryId: string) => void;
     actions: {
         handleApproveMemoryWrite: (message: ChatMessage) => Promise<void>;
         handleIgnoreMemoryWrite: (message: ChatMessage) => void;
@@ -100,10 +105,10 @@ type StageProps = {
 
 export function ChatStage({
     session, character, userIdentity, display, projection, timeline, menu, actions,
-    activeMessageId, editingMessageId, isGenerating, showThinkingChain, effectiveUserAvatar,
+    activeMessageId, editingMessageId, isGenerating, showThinkingChain, onlineActionDesc = false, effectiveUserAvatar,
     statusRegionCfg, rerollSlot, handleSwitchRerollVersion, isMultiSelectMode, selectedMessageIds,
     toggleMultiSelectedMessage, startMultiSelectFromMessage, reactionsMap, setReactionsMap,
-    setReasoningSheetText, setQuotingMessage, setMediaDetailMsg, showChatToast, closePanels,
+    setReasoningSheetText, setQuotingMessage, setMediaDetailMsg, showChatToast, closePanels, onOpenCallNote,
 }: StageProps) {
     const { groupCharMap, renderDisplayText } = display;
     const { scrollRef, hasMore, loadMoreSentinelRef, loadMore, highlightMessageId, removeMessages } = timeline;
@@ -324,6 +329,21 @@ export function ChatStage({
                 const showTime = shouldShowTimestamp(msg.createdAt, prevVisibleMsg?.createdAt ?? null);
                 const isConsecutive = prevVisibleMsg && !showTime && uiRole(prevVisibleMsg) === uiRole(msg) && uiRole(msg) !== "system"
                     && (!session.isGroup || prevVisibleMsg.senderCharacterId === msg.senderCharacterId);
+                // 仅同一发送者连续气泡的最后一条显示 iMessage 小尾巴
+                let nextVisibleMsg: RenderChatMessage | null = null;
+                for (let j = idx + 1; j < projectedMessages.length; j += 1) {
+                    const cand = projectedMessages[j];
+                    if (voiceCallGroups.memberSet.has(j)) continue;
+                    const candDisplay = getMessageDisplayContent(cand);
+                    if (isHiddenChatFlowMessage(cand, candDisplay)) continue;
+                    nextVisibleMsg = cand;
+                    break;
+                }
+                const isLastInSenderRun = !nextVisibleMsg
+                    || uiRole(nextVisibleMsg) !== uiRole(msg)
+                    || uiRole(nextVisibleMsg) === "system"
+                    || shouldShowTimestamp(nextVisibleMsg.createdAt, msg.createdAt)
+                    || (session.isGroup && nextVisibleMsg.senderCharacterId !== msg.senderCharacterId);
                 // Hide bubbles with no visible content (empty text, stripped music tags, etc.)
                 const visibleContent = getChatFlowVisibleContent(renderMsg, bubbleDisplayContent);
                 const isVisualMedia = isChatVisualMedia(renderMsg);
@@ -417,17 +437,26 @@ export function ChatStage({
                                         }
                                     }}
                                     onContextMenu={(e) => { e.preventDefault(); openMessageContextMenu(msg.id, { x: e.clientX, y: e.clientY }); }}
-                                    className={isSystemInstruction
-                                        ? "chat-system-instruction-card relative cursor-pointer"
-                                        : `chat-sys-msg break-all max-w-[90%] relative cursor-pointer${blacklistEvent ? " chat-blacklist-event" : ""}${
-                                            // 骰子旁白：等骰子落定再淡入，避免剧透点数
-                                            msg.content.startsWith("🎲 掷出了") && Date.now() - new Date(msg.createdAt).getTime() < 6000
-                                                ? " dice-aside-reveal"
-                                                : ""
-                                        }`}
+                                    className={msg.callHistoryId
+                                        ? "relative cursor-pointer"
+                                        : isSystemInstruction
+                                            ? "chat-system-instruction-card relative cursor-pointer"
+                                            : `chat-sys-msg break-all max-w-[90%] relative cursor-pointer${blacklistEvent ? " chat-blacklist-event" : ""}${
+                                                // 骰子旁白：等骰子落定再淡入，避免剧透点数
+                                                msg.content.startsWith("🎲 掷出了") && Date.now() - new Date(msg.createdAt).getTime() < 6000
+                                                    ? " dice-aside-reveal"
+                                                    : ""
+                                            }`}
                                     {...(activeMessageId === msg.id ? { "data-active": "" } : {})}
                                 >
-                                    {isSystemInstruction ? (
+                                    {msg.callHistoryId ? (
+                                        <CallSummaryCard
+                                            callHistoryId={msg.callHistoryId}
+                                            fallbackText={msg.content}
+                                            createdAt={msg.createdAt}
+                                            onOpen={onOpenCallNote}
+                                        />
+                                    ) : isSystemInstruction ? (
                                         <SystemInstructionCard content={msg.content} />
                                     ) : msg.mediaType === "memory_write_request" ? (
                                         <MemoryWriteRequestCard
@@ -455,11 +484,21 @@ export function ChatStage({
                                         <>
                                             {msg.mediaType === "poke"
                                                 ? (() => {
-                                                    const sender = msg.mediaData?.pokeSender || (msg.role === "user" ? "你" : (character?.name || "对方"));
-                                                    const target = msg.mediaData?.pokeTarget || (msg.role === "user" ? (character?.name || "对方") : "你");
-                                                    const displaySender = sender === userIdentity?.name ? "你" : sender;
-                                                    const displayTarget = target === userIdentity?.name ? "你" : target;
-                                                    return `${displaySender} 拍了拍 ${displayTarget}`;
+                                                    const remarkName = !session.isGroup && session.contactId
+                                                        ? (loadChatSettings(session.contactId).charNickname.trim() || character?.name || "对方")
+                                                        : (msg.senderName || (msg.senderCharacterId ? groupCharMap.get(msg.senderCharacterId)?.name : undefined) || character?.name || "对方");
+                                                    if (msg.mediaData?.pokeAction) {
+                                                        const actor = msg.role === "user" ? "我" : remarkName;
+                                                        return `${actor}${msg.mediaData.pokeAction}`;
+                                                    }
+                                                    if (msg.role === "user" && msg.content.trim()) {
+                                                        return msg.content.trim();
+                                                    }
+                                                    const sender = msg.mediaData?.pokeSender || (msg.role === "user" ? "我" : remarkName);
+                                                    const target = msg.mediaData?.pokeTarget || (msg.role === "user" ? remarkName : "你");
+                                                    const displaySender = (sender === userIdentity?.name || sender === "你") ? "我" : (msg.role === "assistant" && !session.isGroup ? remarkName : sender);
+                                                    const displayTarget = (target === userIdentity?.name || target === "我") ? "你" : (msg.role === "user" && !session.isGroup ? remarkName : target);
+                                                    return `${displaySender}拍了拍 ${displayTarget}`;
                                                 })()
                                                 : formatSysMsgForUI(msg.content, msg)}
                                         </>
@@ -543,15 +582,33 @@ export function ChatStage({
                                             </div>
                                         )
                                     )}
-                                    {!isSilentThought && !isEmptyBubble && <div
-                                        className={`chat-msg-content-wrap flex flex-col min-w-0 max-w-[70%] ${isStandaloneHtmlPreview ? "chat-msg-content-wrap-html" : ""}`}
+                                    {!isSilentThought && !isEmptyBubble && (() => {
+                                        const canSplitAction = !isMediaBubble && !isStandaloneHtmlPreview && (!renderMsg.mediaType || renderMsg.mediaType === "quote");
+                                        const rawBubbleText = msg.displayProjected ? renderMsg.content : (bubbleDisplayContent ?? renderMsg.content);
+                                        const parsedAction = canSplitAction
+                                            ? splitActionNarration(rawBubbleText || "", onlineActionDesc)
+                                            : { actionsBefore: [], body: rawBubbleText || "", actionsAfter: [] };
+                                        const hasActionStrips = parsedAction.actionsBefore.length > 0 || parsedAction.actionsAfter.length > 0;
+                                        const finalMsgForBubble = hasActionStrips ? { ...renderMsg, content: parsedAction.body } : renderMsg;
+                                        const finalDisplayText = hasActionStrips ? parsedAction.body : (msg.displayProjected ? undefined : bubbleDisplayContent);
+                                        const showMainBubble = !hasActionStrips || Boolean(parsedAction.body) || Boolean(renderMsg.mediaType);
+
+                                        return (
+                                    <div
+                                        className={`chat-msg-content-wrap relative flex flex-col min-w-0 max-w-[70%] ${msg.role === "user" ? "items-end" : "items-start"} ${isStandaloneHtmlPreview ? "chat-msg-content-wrap-html" : ""}`}
+                                        data-role={msg.role}
                                         {...(isStandaloneHtmlPreview ? { "data-html": "true" } : {})}
                                         {...((reactionsMap[msgStoredId]?.length || 0) > 0 ? { "data-has-reactions": "" } : {})}
                                     >
                                         {session.isGroup && msg.role !== "user" && (
                                             <span className="chat-group-sender-name">{msg.senderName || ""}{renderGroupRoleBadge(msg.senderCharacterId)}</span>
                                         )}
-                                        <div
+                                        {parsedAction.actionsBefore.map((act, idx) => (
+                                            <div key={`ab_${idx}`} className="im-action-strip is-before">
+                                                {act}
+                                            </div>
+                                        ))}
+                                        {showMainBubble && <div
                                         {...(editingMessageId !== msg.id ? {
                                             onPointerDown: (e: React.PointerEvent) => {
                                                 e.stopPropagation();
@@ -595,14 +652,15 @@ export function ChatStage({
                                         style={isStandaloneHtmlPreview ? STANDALONE_CARD_BUBBLE_STYLE : undefined}
                                         data-ui={msg.role === "user" ? "bubble-user" : "bubble-bot"}
                                         data-msg-id={msg.id}
+                                        {...(isLastInSenderRun && !isMediaBubble && !isStandaloneHtmlPreview ? { "data-tail": "1" } : {})}
                                         {...(activeMessageId === msg.id ? { "data-active": "" } : {})}
                                         >
                                         {/* Message Actions Popup */}
                                         {activeMessageId === msg.id && renderBubbleContextMenu(msg)}
 
                                         <MessageBubble
-                                            msg={renderMsg}
-                                            displayContent={msg.displayProjected ? undefined : bubbleDisplayContent}
+                                            msg={finalMsgForBubble}
+                                            displayContent={finalDisplayText}
                                             charName={character?.name}
                                             userName={userIdentity?.name || "你"}
                                             onShowDetail={setMediaDetailMsg}
@@ -614,6 +672,12 @@ export function ChatStage({
                                             onFriendRequestAction={handleFriendRequestAction}
                                             defaultTranslationExpanded={session.collapseBilingualTranslation !== false ? false : true}
                                         />
+                                    </div>}
+                                        {parsedAction.actionsAfter.map((act, idx) => (
+                                            <div key={`aa_${idx}`} className="im-action-strip is-after">
+                                                {act}
+                                            </div>
+                                        ))}
                                         {(reactionsMap[msgStoredId]?.length || 0) > 0 && (
                                             <div className="im-reaction-row" onPointerDown={(e) => e.stopPropagation()}>
                                                 {reactionsMap[msgStoredId].map((emoji) => (
@@ -634,7 +698,8 @@ export function ChatStage({
                                             </div>
                                         )}
                                     </div>
-                                    </div>}
+                                        );
+                                    })()}
                                     {msg.role !== "user" && !isSilentThought && !isEmptyBubble && hasFoldedPanel && (
                                         <button
                                             onClick={(e) => { e.stopPropagation(); setExpandedThinkingId(prev => prev === msg.id ? null : msg.id); }}

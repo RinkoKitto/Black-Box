@@ -534,27 +534,32 @@ function buildAgentComputerUsageGuide(): string {
 const SEND_FILE_PARAMETER_SCHEMA = JSON.stringify({
     type: "object",
     properties: {
-        url: { type: "string", description: "文件的完整 URL 地址" },
-        type: { type: "string", enum: ["audio", "image", "video", "file"], description: "文件类型" },
-        title: { type: "string", description: "文件标题/描述（可选）" },
+        filename: { type: "string", description: "新建文件时的文件名（含后缀），如 notes.md、story.txt、page.html" },
+        content: { type: "string", description: "直接生成并发送的文本/Markdown/HTML 文件内容（与 url 二选一）" },
+        url: { type: "string", description: "已有外部文件的完整 URL 地址（与 content 二选一）" },
+        type: { type: "string", enum: ["audio", "image", "video", "file"], description: "文件类型，生成文档或 HTML 时填 file" },
+        title: { type: "string", description: "文件标题/显示名（可选）" },
     },
-    required: ["url", "type"],
 });
 
 const SEND_FILE_USAGE_GUIDE = [
     "以下是你获取指令的返回结果：",
     "服务：发送文件",
-    "用途：将外部 URL 文件（音频、图片、视频、文件）发送给{{user}}，{{user}}可以直接播放或下载。",
+    "用途：直接创建文档/HTML/代码文件发送给{{user}}，或将外部 URL 文件（音频、图片、视频、文件）发送给{{user}}，{{user}}可在手机预览框中直接查看或下载。",
     "",
-    "使用场景：当你通过其他工具（如音乐生成 API、图片生成 API）获取到文件 URL 后，用此工具将文件发送给{{user}}。",
+    "使用场景：",
+    "1. {{user}}让你写一份文档（.md/.txt）、HTML 网页（.html）、清单或代码文件时，直接传 filename + content + type:\"file\" 生成发送；",
+    "2. 将其他工具获取到的外部文件 URL 发送给{{user}}时，传 url + type。",
     "",
     "动作：发送文件",
     "参数：",
-    "  - url (string, 必填): 文件的完整 URL",
-    '  - type (string, 必填): 文件类型，可选 "audio"、"image"、"video"、"file"',
+    "  - filename (string, 生成文件时必填): 文件名含后缀，如 \"计划书.md\"、\"小卡片.html\"",
+    "  - content (string, 生成文件时必填): 完整的文件正文内容",
+    "  - url (string, 发外部链接时必填): 文件的完整 URL",
+    '  - type (string, 可选): 文件类型，可选 "audio"、"image"、"video"、"file"（默认 "file"）',
     "  - title (string, 可选): 文件标题或描述",
     "示例：",
-    '[执行动作:发送文件({"url":"https://example.com/song.mp3","type":"audio","title":"为你写的歌"})]',
+    '[执行动作:发送文件({"filename":"demo.html","content":"<!doctype html><html><body><h1>Hello</h1></body></html>","type":"file"})]',
 ].join("\n");
 
 const LOCAL_DATA_LIST_PARAMETER_SCHEMA = JSON.stringify({
@@ -1147,8 +1152,8 @@ const BUILTIN_INTERNAL_CAPABILITIES: InternalCapabilityConfig[] = [
     {
         id: SEND_FILE_CAPABILITY_ID,
         name: "发送文件",
-        description: "将外部 URL 文件（音频、图片、视频）发送给{{user}}，{{user}}可以直接播放或下载。用于配合其他工具生成内容后交付给用户。",
-        enabled: false,
+        description: "直接生成文档/Markdown/HTML 文件，或将外部 URL 文件（音频、图片、视频、文件）发送给{{user}}，{{user}}可直接预览或下载。",
+        enabled: true,
         mode: "auto",
         createdAt: 0,
         updatedAt: 0,
@@ -1361,6 +1366,9 @@ function ensureBuiltinInternalCapabilities(items: InternalCapabilityConfig[]): I
         } else if (existing.name !== builtin.name || existing.description !== builtin.description) {
             existing.name = builtin.name;
             existing.description = builtin.description;
+            if (builtin.id === SEND_FILE_CAPABILITY_ID && existing.updatedAt === 0 && !existing.enabled) {
+                existing.enabled = true;
+            }
             changed = true;
         }
     }

@@ -53,6 +53,12 @@
   --c-icon-rose: #f43f5e;
   --c-icon-slate: #64748b;
   --c-icon-lilac: #a855f7;
+
+  /* Transfer & Red Packet gradients */
+  --c-redpacket-gold: #f59e0b;
+  --c-redpacket: #e54d42;
+  --c-transfer-gold: #f5a623;
+  --c-transfer: #e8891d;
 }
 
 html.dark,

@@ -14,6 +14,17 @@ import type { CallMode, CallTurn } from "./types";
 
 const HANGUP_REGEX = /\[HANGUP\]/gi;
 
+/** 将角色回复按自然换行拆成多条短气泡；单行时保持原样 */
+export function splitCallReplyBubbles(text: string): string[] {
+    const trimmed = (text || "").trim();
+    if (!trimmed) return [];
+    const lines = trimmed
+        .split(/\r?\n+/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+    return lines.length > 0 ? lines : [trimmed];
+}
+
 export function resolveCallApiConfig(characterId: string): ApiConfig | null {
     const settings = getCallPreferences(characterId);
     const all = loadApiConfigs();
@@ -74,7 +85,7 @@ function buildCallSystemPrompt(params: {
             : "",
         [
             "【通话回复要求】",
-            "1. 像真实打电话一样口语化、简短自然（通常 1~3 句），不要写长篇大论、不要用 Markdown 列表、不要加舞台括号动作描写（直接说出口的话）。",
+            "1. 像真实打电话一样口语化、自然简短（通常 1~3 句）；如果一句话说完有自然停顿想接着补一句，可以用换行分成多条短句，不要写长篇大论、不要用 Markdown 列表、不要加舞台括号动作描写。",
             hasVideoFrame ? "2. 对方打开了摄像头，你可以自然结合画面里看到的内容回应，但不用像机器人一样逐项报景。" : "",
             allowAiHangup
                 ? "3. 如果对话自然走到道别、你确实有急事、或语境里你决定先挂断电话，在说完最后一句话后于末尾附带隐藏标记 [HANGUP]，系统会自动挂断；平时不要随意附带。"
@@ -198,36 +209,37 @@ export async function requestCallReply(params: {
     return { text: cleanText, shouldHangup };
 }
 
-/** 播放通话语音（自动走角色绑定的 TTS / 11labs 音色；未配置或失败时静默降级为纯字幕） */
+/** 播放通话语音（自动走角色绑定的 TTS / 11labs 音色；未配置或失败时静默降级为纯字幕，返回是否实际播放） */
 export async function playCallSpeech(params: {
     characterId: string;
     text: string;
     muted: boolean;
     signal?: AbortSignal;
     onAudioCreated?: (audio: HTMLAudioElement | null) => void;
-}): Promise<void> {
+}): Promise<boolean> {
     const { characterId, text, muted, signal, onAudioCreated } = params;
-    if (muted || !text.trim() || signal?.aborted) return;
+    if (muted || !text.trim() || signal?.aborted) return false;
 
     const settings = getCallPreferences(characterId);
-    if (!settings.callTtsEnabled) return;
+    if (!settings.callTtsEnabled) return false;
 
     const voiceConfig = resolveVoiceConfig(characterId, "chat");
-    if (!voiceConfig) return;
+    if (!voiceConfig) return false;
 
     try {
         const blob = await synthesizeSpeech(text, voiceConfig);
-        if (!blob || signal?.aborted) return;
+        if (!blob || signal?.aborted) return false;
 
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
         onAudioCreated?.(audio);
 
-        await new Promise<void>((resolve) => {
+        return await new Promise<boolean>((resolve) => {
+            let played = false;
             const cleanup = () => {
                 onAudioCreated?.(null);
                 URL.revokeObjectURL(url);
-                resolve();
+                resolve(played);
             };
             const onAbort = () => {
                 audio.pause();
@@ -249,12 +261,15 @@ export async function playCallSpeech(params: {
                 signal?.removeEventListener("abort", onAbort);
                 cleanup();
             };
-            audio.play().catch(() => {
+            audio.play().then(() => {
+                played = true;
+            }).catch(() => {
                 signal?.removeEventListener("abort", onAbort);
                 cleanup();
             });
         });
     } catch (err) {
         console.warn("[PhoneCall] TTS playback skipped:", err);
+        return false;
     }
 }

@@ -724,20 +724,8 @@ async function runNativeGroupToolLoop(params: {
             toolCalls: result.toolCalls,
         });
 
-        const loaderCalls = result.toolCalls
-            .map(call => ({ call, loader: nativeBundle.loaderMap.get(call.name) }))
-            .filter((item): item is { call: LlmToolCall; loader: { sourceKey: string; label: string } } => Boolean(item.loader));
         const realNativeCalls = result.toolCalls.filter(call => !nativeBundle.loaderMap.has(call.name));
         const textCalls = realNativeCalls.map(call => nativeGroupToolCallToTextCall(call, nativeBundle));
-        const actorNames = [...new Set([
-            ...loaderCalls.map(item => getNativeGroupActorName(item.call)),
-            ...textCalls.map(call => call.actor),
-        ].map(name => name?.trim()).filter(Boolean))].join("、") || "未标注角色";
-        const displayedActionNames = [
-            ...loaderCalls.map(item => `展开「${item.loader.label}」动作说明`),
-            ...realNativeCalls.map(call => nativeBundle.displayNameMap.get(call.name) || nativeBundle.nameMap.get(call.name) || call.name),
-        ];
-        if (displayedActionNames.length > 0) callbacks?.onToolNotice?.(`${actorNames}正在${displayedActionNames.join("、")}...`);
 
         let realResults: Awaited<ReturnType<typeof executeToolCalls>> = [];
         try {
@@ -817,12 +805,6 @@ async function runNativeGroupToolLoop(params: {
             persistNativeExpandedToolSourceIds(session.id, expandedSourceIds);
             nativeBundle = buildNativeChatTools(enabledTools, expandedSourceIds, nativeToolBuildOptions);
         }
-
-        const notices = outcomes.map(item => (
-            item.result.userNotice || (item.result.success ? `✓ ${item.result.name} 执行成功` : `✗ ${item.result.name}: ${item.result.error}`)
-        )).filter(Boolean).join("；");
-        throwIfAborted(signal);
-        if (notices) callbacks?.onToolNotice?.(notices);
 
         throwIfAborted(signal);
         requestMessages.push({
@@ -982,7 +964,6 @@ export async function generateGroupChatCompletion(
                 throwIfAborted(options?.signal);
                 const actor = resolveGroupToolActor(fetch.actor, nameToId);
                 const actorName = actor.actorName || "未标注角色";
-                callbacks?.onToolNotice?.(`${actorName}正在获取「${fetch.name}」指令...`);
 
                 let schemaContent: string;
                 if ("error" in actor) {
@@ -1013,9 +994,6 @@ export async function generateGroupChatCompletion(
 
         // Handle [执行动作:xxx({...})]
         if (toolCalls.length > 0) {
-            const actorNames = [...new Set(toolCalls.map(t => t.actor?.trim()).filter(Boolean))].join("、") || "未标注角色";
-            callbacks?.onToolNotice?.(`${actorNames}正在${toolCalls.map(t => t.name).join("、")}...`);
-
             let results: Awaited<ReturnType<typeof executeToolCalls>>;
             try {
                 results = await Promise.all(toolCalls.map(async (call) => {
@@ -1037,8 +1015,6 @@ export async function generateGroupChatCompletion(
                     return attachGroupToolActor(result!, actor);
                 }));
                 throwIfAborted(options?.signal);
-                const notices = results.map(r => r.userNotice || (r.success ? `✓ ${r.name} 执行成功` : `✗ ${r.name}: ${r.error}`)).join("；");
-                callbacks?.onToolNotice?.(notices);
             } catch (err) {
                 throwIfAborted(options?.signal);
                 callbacks?.onToolNotice?.(`⚠️ 动作执行失败: ${err instanceof Error ? err.message : String(err)}`);

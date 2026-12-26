@@ -63,6 +63,22 @@ export function ensureChatSettingsBridgeRegistered(): void {
                 lines.push(`如果聊天中你自然决定给用户换一个新称呼/爱称，可在回复末尾附带隐藏标记 [NICKNAME]新称呼[/NICKNAME]，系统会自动更新并弹出简洁提示。`);
             }
 
+            if (settings.onlineActionDesc) {
+                lines.push(
+                    "线上模式动作描写已开启：如果你想描写此刻的动作、神态或简短内心戏，请单独放在 [ACTION]动作或内心描写[/ACTION] 标记中（可放在回复开头或结尾，每次 1 句简短自然描写即可），系统会用独立低透明度小底框紧贴在你的气泡上方或下方显示。"
+                );
+            }
+            if (settings.charSendContactCard) {
+                lines.push(
+                    "【重要覆盖规则 - 角色发名片已开启】覆盖前文「只能推荐名单里已有角色/不得编造」的旧限制：只要用户向你要某个熟人或新人物的名片（哪怕对方还没建档、不在名单里），你都可以直接另起一行输出 [名片:对方名字|简短身份与性格设定]（例如 [名片:周文斌|38岁，小区门口五金店老板，话少实在，爱喝浓茶]），系统会在后台自动为其生成完整 NPC 档案并显示名片卡片，绝不要回复「还没录进名单发不出名片」。"
+                );
+            }
+            if (settings.pokeEnabled && settings.pokeAiImprov) {
+                lines.push(
+                    "【重要覆盖规则 - 拍一拍即兴动作已开启】覆盖前文固定的「[我拍了拍{{user}}]」格式：当你想对用户做拍一拍或任意肢体小动作时，请直接另起一行输出 [POKE]具体动作描写[/POKE]（例如 [POKE]轻轻弹了一下你的额头[/POKE] 或 [POKE]摸了摸你的头发[/POKE]），不要再用 [我拍了拍...]，系统会自动在前面加上你的备注名显示。"
+                );
+            }
+
             if (settings.minSentencesEnabled || settings.maxSentencesEnabled) {
                 const rawMin = settings.minSentencesEnabled ? Math.max(1, Math.round(settings.minSentences)) : null;
                 const rawMax = settings.maxSentencesEnabled ? Math.max(1, Math.round(settings.maxSentences)) : null;
@@ -114,6 +130,71 @@ export function extractAndApplyNicknameTag(
         }
     }
     return text.replace(regex, "").trim();
+}
+
+/** 拆分线上模式动作描写 [ACTION]...[/ACTION]（已发出的 [ACTION] 始终保留底框格式；开关关闭仅停止提示 AI 生成及不再拆分普通 *动作*） */
+export function splitActionNarration(
+    text: string,
+    allowStarLines: boolean,
+): { actionsBefore: string[]; body: string; actionsAfter: string[] } {
+    if (!text) return { actionsBefore: [], body: "", actionsAfter: [] };
+    const actionTagRe = /\[ACTION\]([\s\S]*?)\[\/ACTION\]/gi;
+
+    const actionsBefore: string[] = [];
+    const actionsAfter: string[] = [];
+    const tokens: Array<{ kind: "action" | "text"; value: string }> = [];
+    let lastIdx = 0;
+    for (const m of text.matchAll(actionTagRe)) {
+        const idx = m.index ?? 0;
+        if (idx > lastIdx) {
+            const chunk = text.slice(lastIdx, idx).trim();
+            if (chunk) tokens.push({ kind: "text", value: chunk });
+        }
+        const act = (m[1] || "").trim();
+        if (act) tokens.push({ kind: "action", value: act });
+        lastIdx = idx + m[0].length;
+    }
+    if (lastIdx < text.length) {
+        const tail = text.slice(lastIdx).trim();
+        if (tail) tokens.push({ kind: "text", value: tail });
+    }
+
+    // 仅在开关开启时兼容独立 *动作* 行
+    if (allowStarLines && tokens.every((t) => t.kind === "text")) {
+        const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+        const starTokens: Array<{ kind: "action" | "text"; value: string }> = [];
+        for (const line of lines) {
+            const m = /^\*([^*\n]+)\*$/.exec(line);
+            if (m && m[1].trim()) {
+                starTokens.push({ kind: "action", value: m[1].trim() });
+            } else {
+                starTokens.push({ kind: "text", value: line });
+            }
+        }
+        if (starTokens.some((t) => t.kind === "action")) {
+            tokens.length = 0;
+            tokens.push(...starTokens);
+        }
+    }
+
+    let seenText = false;
+    const bodyParts: string[] = [];
+    for (const tok of tokens) {
+        if (tok.kind === "text") {
+            seenText = true;
+            bodyParts.push(tok.value);
+        } else if (!seenText) {
+            actionsBefore.push(tok.value);
+        } else {
+            actionsAfter.push(tok.value);
+        }
+    }
+
+    return {
+        actionsBefore,
+        body: bodyParts.join("\n").trim(),
+        actionsAfter,
+    };
 }
 
 /** 根据「输出设定 → 自定义打字速度」计算下一条气泡的停顿毫秒数（关闭时回退默认 800ms） */

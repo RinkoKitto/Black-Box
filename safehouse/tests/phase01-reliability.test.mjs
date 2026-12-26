@@ -522,3 +522,216 @@ test("call summary and chat context share one record id; rejected calls have no 
   assert.equal(entries[1].mediaType,"tool_result");
   assert.equal(archiveCall({...call,endedBy:"declined"}).length,1);
 });
+
+test("splitCallReplyBubbles splits multi-line replies and keeps single-line intact", async () => {
+  const call = await loadTsModule("features/phone-call/call-engine.ts", {
+    "@/lib/ai-history": { forModel: (m) => m },
+    "settings-storage": { loadApiConfigs: () => [], loadBindingConfig: () => ({}), resolveBinding: () => ({}), resolveUserIdentity: () => null },
+    "chat-storage": { loadChatMessages: () => [] },
+    "api-helpers": {},
+    "native-http": {},
+    "tts-service": {},
+    "@/features/chat-settings": { getCallPreferences: () => ({}) },
+    "roster-relations-store": { getUserCharRelationPair: () => ({}) },
+  });
+  assert.deepEqual(call.splitCallReplyBubbles(""), []);
+  assert.deepEqual(call.splitCallReplyBubbles("  单句回复  "), ["单句回复"]);
+  assert.deepEqual(
+    call.splitCallReplyBubbles("喂，刚看到\n\n  你那边信号还好吗？ \r\n 等下跟你说"),
+    ["喂，刚看到", "你那边信号还好吗？", "等下跟你说"],
+  );
+});
+
+test("call-recovery-store saves, caps turns, loads and clears interrupted snapshots", async () => {
+  const kv = new Map();
+  const store = await loadTsModule("features/phone-call/call-recovery-store.ts", {
+    "@/lib/core/kv-store": {
+      createKvStore: (key, initial) => ({
+        load: () => (kv.has(key) ? kv.get(key) : initial),
+        save: (v) => kv.set(key, v),
+        update: (fn) => {
+          const next = fn(kv.has(key) ? kv.get(key) : initial);
+          kv.set(key, next);
+          return next;
+        },
+      }),
+    },
+  });
+  const turns = Array.from({ length: 35 }, (_, i) => ({
+    id: `t_${i}`, role: i % 2 === 0 ? "user" : "assistant", text: `msg_${i}`, createdAt: "2026-12-26T00:00:00Z",
+  }));
+  store.saveActiveCallSnapshot({
+    sessionId: "sess_1", characterId: "keith", characterName: "Keith",
+    mode: "voice", durationSec: 42.9, turns, updatedAt: "2026-12-26T00:00:00Z",
+  });
+  const loaded = store.loadActiveCallSnapshot("sess_1");
+  assert.ok(loaded);
+  assert.equal(loaded.durationSec, 42);
+  assert.equal(loaded.turns.length, 30);
+  assert.equal(loaded.turns[0].id, "t_5");
+  store.clearActiveCallSnapshot("sess_1");
+  assert.equal(store.loadActiveCallSnapshot("sess_1"), null);
+});
+
+test("call-history-store supports summary read/update and legacy records without summary", async () => {
+  const kv = new Map([
+    ["safehouse-call-history-v1", [{
+      id: "legacy_1", characterId: "keith", characterName: "Keith", sessionId: "s1",
+      mode: "voice", durationSec: 95, endedBy: "user", turns: [], createdAt: "2026-12-25T10:00:00Z",
+    }]],
+  ]);
+  const store = await loadTsModule("features/phone-call/call-history-store.ts", {
+    "@/lib/core/kv-store": {
+      createKvStore: (key, initial) => ({
+        load: () => (kv.has(key) ? kv.get(key) : initial),
+        save: (v) => kv.set(key, v),
+        update: (fn) => {
+          const next = fn(kv.has(key) ? kv.get(key) : initial);
+          kv.set(key, next);
+          return next;
+        },
+      }),
+    },
+  });
+  const legacy = store.getCallHistoryById("legacy_1");
+  assert.ok(legacy);
+  assert.equal(legacy.summary, undefined);
+  const updated = store.updateCallHistorySummary("legacy_1", "聊了晚饭和周末安排。");
+  assert.equal(updated.summary, "聊了晚饭和周末安排。");
+  assert.equal(store.getCallHistoryById("legacy_1").summary, "聊了晚饭和周末安排。");
+});
+
+test("message-actions extracts AI [REACT] and [FAV] tags, deduplicates, and emits live updates", async () => {
+  const kv = new Map();
+  const pushed = [];
+  const events = [];
+  const messages = [
+    { id: "m_u1", sessionId: "s1", role: "user", content: "今天好开心", createdAt: "2026-12-26T10:00:00Z" },
+    { id: "m_a1", sessionId: "s1", role: "assistant", content: "怎么啦", createdAt: "2026-12-26T10:00:05Z" },
+    { id: "m_u2", sessionId: "s1", role: "user", content: "因为见到你啦", createdAt: "2026-12-26T10:00:10Z" },
+  ];
+  const store = await loadTsModule("features/message-actions/store.ts", {
+    "@/lib/ai-history": { forModel: (list) => list },
+    "@/lib/core/kv-store": {
+      createKvStore: (key, initial) => ({
+        load: () => (kv.has(key) ? kv.get(key) : initial),
+        save: (v) => kv.set(key, v),
+        update: (fn) => {
+          const next = fn(kv.has(key) ? kv.get(key) : initial);
+          kv.set(key, next);
+          return next;
+        },
+      }),
+    },
+    "@/lib/core/event-bus": {
+      emitAppEvent: (name, detail) => events.push({ name, detail }),
+    },
+    "@/lib/core/prompt-pipeline": {
+      registerPromptContributor: () => {},
+    },
+    "@/lib/chat-storage": {
+      loadChatMessages: () => messages,
+      pushChatMessage: (msg) => {
+        const rec = { id: `sys_${pushed.length + 1}`, ...msg, createdAt: "2026-12-26T10:00:15Z" };
+        pushed.push(rec);
+        return rec;
+      },
+    },
+  });
+
+  // 1. AI reaction tag attaches emoji to last user message & strips tag
+  const r1 = store.extractAndApplyAiReactionTag("s1", "哈哈我也开心 [REACT]💖[/REACT]");
+  assert.equal(r1, "哈哈我也开心");
+  assert.deepEqual(store.getMessageReactions("m_u2"), ["💖"]);
+  // Duplicate reaction is idempotent
+  store.extractAndApplyAiReactionTag("s1", "再贴一次 [REACT]💖[/REACT]");
+  assert.deepEqual(store.getMessageReactions("m_u2"), ["💖"]);
+  // Overlong invalid tag is stripped silently without attaching
+  const rBad = store.extractAndApplyAiReactionTag("s1", "正常回复 [REACT]这是一段很长的无效文本[/REACT]");
+  assert.equal(rBad, "正常回复");
+  assert.deepEqual(store.getMessageReactions("m_u2"), ["💖"]);
+
+  // 2. AI favorite tag saves favorite, pushes system notice, and emits live event (no duplicate on repeat)
+  const f1 = store.extractAndApplyAiFavoriteTag("keith", "s1", "Ke", "记下来了 [FAV][/FAV]");
+  assert.equal(f1, "记下来了");
+  assert.equal(pushed.length, 1);
+  assert.equal(pushed[0].content, "Ke 收藏了你的一条消息");
+  const favEvents = events.filter((e) => e.name === "message-actions-updated" && e.detail.systemMessage);
+  assert.equal(favEvents.length, 1);
+  // Repeating [FAV] on same message still strips tag cleanly without duplicating system notice
+  const f2 = store.extractAndApplyAiFavoriteTag("keith", "s1", "Ke", "再发一次 [FAV][/FAV]");
+  assert.equal(f2, "再发一次");
+  assert.equal(pushed.length, 1);
+});
+
+test("splitActionNarration parses [ACTION] and *action* strips when enabled and strips when disabled", async () => {
+  const bridge = await loadTsModule("features/chat-settings/chat-settings-bridge.ts", {
+    "@/lib/core/prompt-pipeline": { registerPromptContributor: () => {} },
+    "@/lib/chat-storage": { pushChatMessage: () => null },
+    "./store": { loadChatSettings: () => ({}), saveChatSettings: () => {} },
+    "./mood-engine": { ensureMoodEngineRegistered: () => {} },
+  });
+
+  const on = bridge.splitActionNarration("[ACTION]把热可可推到你手边[/ACTION]\n趁热喝吧\n[ACTION]垂眸笑了笑[/ACTION]", true);
+  assert.deepEqual(on.actionsBefore, ["把热可可推到你手边"]);
+  assert.equal(on.body, "趁热喝吧");
+  assert.deepEqual(on.actionsAfter, ["垂眸笑了笑"]);
+
+  const star = bridge.splitActionNarration("*伸了个懒腰*\n刚醒", true);
+  assert.deepEqual(star.actionsBefore, ["伸了个懒腰"]);
+  assert.equal(star.body, "刚醒");
+
+  const off = bridge.splitActionNarration("[ACTION]悄悄看了一眼[/ACTION]没事", false);
+  assert.deepEqual(off.actionsBefore, ["悄悄看了一眼"]);
+  assert.equal(off.body, "没事");
+  assert.deepEqual(off.actionsAfter, []);
+
+  const starOff = bridge.splitActionNarration("*伸了个懒腰*\n刚醒", false);
+  assert.deepEqual(starOff.actionsBefore, []);
+  assert.equal(starOff.body, "*伸了个懒腰*\n刚醒");
+});
+
+test("createNpcFromContactCard creates bound NPC under recommender and reuses existing", async () => {
+  let chars = [{ id: "char_keith", name: "Keith", worldSetting: "军旅现代", language: "zh" }];
+  let groups = [{ id: "g1", name: "TF", memberIds: ["char_keith"] }];
+  const contacts = [];
+  const card = await loadTsModule("lib/contact-card.ts", {
+    "./character-storage": {
+      loadCharacters: () => chars,
+      saveCharacters: (next) => { chars = next; },
+    },
+    "./chat-storage": {
+      loadChatContacts: () => contacts,
+      addChatContact: (characterId) => {
+        const rec = { characterId };
+        contacts.push(rec);
+        return rec;
+      },
+    },
+    "./character-world-storage": {
+      loadCharacterWorldGroups: () => groups,
+      saveCharacterWorldGroups: (next) => { groups = next; },
+    },
+  });
+
+  const created = card.createNpcFromContactCard({
+    recommenderCharacterId: "char_keith",
+    contactName: "Soap",
+    intro: "苏格兰爆破专家，性格爽朗",
+  });
+  assert.ok(created);
+  assert.equal(created.name, "Soap");
+  assert.equal(created.tier, "npc");
+  assert.equal(created.boundCharacterId, "char_keith");
+  assert.equal(chars.length, 2);
+  assert.ok(groups[0].memberIds.includes(created.id));
+  assert.equal(contacts.length, 1);
+
+  // Calling again reuses the existing NPC instead of duplicating
+  const reused = card.createNpcFromContactCard({
+    recommenderCharacterId: "char_keith",
+    contactName: "Soap",
+  });
+  assert.equal(reused.id, created.id);
+  assert.equal(chars.length, 2);
+});

@@ -196,8 +196,20 @@ function buildLooseMarkerPart(label: string, args: string): ParsedMessagePart {
             return { content: "", mediaType: "sticker" as const, mediaData: { label: arg } };
         case "位置":
             return { content: "", mediaType: "location" as const, mediaData: { label: arg } };
-        case "名片":
-            return { content: "", mediaType: "contact_card" as const, mediaData: { contactCardName: arg, label: arg } };
+        case "名片": {
+            const parts = arg.split(/[|｜]/);
+            const name = (parts[0] || "").trim();
+            const intro = parts.slice(1).join("｜").trim();
+            return {
+                content: "",
+                mediaType: "contact_card" as const,
+                mediaData: {
+                    contactCardName: name || arg,
+                    label: name || arg,
+                    ...(intro ? { contactCardIntro: intro } : {}),
+                },
+            };
+        }
         case "音乐分享":
             return { content: "", mediaType: "music_share" as const, mediaData: { musicTitle: arg, label: arg } };
         case "音乐": {
@@ -362,14 +374,23 @@ const RICH_PATTERNS: {
         },
     },
     {
-        // 推荐联系人名片：[名片:角色名]。名字在渲染时按推荐人同世界实时解析，
-        // 查无此人也放行成卡——点击后可现场生成该角色档案（幻觉转建档）。
+        // 推荐联系人名片：[名片:角色名] 或 [名片:角色名|简短介绍]。名字在渲染时按推荐人同世界实时解析，
+        // 查无此人也放行成卡——点击后可一键在推荐人名下建档为专属 NPC。
         regex: new RegExp(`\\[名片${C}([^\\]]+)\\]`),
-        build: (m) => ({
-            content: "",
-            mediaType: "contact_card" as const,
-            mediaData: { contactCardName: m[1].trim(), label: m[1].trim() },
-        }),
+        build: (m) => {
+            const parts = m[1].trim().split(/[|｜]/);
+            const name = (parts[0] || "").trim();
+            const intro = parts.slice(1).join("｜").trim();
+            return {
+                content: "",
+                mediaType: "contact_card" as const,
+                mediaData: {
+                    contactCardName: name || m[1].trim(),
+                    label: name || m[1].trim(),
+                    ...(intro ? { contactCardIntro: intro } : {}),
+                },
+            };
+        },
     },
     {
         regex: new RegExp(`\\[照片${C}(使用参考图|不使用参考图)${C}([^\\]]+)\\]`),
@@ -394,6 +415,17 @@ const RICH_PATTERNS: {
             mediaType: "location",
             mediaData: { label: m[1] },
         }),
+    },
+    {
+        regex: /\[POKE\]([\s\S]*?)\[\/POKE\]/i,
+        build: (m) => {
+            const action = (m[1] || "").trim();
+            return {
+                content: action,
+                mediaType: "poke" as const,
+                mediaData: { pokeAction: action },
+            };
+        },
     },
     {
         regex: /\[([^\]]+)拍了拍([^\]]+)\]/,

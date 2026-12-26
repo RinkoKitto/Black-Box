@@ -4,10 +4,11 @@ import { useState, useEffect, useCallback, useRef, useMemo, memo, useId } from "
 import { findCustomStickerByName, resolveCustomStickerUrl } from "@/lib/custom-sticker-storage";
 import { isMediaStoreRef, loadMediaObjectUrl } from "@/lib/media-cache-storage";
 import { getChatImageFromIndexedDB } from "@/lib/chat-asset-storage";
-import { ChatMessage, createOrGetSession, loadChatAppSettings, resolveMeetingInviteCardConfig, updateMessageMediaStatus, updateMessageMediaData } from "@/lib/chat-storage";
-import { resolveContactCard } from "@/lib/contact-card";
+import { addChatContact, ChatMessage, createOrGetSession, loadChatAppSettings, resolveMeetingInviteCardConfig, updateMessageMediaStatus, updateMessageMediaData } from "@/lib/chat-storage";
+import { createNpcFromContactCard, ensureRichNpcFromContactCard, resolveContactCard } from "@/lib/contact-card";
 import { CHAT_OPEN_SESSION_EVENT, dispatchOpenAddContact } from "@/lib/chat-notification-events";
 import { MediaPreviewOverlay } from "@/components/chat/media-preview-overlay";
+import { FilePreviewModal } from "@/components/chat/file-preview-modal";
 import { findStickerByName } from "@/lib/sticker-data";
 import { splitBilingualText } from "@/lib/bilingual-text";
 import { isInvisibleOrWhitespaceOnly } from "@/lib/rich-message-parser";
@@ -750,33 +751,29 @@ function RedPacketBubble({ msg, userName, onShowDetail }: {
     const allClaimed = d?.status === "opened" || claimedBy.length >= totalRecipients;
     const isDone = allClaimed || isDeclined;
     const userShare = userName ? claimedAmounts[userName] : undefined;
-
-    const bgClass = isDeclined
-        ? "bg-declined-gradient"
-        : isDone ? "bg-opened-gradient" : "bg-redpacket-gradient";
+    const statusLabel = isDeclined
+        ? "已退回"
+        : allClaimed
+            ? (totalRecipients > 1 ? `已领完 (${claimedBy.length}/${totalRecipients})` : "已领取")
+            : (totalRecipients > 1 && claimedBy.length > 0 ? `领取红包 (${claimedBy.length}/${totalRecipients})` : "领取红包");
 
     return (
         <div
-            className={`chat-red-packet-card w-[240px] rounded-xl overflow-hidden cursor-pointer ${!isDone ? "red-packet-pulse" : ""}`}
+            className={`chat-red-packet-card w-[220px] rounded-[18px] px-3.5 py-3 cursor-pointer flex flex-col gap-1.5 ${!isDone ? "red-packet-pulse" : ""}`}
             onClick={() => onShowDetail?.(msg)}
         >
-            <div className={`chat-red-packet-body p-4 flex items-center gap-3 min-h-[70px] ${bgClass}`}>
-                <div className="ts-32 shrink-0">🧧</div>
-                <div className="flex-1 min-w-0">
-                    <div className="text-white ts-15 font-medium">
-                        {d?.label || "恭喜发财，大吉大利"}
-                    </div>
-                    {userShare != null && (
-                        <div className="ts-20 font-bold mt-1 ui-text-white-85">¥{userShare.toFixed(2)}</div>
-                    )}
-                    {isDeclined && <div className="ts-12 mt-1 ui-text-white-70">已退回</div>}
-                </div>
+            <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#6e7a8a]">
+                <span className="im-card-badge">¥</span>
+                <span>{msg.role === "user" ? "发出红包" : "给你发红包"}</span>
             </div>
-            <div className="ui-media-footer px-4 py-1.5 ts-11" {...(isDeclined ? { "data-status": "declined" } : {})}>
-                <span>微信红包</span>
-                {totalRecipients > 1 && claimedBy.length > 0 && (
-                    <span className="ml-1 opacity-70">· {claimedBy.length}/{totalRecipients}已领取</span>
-                )}
+            <div className="text-[22px] font-black tracking-[-0.5px] text-[#14181f] leading-snug break-words">
+                {userShare != null ? `¥${userShare.toFixed(2)}` : (d?.label || "恭喜发财，大吉大利")}
+            </div>
+            {userShare != null && d?.label && (
+                <div className="text-[11.5px] text-[#7c8694] truncate">{d.label}</div>
+            )}
+            <div className={`im-card-status-btn mt-1 ${isDeclined ? "is-declined" : isDone ? "is-done" : "is-pending"}`}>
+                {statusLabel}
             </div>
         </div>
     );
@@ -791,33 +788,26 @@ function TransferBubble({ msg, onShowDetail }: {
     const d = msg.mediaData;
     const isReceived = d?.status === "received";
     const isDeclined = d?.status === "declined";
-
-    const bgClass = isDeclined
-        ? "bg-declined-gradient"
-        : isReceived ? "bg-opened-gradient" : "bg-transfer-gradient";
+    const remark = d?.label && d.label !== "转账" ? d.label : "";
+    const statusLabel = isDeclined ? "已退回" : isReceived ? "已收款" : (msg.role === "user" ? "待对方收款" : "待收款");
 
     return (
         <div
-            className="chat-transfer-card w-[240px] rounded-xl overflow-hidden cursor-pointer"
+            className="chat-transfer-card w-[220px] rounded-[18px] px-3.5 py-3 cursor-pointer flex flex-col gap-1"
             onClick={() => onShowDetail?.(msg)}
         >
-            <div className={`chat-transfer-body p-4 flex items-center gap-3 ${bgClass}`}>
-                <div className="ts-28 shrink-0">💰</div>
-                <div className="flex-1">
-                    <div className="text-white ts-24 font-bold">¥{d?.amount?.toFixed(2)}</div>
-                    <div className="ts-13 mt-0.5 ui-text-white-85">{d?.label || "转账"}</div>
-                </div>
+            <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#6e7a8a]">
+                <span className="im-card-badge">¥</span>
+                <span>{d?.recipientName ? `转给 ${d.recipientName}` : (msg.role === "user" ? "发起转账" : "给你转账")}</span>
             </div>
-            {d?.recipientName && (
-                <div className={`px-4 py-1 ts-12 ui-text-white-70 ${bgClass}`}>转给 {d.recipientName}</div>
+            <div className="text-[25px] font-black tracking-[-0.5px] text-[#14181f] leading-tight mt-0.5">
+                ¥{(d?.amount ?? 0).toFixed(2)}
+            </div>
+            {remark && (
+                <div className="text-[11.5px] text-[#7c8694] truncate">{remark}</div>
             )}
-            <div
-                className="ui-media-footer px-4 py-2 ts-12 flex justify-between items-center"
-                {...(isDeclined ? { "data-status": "declined" } : {})}
-            >
-                <span>微信转账</span>
-                {isReceived && <span>已收款</span>}
-                {isDeclined && <span>已退回</span>}
+            <div className={`im-card-status-btn mt-1.5 ${isDeclined ? "is-declined" : isReceived ? "is-done" : "is-pending"}`}>
+                {statusLabel}
             </div>
         </div>
     );
@@ -842,25 +832,21 @@ function PaymentRequestBubble({ msg, charName, userName, onShowDetail }: {
 
     return (
         <div
-            className="chat-payment-request-card w-[248px] rounded-xl overflow-hidden cursor-pointer"
+            className="chat-payment-request-card w-[226px] rounded-[18px] px-3.5 py-3 cursor-pointer flex flex-col gap-1"
             onClick={() => onShowDetail?.(msg)}
         >
-            <div className={`chat-payment-request-body p-4 flex items-start gap-3 ${isDeclined ? "bg-declined-gradient" : isPaid ? "bg-opened-gradient" : "bg-transfer-gradient"}`}>
-                <div className="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center shrink-0 text-white">
-                    <ReceiptText size={22} strokeWidth={2.2} />
-                </div>
-                <div className="flex-1 min-w-0">
-                    <div className="text-white ts-12 ui-text-white-85">{requester}发起代付请求</div>
-                    <div className="text-white ts-24 font-bold mt-1">¥{amount}</div>
-                    <div className="ts-12 mt-1 ui-text-white-85 line-clamp-2">{itemsText || "商品订单"}</div>
-                </div>
+            <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#6e7a8a]">
+                <span className="im-card-badge">¥</span>
+                <span className="truncate">{requester}发起代付</span>
             </div>
-            <div
-                className="ui-media-footer px-4 py-2 ts-12 flex justify-between items-center"
-                {...(isDeclined ? { "data-status": "declined" } : {})}
-            >
-                <span>代付请求</span>
-                <span>{statusText}</span>
+            <div className="text-[25px] font-black tracking-[-0.5px] text-[#14181f] leading-tight mt-0.5">
+                ¥{amount}
+            </div>
+            {itemsText && (
+                <div className="text-[11.5px] text-[#7c8694] line-clamp-2">{itemsText}</div>
+            )}
+            <div className={`im-card-status-btn mt-1.5 ${isDeclined ? "is-declined" : isPaid ? "is-done" : "is-pending"}`}>
+                {statusText}
             </div>
         </div>
     );
@@ -1080,25 +1066,63 @@ function normalizeAppCardLayout(value: unknown): NormalizedAppCardLayout {
 
 function ContactCardBubble({ msg, characterId }: { msg: ChatMessage; characterId?: string }) {
     const contactName = msg.mediaData?.contactCardName || msg.mediaData?.label || "";
+    const contactIntro = msg.mediaData?.contactCardIntro || "";
+    const [revision, setRevision] = useState(0);
+    const [generating, setGenerating] = useState(false);
 
     const resolved = useMemo(
         () => (characterId && contactName ? resolveContactCard(characterId, contactName) : { character: null, isContact: false }),
-        [characterId, contactName],
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [characterId, contactName, revision],
     );
+
+    // 收到未建档的新人物名片时，后台自动调用 AI 按设定生成完整 NPC 角色卡
+    useEffect(() => {
+        if (!characterId || !contactName || resolved.character) return;
+        let cancelled = false;
+        setGenerating(true);
+        void ensureRichNpcFromContactCard({
+            recommenderCharacterId: characterId,
+            contactName,
+            intro: contactIntro,
+        }).finally(() => {
+            if (!cancelled) {
+                setGenerating(false);
+                setRevision((v) => v + 1);
+            }
+        });
+        const onReady = () => setRevision((v) => v + 1);
+        window.addEventListener("contact-card-npc-ready", onReady);
+        return () => {
+            cancelled = true;
+            window.removeEventListener("contact-card-npc-ready", onReady);
+        };
+    }, [characterId, contactName, contactIntro, resolved.character]);
 
     function handleClick(e: React.MouseEvent) {
         e.stopPropagation();
         if (!contactName) return;
         if (resolved.character && resolved.isContact) {
-            // 已是好友：直接打开与 TA 的会话
             const session = createOrGetSession(resolved.character.id);
             window.dispatchEvent(new CustomEvent(CHAT_OPEN_SESSION_EVENT, { detail: { sessionId: session.id } }));
             return;
         }
         if (resolved.character) {
-            // 已建档未添加：跳「添加朋友」页并预载资料
-            dispatchOpenAddContact(resolved.character.id);
+            addChatContact(resolved.character.id);
+            setRevision((v) => v + 1);
+            window.dispatchEvent(new CustomEvent("global-notice", { detail: `已添加「${resolved.character.name}」为好友` }));
             return;
+        }
+        if (characterId && !generating) {
+            const created = createNpcFromContactCard({
+                recommenderCharacterId: characterId,
+                contactName,
+                intro: contactIntro,
+            });
+            if (created) {
+                setRevision((v) => v + 1);
+                window.dispatchEvent(new CustomEvent("global-notice", { detail: `已将「${created.name}」添加为专属 NPC` }));
+            }
         }
     }
 
@@ -1115,11 +1139,21 @@ function ContactCardBubble({ msg, characterId }: { msg: ChatMessage; characterId
                         <div className="chat-contact-card-name">{contactName || "联系人"}</div>
                         <div className="chat-contact-card-sub">
                             {resolved.character
-                                ? `微信号: ${resolved.character.wechatID || resolved.character.id.slice(0, 10)}`
-                                : "未建档"}
+                                ? (resolved.character.briefPersona || `微信号: ${resolved.character.wechatID || resolved.character.id.slice(0, 10)}`)
+                                : (generating ? "后台生成 NPC 档案中..." : (contactIntro ? contactIntro.slice(0, 26) : "点击建档为专属 NPC"))}
                         </div>
                     </div>
-                    {resolved.isContact && <span className="chat-contact-card-badge">已添加</span>}
+                    {resolved.isContact ? (
+                        <span className="chat-contact-card-badge">已添加</span>
+                    ) : generating ? (
+                        <span className="px-2 py-0.5 rounded-full bg-slate-200/80 text-slate-500 text-[11px] font-medium shrink-0">
+                            建档中
+                        </span>
+                    ) : (
+                        <span className="px-2 py-0.5 rounded-full bg-[#3b93f7] text-white text-[11px] font-semibold shrink-0">
+                            添加
+                        </span>
+                    )}
                 </div>
                 <div className="chat-contact-card-footer">个人名片</div>
             </div>
@@ -1152,51 +1186,28 @@ function GiftBubble({ msg }: { msg: ChatMessage }) {
         : "";
 
     return (
-        <div
-            className="chat-gift-card w-[248px] rounded-none"
-        >
-            <div
-                className="chat-gift-card-body relative min-h-[338px] px-5 py-5"
-            >
-                <div className="relative z-[1] min-h-[298px] flex flex-col">
-                    <div className="chat-gift-card-header flex items-start justify-between gap-4">
-                        <div className="min-w-0">
-                            <div className="chat-gift-card-kicker ts-11 uppercase font-semibold tracking-normal text-[var(--c-icon)]">Gift Card</div>
-                            <div className="chat-gift-card-source ts-12 text-[var(--c-text)] mt-1 truncate">{merchant}</div>
-                        </div>
-                        <div className="chat-gift-card-status ts-11 font-semibold px-2 py-1 shrink-0">
-                            已送出
-                        </div>
-                    </div>
-
-                    <div className="chat-gift-card-divider my-4 h-px" />
-
-                    <div className="chat-gift-card-main min-h-[86px]">
-                        <div className="min-w-0 flex-1">
-                            <div className="chat-gift-card-label ts-10 uppercase font-semibold text-[var(--c-icon)]">Selected Gift</div>
-                            <div className="chat-gift-card-title ts-24 font-semibold text-[var(--c-text-title)] leading-[1.12] break-words mt-1">
-                                {title}
-                            </div>
-                        </div>
-                    </div>
-
-                    <div className="chat-gift-card-grid mt-5 grid grid-cols-2 gap-x-4 gap-y-3">
-                        {recipient && (
-                            <GiftInfoCell label="收礼人" value={recipient} strong />
-                        )}
-                        <GiftInfoCell label="编号" value={`G-${serial}`} />
-                        <GiftInfoCell label="来源" value={merchant} />
-                        <GiftInfoCell label="礼物值" value={d?.giftPriceLabel || "心意礼物"} />
-                        {sentLabel && <GiftInfoCell label="送出" value={sentLabel} />}
-                    </div>
-
-                    <div className="flex-1" />
-
-                    <div className="chat-gift-card-footer mt-5 pt-3 flex items-center justify-between gap-3">
-                        <div className="ts-10 uppercase font-semibold text-[var(--c-icon)]">Gift Certificate</div>
-                        <div className="chat-gift-card-brand ts-10 font-semibold text-[var(--c-icon)]">AI PHONE</div>
-                    </div>
+        <div className="chat-gift-card w-[236px] rounded-[18px] px-4 py-3.5 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0 text-[12px] font-medium text-[#6e7a8a]">
+                    <span className="im-card-badge">礼</span>
+                    <span className="truncate">{merchant}</span>
                 </div>
+                <span className="chat-gift-card-status text-[11px] font-semibold px-2 py-0.5 shrink-0">
+                    已送出
+                </span>
+            </div>
+
+            <div className="text-[17px] font-bold text-[#14181f] leading-snug break-words">
+                {title}
+            </div>
+
+            <div className="chat-gift-card-divider h-px my-0.5" />
+
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-[11.5px]">
+                {recipient && <GiftInfoCell label="收礼人" value={recipient} strong />}
+                <GiftInfoCell label="编号" value={`G-${serial}`} />
+                <GiftInfoCell label="礼物值" value={d?.giftPriceLabel || "心意礼物"} />
+                {sentLabel && <GiftInfoCell label="送出" value={sentLabel} />}
             </div>
         </div>
     );
@@ -1621,8 +1632,8 @@ function QuoteBubble({ msg, displayContent, defaultTranslationExpanded = false }
     return (
         <div className="chat-quote-message max-w-full">
             {d?.quotePreview && (
-                <div className="chat-quote-preview bg-black/[0.06] border-l-[3px] border-l-black/15 px-2.5 py-1.5 ts-12 text-[var(--c-icon)] mb-1.5 rounded-r-[6px] truncate max-w-full">
-                    {d.quotePreview}
+                <div className="chat-quote-preview" title={d.quotePreview}>
+                    <span className="chat-quote-preview-text">{d.quotePreview}</span>
                 </div>
             )}
             {msg.content && <TextBubble content={displayContent ?? msg.content} defaultTranslationExpanded={defaultTranslationExpanded} manualTranslation={msg.mediaData?.manualTranslation} />}
@@ -1733,9 +1744,6 @@ export function MediaDetailModal({ msg, userName, onAccept, onClose }: MediaDeta
         onAccept({ ...msg, mediaData: updatedData }, `${userName}拒绝了${senderDisplay}的代付请求`, "decline_payment_request");
     };
 
-    // Gradient class
-    const gradientClass = isRedPacket ? "bg-redpacket-gradient" : isTransfer ? "bg-transfer-gradient" : "bg-transfer-gradient";
-
     // Status label
     let statusText = "";
     if (isRedPacket) {
@@ -1765,64 +1773,114 @@ export function MediaDetailModal({ msg, userName, onAccept, onClose }: MediaDeta
 
     return (
         <div className="modal-overlay" onClick={onClose}>
-            <div className="media-modal" onClick={(e) => e.stopPropagation()}>
-                {/* Header with gradient */}
-                <div className={`media-modal-header ${gradientClass}`}>
-                    <div className="media-modal-emoji">{isRedPacket ? "🧧" : isTransfer ? "💰" : "🧾"}</div>
-                    <div className="media-modal-amount">¥{modalAmountText}</div>
-                    <div className="media-modal-label">
+            <div
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                    background:
+                        "radial-gradient(circle at 86% 14%, rgba(59, 147, 247, 0.16) 0%, transparent 56%), rgba(255, 255, 255, 0.92)",
+                }}
+                className="w-[300px] max-w-[86vw] rounded-[22px] backdrop-blur-xl border border-white/95 shadow-[0_18px_46px_rgba(15,23,42,0.18),inset_0_1px_1px_rgba(255,255,255,1)] overflow-hidden"
+            >
+                {/* 顶部信息区（统一 iOS 27 浅蓝毛玻璃风格） */}
+                <div className="px-6 pt-6 pb-4 text-center">
+                    <div className="inline-flex items-center justify-center gap-1.5 text-[12.5px] font-medium text-[#6e7a8a]">
+                        <span className="im-card-badge">¥</span>
+                        <span>{isRedPacket ? "红包" : isTransfer ? "转账" : "代付请求"}</span>
+                    </div>
+                    <div className="mt-2 text-[32px] font-black tracking-[-0.6px] text-[#14181f] leading-tight">
+                        ¥{modalAmountText}
+                    </div>
+                    <div className="mt-1.5 text-[13.5px] font-medium text-[#374151] break-words">
                         {isRedPacket ? (d?.label || "恭喜发财，大吉大利") : isTransfer ? (d?.label || "转账") : "代付请求"}
                     </div>
-                    <div className="media-modal-sub">来自 {senderDisplay}</div>
+                    <div className="mt-1 text-[12px] text-[#8e99a8]">来自 {senderDisplay}</div>
                     {isTransfer && d?.recipientName && (
-                        <div className="media-modal-sub">转给 {d.recipientName}</div>
+                        <div className="mt-0.5 text-[12px] text-[#8e99a8]">转给 {d.recipientName}</div>
                     )}
                     {isRedPacket && totalRecipients > 1 && (
-                        <div className="media-modal-sub">共{totalRecipients}个 · 拼手气红包 · {claimedBy.length}/{totalRecipients}已领取</div>
+                        <div className="mt-1 text-[11.5px] text-[#8e99a8]">
+                            共{totalRecipients}个 · 拼手气红包 · {claimedBy.length}/{totalRecipients}已领取
+                        </div>
                     )}
                 </div>
 
-                {/* Body */}
-                <div className="media-modal-body">
+                {/* 底部操作与状态区 */}
+                <div className="px-5 pb-5 pt-2 border-t border-slate-200/60 space-y-3">
                     {isPaymentRequest && paymentItemsText ? (
-                        <div className="media-modal-list">
-                            <div className="media-modal-list-row" style={{ alignItems: "flex-start", gap: 12 }}>
-                                <span style={{ whiteSpace: "normal", lineHeight: 1.5 }}>{paymentItemsText}</span>
-                            </div>
+                        <div className="rounded-xl bg-white/75 px-3 py-2 text-[12.5px] text-slate-600 leading-relaxed">
+                            {paymentItemsText}
                         </div>
                     ) : null}
-                    {paymentError ? <div className="media-modal-status" style={{ color: "#b91c1c" }}>{paymentError}</div> : null}
+                    {paymentError ? (
+                        <div className="text-center text-[12.5px] text-rose-500 font-medium">{paymentError}</div>
+                    ) : null}
 
-                    {/* Claimed list for red packet */}
                     {isRedPacket && claimedBy.length > 0 && (
-                        <div className="media-modal-list">
+                        <div className="rounded-xl bg-white/75 divide-y divide-slate-100">
                             {claimedBy.map((name) => (
-                                <div key={name} className="media-modal-list-row">
+                                <div key={name} className="flex items-center justify-between px-3 py-2 text-[12.5px] text-slate-700">
                                     <span>{name}</span>
-                                    <span className="media-modal-list-amt">¥{(claimedAmounts[name] ?? 0).toFixed(2)}</span>
+                                    <span className="font-bold text-slate-900">¥{(claimedAmounts[name] ?? 0).toFixed(2)}</span>
                                 </div>
                             ))}
                         </div>
                     )}
 
-                    {/* Action buttons or status */}
                     {canClaimRedPacket ? (
-                        <div className="media-modal-actions">
-                            <button onClick={handleRedPacketAccept} className="ui-btn ui-btn-redpacket">领取</button>
-                            <button onClick={handleRedPacketDecline} className="ui-btn ui-btn-outline">退回</button>
+                        <div className="flex gap-2.5">
+                            <button
+                                type="button"
+                                onClick={handleRedPacketAccept}
+                                className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#4da1ff] to-[#2b86f6] text-white text-[13.5px] font-semibold shadow-[0_3px_10px_rgba(43,134,246,0.28)] cursor-pointer active:scale-[0.98]"
+                            >
+                                领取
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleRedPacketDecline}
+                                className="flex-1 py-2.5 rounded-xl bg-slate-100/90 text-slate-600 text-[13.5px] font-medium cursor-pointer active:scale-[0.98]"
+                            >
+                                退回
+                            </button>
                         </div>
                     ) : canActTransfer ? (
-                        <div className="media-modal-actions">
-                            <button onClick={handleTransferAccept} className="ui-btn ui-btn-transfer">收款</button>
-                            <button onClick={handleTransferDecline} className="ui-btn ui-btn-outline">退回</button>
+                        <div className="flex gap-2.5">
+                            <button
+                                type="button"
+                                onClick={handleTransferAccept}
+                                className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#4da1ff] to-[#2b86f6] text-white text-[13.5px] font-semibold shadow-[0_3px_10px_rgba(43,134,246,0.28)] cursor-pointer active:scale-[0.98]"
+                            >
+                                收款
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleTransferDecline}
+                                className="flex-1 py-2.5 rounded-xl bg-slate-100/90 text-slate-600 text-[13.5px] font-medium cursor-pointer active:scale-[0.98]"
+                            >
+                                退回
+                            </button>
                         </div>
                     ) : canActPaymentRequest ? (
-                        <div className="media-modal-actions">
-                            <button onClick={handlePaymentRequestAccept} className="ui-btn ui-btn-transfer">帮TA代付</button>
-                            <button onClick={handlePaymentRequestDecline} className="ui-btn ui-btn-outline">拒绝</button>
+                        <div className="flex gap-2.5">
+                            <button
+                                type="button"
+                                onClick={handlePaymentRequestAccept}
+                                className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#4da1ff] to-[#2b86f6] text-white text-[13.5px] font-semibold shadow-[0_3px_10px_rgba(43,134,246,0.28)] cursor-pointer active:scale-[0.98]"
+                            >
+                                帮TA代付
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handlePaymentRequestDecline}
+                                className="flex-1 py-2.5 rounded-xl bg-slate-100/90 text-slate-600 text-[13.5px] font-medium cursor-pointer active:scale-[0.98]"
+                            >
+                                拒绝
+                            </button>
                         </div>
                     ) : statusText ? (
-                        <div className="media-modal-status">{statusText}</div>
+                        <div className="py-2 rounded-xl bg-[#3b93f7]/12 text-center text-[13px] font-semibold text-[#3b82f6]">
+                            {statusText}
+                        </div>
                     ) : null}
                 </div>
             </div>
@@ -1922,6 +1980,7 @@ function MediaFileBubble({
     // 同 ImageBubble：弹窗内校验用 imageRetryError，生成失败走一次性弹窗
     const [imageRetryError, setImageRetryError] = useState("");
     const [imageFailureNotice, setImageFailureNotice] = useState("");
+    const [showFilePreview, setShowFilePreview] = useState(false);
 
     useEffect(() => {
         if (!isMediaStoreRef(rawUrl)) {
@@ -2128,23 +2187,28 @@ function MediaFileBubble({
         );
     }
 
+    const resolvedFileName = ensureExtension(title, "file");
     return (
         <div className="chat-media-file-wrap">
             <div className="chat-media-file-card chat-media-file-generic" onClick={(e) => {
                 e.stopPropagation();
                 if (!url) return;
-                // 与右侧保存按钮同路：iOS 走系统分享卡，其余平台常规下载（window.open 在 iOS 上会跳浏览器）
-                void (async () => {
-                    const { downloadUrl } = await import("@/lib/download-utils");
-                    await downloadUrl(url, ensureExtension(title, "file"));
-                })();
+                setShowFilePreview(true);
             }}>
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
                     <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" /><path d="M14 2v6h6" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" />
                 </svg>
                 <span className="chat-media-file-title">{title}</span>
             </div>
-            {url && <MediaSaveButton url={url} filename={ensureExtension(title, "file")} />}
+            {url && <MediaSaveButton url={url} filename={resolvedFileName} />}
+            {showFilePreview && url && typeof document !== "undefined" && createPortal(
+                <FilePreviewModal
+                    url={url}
+                    filename={resolvedFileName}
+                    onClose={() => setShowFilePreview(false)}
+                />,
+                document.body,
+            )}
         </div>
     );
 }
