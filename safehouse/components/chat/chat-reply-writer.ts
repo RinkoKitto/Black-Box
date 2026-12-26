@@ -167,7 +167,6 @@ export function createReplyWriter({
                 senderCharacterId: r.characterId,
             });
             let attachedState = false;
-            let savedAnyPart = false;
             for (const part of parts) {
                 throwIfGenerationStopped(guard);
                 // Filter deprecated live call action markers (historical call cards stay readable)
@@ -237,7 +236,6 @@ export function createReplyWriter({
                         senderCharacterId: r.characterId,
                         senderName: applied.senderName,
                     });
-                    savedAnyPart = true;
                     appendMessages(msg);
                     continue;
                 }
@@ -261,7 +259,6 @@ export function createReplyWriter({
                         senderCharacterId: r.characterId,
                         senderName: pokeSender,
                     });
-                    savedAnyPart = true;
                     appendMessages(msg);
                     dispatchChatMessageNotice({
                         sessionId: session.id,
@@ -298,7 +295,6 @@ export function createReplyWriter({
                 const msg = pushChatMessage(draft);
                 imageReplacementTasks.push(scheduleGeneratedImageReplacement(msg, r.characterId, guard));
                 if (attachHere) attachedState = true;
-                savedAnyPart = true;
                 appendMessages(msg);
                 const body = msg.content.trim()
                     || (msg.mediaType === "media_file" && msg.mediaData?.fileType === "image" && msg.mediaData?.label

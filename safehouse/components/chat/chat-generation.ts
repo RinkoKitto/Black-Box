@@ -449,7 +449,7 @@ export function createChatGeneration(context: GenerationContext) {
                 // 每轮 LLM 调用的思维链，onReasoning 先于该轮 onTextPart 触发
                 let pendingReasoning: string | undefined;
 
-                const result = await generateChatCompletion(session, latestMessages, {
+                await generateChatCompletion(session, latestMessages, {
                     appTags: theaterMode ? ["chat"] : ["chat", "text"],
                     signal: generationRun.controller.signal,
                 }, {

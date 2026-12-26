@@ -1,5 +1,4 @@
 "use client";
-
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     ChatSession,
@@ -11,37 +10,26 @@ import {
     loadChatSessions,
     saveChatSessions,
     pushChatMessage,
-    deleteChatMessage,
     deleteChatMessagesFrom,
-    deleteChatMessagesByIds,
     updateMessageMediaData,
     resolveChatBackgroundImage,
     resolveChatUserAvatar,
 } from "@/lib/chat-storage";
 import { MediaDetailModal, prewarmStickerCache } from "./message-bubble";
 import { GeneratedImageErrorDialog } from "./generated-image-error-dialog";
-import {
-    PhotoInputModal,
-    TextPhotoModal,
-    VoiceRecordModal,
-    RedPacketModal,
-    LocationInputModal,
-    SystemInstructionModal,
-} from "./rich-input-modals";
+import { PhotoInputModal, TextPhotoModal, VoiceRecordModal, RedPacketModal, LocationInputModal, SystemInstructionModal } from "./rich-input-modals";
 import { getStatusRegionConfig, isCustomStatusRegionActive, STATUS_REGION_UPDATED_EVENT } from "@/lib/chat-status-region";
 import { useChatBottomReserve } from "./use-chat-bottom-reserve";
 import { createPortal } from "react-dom";
-
 import { CHARACTERS_UPDATED_EVENT, loadCharacters } from "@/lib/character-storage";
 import { Character } from "@/lib/character-types";
-
 import { SafehouseChatSettings } from "@/features/chat-settings/chat-settings-view";
 import { loadChatSettings } from "@/features/chat-settings/store";
 import { PhoneCallOverlay } from "@/features/phone-call/phone-call-overlay";
 import { archiveCall } from "@/features/phone-call/archive";
 import { CallHistoryModal } from "@/features/phone-call/call-history-modal";
 import type { CallMode } from "@/features/phone-call/types";
-import { cleanupDeletedMessageMeta, loadAllReactions } from "@/features/message-actions/store";
+import { loadAllReactions } from "@/features/message-actions/store";
 import { ForwardModal } from "@/features/message-actions/forward-modal";
 import {
     appendNewRerollVersion,
@@ -51,13 +39,11 @@ import {
     type RerollSlotState,
 } from "@/features/chat-settings/reroll-versions";
 import { onAppEvent } from "@/lib/core/event-bus";
-import { ConfirmDialog } from "@/components/ui/modal";
 import { resolveUserIdentity, USER_IDENTITIES_UPDATED_EVENT } from "@/lib/settings-storage";
 import { cancelFollowUp } from "@/lib/follow-up-service";
 import { useKeyboardDismissAutoSend } from "@/components/chat/use-keyboard-dismiss-auto-send";
 import { PENDING_REPLY_PREFIX } from "@/lib/friend-request-engine";
 import type { UserIdentity } from "@/components/settings/user-identity";
-import { AlertCircle, Trash2, Forward, X } from "lucide-react";
 import { setDebugChatState } from "@/lib/debug-store";
 import { SessionCustomCSS } from "@/components/ui/session-custom-css";
 import { getMusicControlBridge } from "@/lib/music-control-bridge";
@@ -70,23 +56,20 @@ import { GROUP_SELF_KEY } from "@/lib/group-admin";
 import { hasActiveRun } from "./chat-generation-run";
 import { RichModalKind, ChatTextInputHandle, ChatTextInputBar } from "./chat-text-input-bar";
 import { RetryHintDialog } from "./chat-notices";
-import { isTransientMessage } from "./chat-message-window";
 import { useChatTimeline } from "./use-chat-timeline";
-import { RenderChatMessage, useChatProjection } from "./use-chat-projection";
+import { useChatProjection } from "./use-chat-projection";
 import { createChatDelivery } from "./chat-delivery";
 import { createChatGeneration } from "./chat-generation";
 import { ChatRoomHeader } from "./chat-room-header";
 import { ChatReasoningSheet } from "./chat-reasoning-sheet";
 import { useChatEditor } from "./use-chat-editor";
-import { getDeleteTargets } from "./chat-delete-targets";
 import { useChatDisplay } from "./use-chat-display";
 import { useChatEvents } from "./use-chat-events";
-import { useChatMessageMenu, getStoredActionMessageId } from "./use-chat-message-menu";
+import { useChatMessageMenu } from "./use-chat-message-menu";
 import { ChatStage } from "./chat-stage";
+import { useChatSelection } from "./use-chat-selection";
 
 const CHAT_THEATER_MODE_PREFIX = "chat-theater-mode:";
-
-// ── Rich media reprocessing on mount ──────────────────────────
 
 type ChatRoomProps = {
     session: ChatSession;
@@ -103,9 +86,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         jumpToStoredMessage, prepareInitialWindow, showInitialWindow,
         syncMessagesFromStorage, appendMessages,
         updateMessage, updateMedia, truncateMessages,
-        updateTransientMessage, removeTransientMessage, resetTransientMessages,
+        updateTransientMessage, resetTransientMessages,
     } = timeline;
-    const [stickerReady, setStickerReady] = useState(false);
+
     const [character, setCharacter] = useState<Character | null>(() => {
         const chars = loadCharacters();
         return chars.find(c => c.id === session.contactId) || null;
@@ -125,7 +108,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [showPlusMenu, setShowPlusMenu] = useState(false);
     const [showSettings, setShowSettings] = useState(false);
     const [userIdentity, setUserIdentity] = useState<UserIdentity | null>(null);
-    const [enterToSendEnabled, setEnterToSendEnabled] = useState(() => loadChatAppSettings().enterToSendEnabled === true);
+
     const [chatAppSettingsRevision, setChatAppSettingsRevision] = useState(0);
 
     // Rich media input modals
@@ -140,18 +123,13 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const chatTextInputRef = useRef<ChatTextInputHandle | null>(null);
 
     useEffect(() => {
-        const syncEnterToSend = () => {
-            setEnterToSendEnabled(loadChatAppSettings().enterToSendEnabled === true);
-            setChatAppSettingsRevision(value => value + 1);
+        const refresh = () => setChatAppSettingsRevision(value => value + 1);
+        window.addEventListener(CHAT_APP_SETTINGS_UPDATED_EVENT, refresh);
+        window.addEventListener(STATUS_REGION_UPDATED_EVENT, refresh);
+        return () => {
+            window.removeEventListener(CHAT_APP_SETTINGS_UPDATED_EVENT, refresh);
+            window.removeEventListener(STATUS_REGION_UPDATED_EVENT, refresh);
         };
-        window.addEventListener(CHAT_APP_SETTINGS_UPDATED_EVENT, syncEnterToSend);
-        return () => window.removeEventListener(CHAT_APP_SETTINGS_UPDATED_EVENT, syncEnterToSend);
-    }, []);
-
-    useEffect(() => {
-        const syncStatusRegion = () => setChatAppSettingsRevision(value => value + 1);
-        window.addEventListener(STATUS_REGION_UPDATED_EVENT, syncStatusRegion);
-        return () => window.removeEventListener(STATUS_REGION_UPDATED_EVENT, syncStatusRegion);
     }, []);
 
     useEffect(() => {
@@ -202,10 +180,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [activeMessageId, setActiveMessageId] = useState<string | null>(null);
     const [retryHintTargetId, setRetryHintTargetId] = useState<string | null>(null);
 
-    const [isMultiSelectMode, setIsMultiSelectMode] = useState(false);
-    const [selectedMessageIds, setSelectedMessageIds] = useState<Set<string>>(new Set());
-    const [showConfirmMultiDelete, setShowConfirmMultiDelete] = useState(false);
-
     const [showThinkingChain, setShowThinkingChain] = useState<boolean>(() =>
         !session.isGroup && session.contactId ? loadChatSettings(session.contactId).showThinkingChain : true
     );
@@ -231,7 +205,48 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const mountedRef = useRef(true);
     const isGeneratingRef = useRef(false);
 
-    useEffect(() => () => { mountedRef.current = false; }, []);
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            clearTimeout(chatToastTimer.current);
+        };
+    }, []);
+
+    // ── Toast helper ──
+    // useCallback 稳定引用：这些函数会进入传给 memo 子组件的回调链，每帧新建会击穿 memo。
+    const clearChatToast = useCallback(() => {
+        clearTimeout(chatToastTimer.current);
+        setChatToast(null);
+    }, []);
+
+    const showChatToast = useCallback((text: string, duration = 2000) => {
+        clearTimeout(chatToastTimer.current);
+        setChatToast(text);
+        if (duration > 0) {
+            chatToastTimer.current = setTimeout(() => setChatToast(null), duration);
+        }
+    }, []);
+
+    const showPersistentChatToast = useCallback((text: string) => {
+        clearTimeout(chatToastTimer.current);
+        setChatToast(text);
+    }, []);
+    const display = useChatDisplay(session, character, userIdentity, regexRevision);
+    const { groupCharacters, renderDisplayText, applyEditTextRegex, stripInvalidStickerParts } = display;
+    const projection = useChatProjection(displayMessages, renderDisplayText, character, userIdentity);
+    const closePanels = useCallback(() => {
+        setShowEmojiPanel(false);
+        setShowStickerPanel(false);
+        setShowPlusMenu(false);
+    }, []);
+    const {
+        isMultiSelectMode, selectedMessageIds, startMultiSelectFromMessage,
+        toggleMultiSelectedMessage, handleDeleteMessage, controls: selectionControls,
+    } = useChatSelection({
+        session, character, userIdentity, timeline, projection, setActiveMessageId,
+        setForwardQueue, setReactionsMap, closePanels, showChatToast,
+    });
 
     useChatBottomReserve(
         wrapperRef,
@@ -240,9 +255,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     );
 
     useChatEvents(session, timeline, isGeneratingRef, setIsGenerating, setLiveCSS);
-
-    const display = useChatDisplay(session, character, userIdentity, regexRevision);
-    const { groupCharacters, renderDisplayText, applyEditTextRegex, stripInvalidStickerParts } = display;
 
     useEffect(() => {
         const refreshRegexes = () => setRegexRevision(value => value + 1);
@@ -272,9 +284,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setUserIdentity(resolveUserIdentity(session.contactId, "chat"));
         resetTransientMessages();
         setActiveMessageId(null);
-        setIsMultiSelectMode(false);
-        setSelectedMessageIds(new Set());
-        setShowConfirmMultiDelete(false);
 
         // Prewarm sticker cache for all relevant characters, then load messages
         const msgs = prepareInitialWindow();
@@ -284,7 +293,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             : [session.contactId];
         Promise.all(charIds.map(id => prewarmStickerCache(id))).then(() => {
             if (cancelled) return;
-            setStickerReady(true);
+
             showInitialWindow(msgs);
         });
 
@@ -341,26 +350,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setDebugChatState({ session, messages });
         return () => { setDebugChatState(null); };
     }, [session, messages]);
-
-    // ── Toast helper ──
-    // useCallback 稳定引用：这些函数会进入传给 memo 子组件的回调链，每帧新建会击穿 memo。
-    const clearChatToast = useCallback(() => {
-        clearTimeout(chatToastTimer.current);
-        setChatToast(null);
-    }, []);
-
-    const showChatToast = useCallback((text: string, duration = 2000) => {
-        clearTimeout(chatToastTimer.current);
-        setChatToast(text);
-        if (duration > 0) {
-            chatToastTimer.current = setTimeout(() => setChatToast(null), duration);
-        }
-    }, []);
-
-    const showPersistentChatToast = useCallback((text: string) => {
-        clearTimeout(chatToastTimer.current);
-        setChatToast(text);
-    }, []);
 
     // 传给 memo(MessageBubble) 的回调必须稳定，否则每条可见气泡每次渲染都重跑
     // markdown/富文本解析。全部 useCallback 化。
@@ -587,9 +576,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     };
 
     const toggleTheaterMode = () => {
-        setShowPlusMenu(false);
-        setShowEmojiPanel(false);
-        setShowStickerPanel(false);
+        closePanels();
         setTheaterMode(prev => {
             const next = !prev;
             if (next) kvSet(CHAT_THEATER_MODE_PREFIX + session.id, "1");
@@ -676,75 +663,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         showChatToast, stripInvalidStickerParts, applyEditTextRegex, timeline,
     });
 
-    const handleDeleteMessage = (msgId: string) => {
-        if (isTransientMessage(msgId)) {
-            removeTransientMessage(msgId);
-            setActiveMessageId(null);
-            return;
-        }
-        setActiveMessageId(null);
-        const targetMsg = loadChatMessages(session.id).find(m => m.id === msgId);
-        if (!targetMsg) return;
-        deleteChatMessage(msgId);
-        cleanupDeletedMessageMeta([msgId]);
-        setReactionsMap(loadAllReactions());
-        syncMessagesFromStorage();
-    };
-
-    const projection = useChatProjection(displayMessages, renderDisplayText, character, userIdentity);
-    const { visibleSelectableMessageIds, getSelectableStoredMessageId } = projection;
-
-    const multiDeleteTargetIds = useMemo(() => {
-        if (selectedMessageIds.size === 0) return [];
-        const storedMessages = loadChatMessages(session.id);
-        return getDeleteTargets(storedMessages, visibleSelectableMessageIds, selectedMessageIds);
-    }, [selectedMessageIds, session.id, visibleSelectableMessageIds]);
-
-    const cancelMultiSelect = useCallback(() => {
-        setIsMultiSelectMode(false);
-        setSelectedMessageIds(new Set());
-        setShowConfirmMultiDelete(false);
-    }, []);
-
-    const toggleMultiSelectedMessage = useCallback((messageId: string) => {
-        setSelectedMessageIds(prev => {
-            const next = new Set(prev);
-            if (next.has(messageId)) next.delete(messageId);
-            else next.add(messageId);
-            return next;
-        });
-    }, []);
-
-    const startMultiSelectFromMessage = useCallback((msg: RenderChatMessage) => {
-        const storedId = getSelectableStoredMessageId(msg);
-        if (!storedId) return;
-        setActiveMessageId(null);
-        setShowEmojiPanel(false);
-        setShowStickerPanel(false);
-        setShowPlusMenu(false);
-        setIsMultiSelectMode(true);
-        setSelectedMessageIds(new Set([storedId]));
-    }, [getSelectableStoredMessageId]);
-
-    const confirmMultiDelete = useCallback(() => {
-        if (multiDeleteTargetIds.length === 0) {
-            showChatToast("请选择要删除的消息");
-            return;
-        }
-        setShowConfirmMultiDelete(true);
-    }, [multiDeleteTargetIds.length]);
-
-    const handleMultiDeleteConfirmed = () => {
-
-        setShowConfirmMultiDelete(false);
-        const deletedCount = deleteChatMessagesByIds(session.id, multiDeleteTargetIds);
-        cleanupDeletedMessageMeta(multiDeleteTargetIds);
-        setReactionsMap(loadAllReactions());
-        syncMessagesFromStorage();
-        cancelMultiSelect();
-        if (deletedCount > 0) showChatToast(`已删除 ${deletedCount} 条历史`);
-    };
-
     const menu = useChatMessageMenu({
         session, character, userIdentity, wrapperRef, setActiveMessageId, isMultiSelectMode,
         startMultiSelectFromMessage, setForwardQueue, showChatToast, handleDeleteMessage, editor,
@@ -790,9 +708,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 setReasoningSheetText={setReasoningSheetText} setQuotingMessage={setQuotingMessage}
                 setMediaDetailMsg={setMediaDetailMsg} showChatToast={showChatToast}
                 closePanels={() => {
-                    if (showEmojiPanel) setShowEmojiPanel(false);
-                    if (showStickerPanel) setShowStickerPanel(false);
-                    if (showPlusMenu) setShowPlusMenu(false);
+                    closePanels();
                     if (showCallMenu) setShowCallMenu(false);
                 }}
                 actions={{
@@ -803,54 +719,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             />
 
             {/* Input Bar — absolute at bottom, same layer as header */}
-            {isMultiSelectMode && (
-                <div className="im-multi-select-bar chat-room-main-pane" data-ui="multi-select">
-                    <div className="im-multi-select-pill im-glass-pill">
-                        <button
-                            type="button"
-                            className="im-multi-close-btn"
-                            onClick={cancelMultiSelect}
-                            aria-label="退出多选"
-                            title="退出多选"
-                        >
-                            <X size={18} strokeWidth={2} />
-                        </button>
-                        <span className="im-multi-count">已选 {selectedMessageIds.size} 条</span>
-                        <div className="im-multi-actions">
-                            <button
-                                type="button"
-                                className="im-multi-act-btn"
-                                disabled={selectedMessageIds.size === 0}
-                                onClick={() => {
-                                    const picked = messages.filter((m) => selectedMessageIds.has(getStoredActionMessageId(m)));
-                                    const charLabel = session.alias || character?.name || "对方";
-                                    setForwardQueue(
-                                        picked.map((m) => ({
-                                            senderLabel: m.role === "user" ? (userIdentity?.name || "我") : (session.isGroup ? (m.senderName || charLabel) : charLabel),
-                                            content: m.content?.trim() || m.mediaData?.label || "[媒体消息]",
-                                        })),
-                                    );
-                                    cancelMultiSelect();
-                                }}
-                                title="批量转发"
-                            >
-                                <Forward size={16} />
-                                <span>转发</span>
-                            </button>
-                            <button
-                                type="button"
-                                className="im-multi-act-btn is-danger"
-                                disabled={selectedMessageIds.size === 0 || multiDeleteTargetIds.length === 0}
-                                onClick={confirmMultiDelete}
-                                title="批量删除"
-                            >
-                                <Trash2 size={16} />
-                                <span>删除</span>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
+            {selectionControls}
 
             {!isMultiSelectMode && (
             <ChatTextInputBar
@@ -864,14 +733,13 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 muteUntilMs={session.isGroup && session.groupMutes?.[GROUP_SELF_KEY] ? new Date(session.groupMutes[GROUP_SELF_KEY]).getTime() : 0}
                 isGenerating={isGenerating}
                 theaterMode={theaterMode}
-                enterToSendEnabled={enterToSendEnabled}
+
                 quotingMessage={quotingMessage}
                 showEmojiPanel={showEmojiPanel}
                 showStickerPanel={showStickerPanel}
                 showPlusMenu={showPlusMenu}
                 onClearQuote={() => setQuotingMessage(null)}
-                onClosePanels={() => { setShowEmojiPanel(false); setShowStickerPanel(false); setShowPlusMenu(false); }}
-                onToggleEmojiPanel={() => { setShowEmojiPanel(!showEmojiPanel); setShowStickerPanel(false); setShowPlusMenu(false); }}
+                    onClosePanels={closePanels}
                 onToggleStickerPanel={() => { setShowStickerPanel(!showStickerPanel); setShowEmojiPanel(false); setShowPlusMenu(false); }}
                 onTogglePlusMenu={() => { setShowPlusMenu(!showPlusMenu); setShowEmojiPanel(false); setShowStickerPanel(false); }}
                 onToggleTheaterMode={toggleTheaterMode}
@@ -891,23 +759,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 onTriggerAIResponse={triggerAIResponse}
                 onSendSticker={(name, url) => { setShowStickerPanel(false); sendRichMessage("sticker", { label: name, stickerUrl: url }); }}
             />
-            )}
-
-            {showConfirmMultiDelete && (
-                <ConfirmDialog
-                    title="删除选中消息？"
-                    message={
-                        multiDeleteTargetIds.length > selectedMessageIds.size
-                            ? `将删除已选消息，并一并删除相邻已选消息之间的隐藏历史。实际删除 ${multiDeleteTargetIds.length} 条，删除后无法恢复。`
-                            : `将删除已选的 ${multiDeleteTargetIds.length} 条消息，删除后无法恢复。`
-                    }
-                    icon={AlertCircle}
-                    variant="danger"
-                    confirmLabel="删除"
-                    cancelLabel="取消"
-                    onConfirm={handleMultiDeleteConfirmed}
-                    onCancel={() => setShowConfirmMultiDelete(false)}
-                />
             )}
 
             {/* Settings Panel — portaled outside session-scoped CSS, preserves chat room mount */}

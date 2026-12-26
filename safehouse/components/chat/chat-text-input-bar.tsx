@@ -23,14 +23,12 @@ export const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     muteUntilMs: number;
     isGenerating: boolean;
     theaterMode: boolean;
-    enterToSendEnabled: boolean;
     quotingMessage: ChatMessage | null;
     showEmojiPanel: boolean;
     showStickerPanel: boolean;
     showPlusMenu: boolean;
     onClearQuote: () => void;
     onClosePanels: () => void;
-    onToggleEmojiPanel: () => void;
     onToggleStickerPanel: () => void;
     onTogglePlusMenu: () => void;
     onToggleTheaterMode: () => void;
@@ -51,14 +49,12 @@ export const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     muteUntilMs,
     isGenerating,
     theaterMode,
-    enterToSendEnabled,
     quotingMessage,
     showEmojiPanel,
     showStickerPanel,
     showPlusMenu,
     onClearQuote,
     onClosePanels,
-    onToggleEmojiPanel,
     onToggleStickerPanel,
     onTogglePlusMenu,
     onToggleTheaterMode,
