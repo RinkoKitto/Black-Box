@@ -1,12 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     ChatSession,
     ChatMessage,
     CHAT_APP_SETTINGS_UPDATED_EVENT,
-    CHAT_INITIAL_VISIBLE_MESSAGE_COUNT,
-    CHAT_LOAD_MORE_MESSAGE_COUNT,
     CHAT_REQUEST_REPLY_EVENT,
     loadChatAppSettings,
     loadChatMessages,
@@ -27,14 +25,12 @@ import {
     createResponseRoundId,
     getLatestStateValues,
     getLatestCharacterStateValues,
-    compareChatMessages,
     resolveChatBackgroundImage,
     resolveChatUserAvatar,
 } from "@/lib/chat-storage";
 import type { StateValue } from "@/lib/chat-storage";
 import { parseAIResponse, type ParsedMessagePart } from "@/lib/rich-message-parser";
 import { isKnownStickerLabel } from "@/lib/sticker-data";
-import { useLoadMoreOnScroll } from "./use-load-more-on-scroll";
 import { translateReasoningText } from "@/lib/reasoning-translate";
 import { autoTranslateUnbilingualReplies } from "@/lib/chat-auto-translate";
 import {
@@ -134,7 +130,6 @@ import {
     generateAndApplyChatGeneratedImage,
     isPendingChatGeneratedImageMessage,
 } from "@/lib/generated-image-retry";
-import { scrollElementWithinContainer } from "@/lib/dom-scroll";
 import { ChatFallbackAvatar } from "./chat-fallback-avatar";
 import { abortableDelay } from "@/lib/abort-utils";
 import {
@@ -164,8 +159,9 @@ import {
 } from "./chat-generation-run";
 import { RichModalKind, ChatTextInputHandle, ChatTextInputBar } from "./chat-text-input-bar";
 import { RetryHintDialog, MemoryWriteRequestCard, SystemInstructionCard } from "./chat-notices";
-import { TRANSIENT_MESSAGE_PREFIX, isTransientMessage, selectStoredMessageWindow } from "./chat-message-window";
+import { isTransientMessage } from "./chat-message-window";
 import { isAbortError as isAbortLikeError } from "@/lib/abort-utils";
+import { useChatTimeline } from "./use-chat-timeline";
 
 // ── Call system message detection ──────────────────────────
 // Call messages are stored with user/assistant role for correct prompt alternation,
@@ -315,20 +311,15 @@ type RenderChatMessage = ChatMessage & {
     displaySourceId?: string;
 };
 
-type ScrollAnchorSnapshot = {
-    messageId: string;
-    offsetDelta: number;
-};
-
-type PendingMessageJump = {
-    messageId: string;
-    fallbackMessageId?: string;
-};
-
 export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [liveCSS, setLiveCSS] = useState(session.customCSS || "");
-    const [messages, setMessages] = useState<ChatMessage[]>([]);
-    const [transientMessages, setTransientMessages] = useState<ChatMessage[]>([]);
+    const {
+        messages, displayMessages, hasMore, scrollRef, loadMore, loadMoreSentinelRef,
+        highlightMessageId, jumpToStoredMessage, prepareInitialWindow, showInitialWindow,
+        syncMessagesFromStorage, applyStoredMessageWindow, appendMessages, appendSavedMessage,
+        updateMessage, updateMedia, removeMessages, retractMessages, truncateMessages,
+        appendTransientMessage, updateTransientMessage, removeTransientMessage, resetTransientMessages,
+    } = useChatTimeline(session.id);
     const [stickerReady, setStickerReady] = useState(false);
     const [character, setCharacter] = useState<Character | null>(() => {
         const chars = loadCharacters();
@@ -480,46 +471,28 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [editingResponseContent, setEditingResponseContent] = useState("");
     const [expandedVoiceCallIds, setExpandedVoiceCallIds] = useState<Set<string>>(new Set());
     const [expandedBlacklistEventIds, setExpandedBlacklistEventIds] = useState<Set<string>>(new Set());
-    const [highlightMessageId, setHighlightMessageId] = useState<string | null>(null);
-    const [hasMore, setHasMore] = useState(false);
+
     const [activeCall, setActiveCall] = useState<{ mode: CallMode; incoming?: boolean } | null>(null);
     const [showCallMenu, setShowCallMenu] = useState(false);
     const [showCallHistory, setShowCallHistory] = useState(false);
     const [reactionsMap, setReactionsMap] = useState<Record<string, string[]>>(() => loadAllReactions());
     const [forwardQueue, setForwardQueue] = useState<Array<{ senderLabel: string; content: string }> | null>(null);
     const swipeReplyRef = useRef<{ msgId: string; startX: number; startY: number; triggered: boolean } | null>(null);
-    const INITIAL_LOAD = CHAT_INITIAL_VISIBLE_MESSAGE_COUNT;
-    const LOAD_MORE_COUNT = CHAT_LOAD_MORE_MESSAGE_COUNT;
 
     const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
     const startPosRef = useRef<{ x: number, y: number } | null>(null);
     const longPressTriggeredRef = useRef(false);
 
-    const scrollRef = useRef<HTMLDivElement>(null);
     const mountedRef = useRef(true);
     const isGeneratingRef = useRef(false);
-    const visibleMessagesRef = useRef<ChatMessage[]>([]);
-    const hasMoreRef = useRef(false);
+
     useEffect(() => () => { mountedRef.current = false; }, []);
-    useEffect(() => { visibleMessagesRef.current = messages; }, [messages]);
-    useEffect(() => { hasMoreRef.current = hasMore; }, [hasMore]);
+
     useChatBottomReserve(
         wrapperRef,
         scrollRef,
         `${session.id}:${isMultiSelectMode}:${showEmojiPanel}:${showStickerPanel}:${showPlusMenu}:${theaterMode}:${!!quotingMessage}`,
     );
-
-    const applyStoredMessageWindow = useCallback((allMsgs: ChatMessage[]) => {
-        const { nextMessages, nextHasMore } = selectStoredMessageWindow(allMsgs, visibleMessagesRef.current, hasMoreRef.current, INITIAL_LOAD);
-        visibleMessagesRef.current = nextMessages;
-        hasMoreRef.current = nextHasMore;
-        setHasMore(nextHasMore);
-        setMessages(nextMessages);
-    }, []);
-
-    const syncMessagesFromStorage = useCallback(() => {
-        applyStoredMessageWindow(loadChatMessages(session.id));
-    }, [applyStoredMessageWindow, session.id]);
 
     const closeContextMenu = () => {
         setActiveMessageId(null);
@@ -579,7 +552,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     useEffect(() => {
         const flushCallback = (text: string) => {
             const sysMsg = pushChatMessage({ sessionId: session.id, role: "system", content: text });
-            setMessages(prev => [...prev, sysMsg]);
+            appendMessages(sysMsg);
         };
         setChatActive(true, flushCallback);
         return () => { setChatActive(false); };
@@ -597,11 +570,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const onMessageSaved = (e: Event) => {
             const detail = (e as CustomEvent<{ sessionId?: string; message?: ChatMessage }>).detail;
             if (detail?.sessionId !== session.id || !detail.message) return;
-            setMessages(prev => (
-                prev.some(item => item.id === detail.message!.id)
-                    ? prev
-                    : [...prev, detail.message!]
-            ));
+            appendSavedMessage(detail.message);
         };
         const onFired = (e: Event) => {
             const detail = (e as CustomEvent).detail;
@@ -707,7 +676,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     ), [session.isGroup]);
 
     // 显示正则结果缓存：每条消息每次渲染都会跑一遍用户正则管道（含正则编译与宏展开），
-    // 长列表 + 频繁 setMessages 时是全列表卡顿的主因。结果对 (placement,offline,text) 是
+    // 长列表 + 频繁更新消息 时是全列表卡顿的主因。结果对 (placement,offline,text) 是
     // 纯函数，regex/宏引擎变化时整体清空即可。
     const displayTextCacheRef = useRef<Map<string, string>>(new Map());
     // 渲染期同步失效：regexes/宏引擎变化后的那一帧渲染发生在 useEffect 清理之前，
@@ -837,27 +806,22 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
     useEffect(() => {
         setUserIdentity(resolveUserIdentity(session.contactId, "chat"));
-        setTransientMessages([]);
+        resetTransientMessages();
         setContextMenuAnchor(null);
         setIsMultiSelectMode(false);
         setSelectedMessageIds(new Set());
         setShowConfirmMultiDelete(false);
 
         // Prewarm sticker cache for all relevant characters, then load messages
-        const allMsgs = loadChatMessages(session.id);
-        const msgs = allMsgs.length > INITIAL_LOAD ? allMsgs.slice(-INITIAL_LOAD) : allMsgs;
-        const nextHasMore = allMsgs.length > INITIAL_LOAD;
-        hasMoreRef.current = nextHasMore;
-        setHasMore(nextHasMore);
+        const msgs = prepareInitialWindow();
+        let cancelled = false;
         const charIds = session.isGroup && session.participantIds
             ? session.participantIds
             : [session.contactId];
         Promise.all(charIds.map(id => prewarmStickerCache(id))).then(() => {
+            if (cancelled) return;
             setStickerReady(true);
-            needsInitialScrollRef.current = true;
-            prevMsgCountRef.current = 0;
-            visibleMessagesRef.current = msgs;
-            setMessages(msgs);
+            showInitialWindow(msgs);
         });
 
         // If a background generation is still in progress, show loading indicator.
@@ -905,278 +869,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             kvRemove(pendingKey);
             void runManagedGeneration({ history: msgs, onDecline: triggerReply });
         }
+        return () => { cancelled = true; };
     }, [session.id]);
-
-    const needsInitialScrollRef = useRef(true);
-    const prevMsgCountRef = useRef(0);
-    const loadingMoreRef = useRef(false);
-    const loadMoreSentinelRef = useRef<HTMLButtonElement | null>(null);
-    const loadMoreScrollRestoreRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
-    const loadMoreAnchorRef = useRef<ScrollAnchorSnapshot | null>(null);
-    const loadMoreResizeObserverRef = useRef<ResizeObserver | null>(null);
-    const loadMoreAnchorTimerRef = useRef<number | null>(null);
-    const initialScrollVersionRef = useRef(0);
-    const pendingSearchJumpRef = useRef<PendingMessageJump | null>(null);
-    const searchJumpHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-    const stopLoadMoreAnchorTracking = useCallback(() => {
-        loadMoreResizeObserverRef.current?.disconnect();
-        loadMoreResizeObserverRef.current = null;
-        if (loadMoreAnchorTimerRef.current !== null) {
-            window.clearTimeout(loadMoreAnchorTimerRef.current);
-            loadMoreAnchorTimerRef.current = null;
-        }
-        loadMoreAnchorRef.current = null;
-    }, []);
-
-    useEffect(() => stopLoadMoreAnchorTracking, [stopLoadMoreAnchorTracking]);
-    useEffect(() => () => {
-        if (searchJumpHighlightTimerRef.current) clearTimeout(searchJumpHighlightTimerRef.current);
-    }, []);
-
-    const flashMessageHighlight = useCallback((messageId: string) => {
-        setHighlightMessageId(messageId);
-        if (searchJumpHighlightTimerRef.current) {
-            clearTimeout(searchJumpHighlightTimerRef.current);
-        }
-        searchJumpHighlightTimerRef.current = setTimeout(() => {
-            setHighlightMessageId(current => current === messageId ? null : current);
-            searchJumpHighlightTimerRef.current = null;
-        }, 2000);
-    }, []);
-
-    const captureScrollAnchor = useCallback((): ScrollAnchorSnapshot | null => {
-        const el = scrollRef.current;
-        if (!el) return null;
-        const containerRect = el.getBoundingClientRect();
-        const candidates = Array.from(el.querySelectorAll<HTMLElement>('[id^="message-"]'));
-        for (const candidate of candidates) {
-            const rect = candidate.getBoundingClientRect();
-            if (rect.bottom <= containerRect.top) continue;
-            if (rect.top >= containerRect.bottom) continue;
-            return {
-                messageId: candidate.id.replace(/^message-/, ""),
-                offsetDelta: candidate.offsetTop - el.scrollTop,
-            };
-        }
-        return null;
-    }, []);
-
-    const restoreScrollAnchor = useCallback((anchor: ScrollAnchorSnapshot | null): boolean => {
-        const el = scrollRef.current;
-        if (!el || !anchor) return false;
-        const target = document.getElementById(`message-${anchor.messageId}`);
-        if (!target) return false;
-        el.scrollTop = target.offsetTop - anchor.offsetDelta;
-        return true;
-    }, []);
-
-    const watchLoadMoreAnchorImages = useCallback((anchor: ScrollAnchorSnapshot | null) => {
-        const el = scrollRef.current;
-        if (!el || !anchor) {
-            stopLoadMoreAnchorTracking();
-            return;
-        }
-        const target = document.getElementById(`message-${anchor.messageId}`);
-        if (!target) {
-            stopLoadMoreAnchorTracking();
-            return;
-        }
-
-        loadMoreResizeObserverRef.current?.disconnect();
-        loadMoreResizeObserverRef.current = null;
-        if (loadMoreAnchorTimerRef.current !== null) {
-            window.clearTimeout(loadMoreAnchorTimerRef.current);
-            loadMoreAnchorTimerRef.current = null;
-        }
-
-        const targetTop = target.getBoundingClientRect().top;
-        const imagesAboveAnchor = Array.from(el.querySelectorAll("img"))
-            .filter(img => img.getBoundingClientRect().top < targetTop);
-
-        if (imagesAboveAnchor.length === 0) {
-            stopLoadMoreAnchorTracking();
-            return;
-        }
-
-        const restoreAfterImageResize = () => {
-            if (loadMoreAnchorRef.current !== anchor) return;
-            restoreScrollAnchor(anchor);
-            requestAnimationFrame(() => restoreScrollAnchor(anchor));
-        };
-
-        if (typeof ResizeObserver !== "undefined") {
-            const observer = new ResizeObserver(restoreAfterImageResize);
-            imagesAboveAnchor.forEach(img => observer.observe(img));
-            loadMoreResizeObserverRef.current = observer;
-        }
-
-        imagesAboveAnchor.forEach(img => {
-            img.addEventListener("load", restoreAfterImageResize, { once: true });
-            img.addEventListener("error", restoreAfterImageResize, { once: true });
-            img.decode?.().then(restoreAfterImageResize).catch(() => {});
-        });
-
-        loadMoreAnchorTimerRef.current = window.setTimeout(() => {
-            if (loadMoreAnchorRef.current === anchor) {
-                stopLoadMoreAnchorTracking();
-            }
-        }, 3000);
-    }, [restoreScrollAnchor, stopLoadMoreAnchorTracking]);
-
-    // 初次滚底后图片/字体加载还会推高 scrollHeight；在短暂窗口内盯住底部，
-    // 用户一旦接管滚动（触摸/滚轮）立即停手。
-    const initialScrollPinCleanupRef = useRef<(() => void) | null>(null);
-    const pinScrollToBottomUntilSettled = useCallback((el: HTMLElement, scrollVersion: number) => {
-        initialScrollPinCleanupRef.current?.();
-        let canceled = false;
-        const repin = () => {
-            if (canceled || initialScrollVersionRef.current !== scrollVersion) return;
-            el.scrollTop = el.scrollHeight;
-        };
-        repin();
-        const inner = (el.firstElementChild as HTMLElement | null) ?? el;
-        const ro = new ResizeObserver(repin);
-        ro.observe(inner);
-        let frames = 0;
-        const rafRepin = () => {
-            repin();
-            if (!canceled && ++frames < 6) requestAnimationFrame(rafRepin);
-        };
-        requestAnimationFrame(rafRepin);
-        const cancel = () => {
-            if (canceled) return;
-            canceled = true;
-            ro.disconnect();
-            window.clearTimeout(timer);
-            el.removeEventListener("pointerdown", cancel, true);
-            el.removeEventListener("wheel", cancel, true);
-            el.removeEventListener("touchmove", cancel, true);
-        };
-        const timer = window.setTimeout(cancel, 1200);
-        el.addEventListener("pointerdown", cancel, { capture: true });
-        el.addEventListener("wheel", cancel, { capture: true });
-        el.addEventListener("touchmove", cancel, { capture: true });
-        initialScrollPinCleanupRef.current = cancel;
-    }, []);
-
-    const loadMore = useCallback(() => {
-        if (!hasMore || loadingMoreRef.current) return;
-        stopLoadMoreAnchorTracking();
-        loadingMoreRef.current = true;
-        initialScrollVersionRef.current += 1;
-        const el = scrollRef.current;
-        if (el) {
-            loadMoreAnchorRef.current = captureScrollAnchor();
-            loadMoreScrollRestoreRef.current = {
-                scrollHeight: el.scrollHeight,
-                scrollTop: el.scrollTop,
-            };
-        }
-        const allMsgs = loadChatMessages(session.id);
-        const currentCount = messages.length;
-        const nextCount = Math.min(currentCount + LOAD_MORE_COUNT, allMsgs.length);
-        if (nextCount <= currentCount) {
-            hasMoreRef.current = false;
-            setHasMore(false);
-            stopLoadMoreAnchorTracking();
-            loadMoreScrollRestoreRef.current = null;
-            loadingMoreRef.current = false;
-            return;
-        }
-        const nextMessages = allMsgs.slice(-nextCount);
-        const nextHasMore = nextCount < allMsgs.length;
-        visibleMessagesRef.current = nextMessages;
-        hasMoreRef.current = nextHasMore;
-        setHasMore(nextHasMore);
-        setMessages(nextMessages);
-    }, [captureScrollAnchor, hasMore, messages.length, session.id, stopLoadMoreAnchorTracking]);
-    // 滚到接近顶部时自动加载更早的消息（按钮仍然保留，可点可滚）
-    useLoadMoreOnScroll({
-        rootRef: scrollRef,
-        sentinelRef: loadMoreSentinelRef,
-        enabled: hasMore,
-        onLoadMore: loadMore,
-    });
-
-    // useLayoutEffect: runs synchronously after DOM mutation, before browser paint
-    // Prevents flash of wrong scroll position, works reliably under transform: scale()
-    const displayMessages = useMemo(() => {
-        return [...messages, ...transientMessages]
-            .map((msg, index) => ({ msg, index }))
-            .sort((a, b) => {
-                const orderDiff = compareChatMessages(a.msg, b.msg);
-                return orderDiff !== 0 ? orderDiff : a.index - b.index;
-            })
-            .map(item => item.msg);
-    }, [messages, transientMessages]);
-
-    useLayoutEffect(() => {
-        const el = scrollRef.current;
-        const anchor = loadMoreAnchorRef.current;
-        const loadMoreRestore = loadMoreScrollRestoreRef.current;
-        if (loadMoreRestore) {
-            if (el && !restoreScrollAnchor(anchor)) {
-                el.scrollTop = loadMoreRestore.scrollTop + (el.scrollHeight - loadMoreRestore.scrollHeight);
-            }
-            loadMoreScrollRestoreRef.current = null;
-            loadingMoreRef.current = false;
-            prevMsgCountRef.current = displayMessages.length;
-            watchLoadMoreAnchorImages(anchor);
-            return;
-        }
-
-        const pendingJump = pendingSearchJumpRef.current;
-        if (pendingJump && el) {
-            const jumpIds = pendingJump.fallbackMessageId && pendingJump.fallbackMessageId !== pendingJump.messageId
-                ? [pendingJump.messageId, pendingJump.fallbackMessageId]
-                : [pendingJump.messageId];
-            const targetId = jumpIds.find(id => document.getElementById(`message-${id}`));
-            const target = targetId ? document.getElementById(`message-${targetId}`) as HTMLElement | null : null;
-            if (targetId && target) {
-                pendingSearchJumpRef.current = null;
-                scrollElementWithinContainer(el, target, { behavior: "smooth", block: "center" });
-                flashMessageHighlight(targetId);
-            } else {
-                pendingSearchJumpRef.current = null;
-            }
-            prevMsgCountRef.current = displayMessages.length;
-            return;
-        }
-
-        if (needsInitialScrollRef.current && displayMessages.length > 0 && el) {
-            needsInitialScrollRef.current = false;
-            prevMsgCountRef.current = displayMessages.length;
-            const scrollVersion = ++initialScrollVersionRef.current;
-
-            // Wait for all images inside the scroll container to finish loading, then scroll once
-            const imgs = Array.from(el.querySelectorAll("img"));
-            const pending = imgs.filter(img => !img.complete);
-            console.log(`[SCROLL] imgs total=${imgs.length}, pending=${pending.length}`);
-
-            if (pending.length === 0) {
-                pinScrollToBottomUntilSettled(el, scrollVersion);
-                console.log(`[SCROLL] done (no pending), sH=${el.scrollHeight}`);
-            } else {
-                let loaded = 0;
-                const onDone = () => {
-                    loaded++;
-                    if (loaded >= pending.length) {
-                        if (initialScrollVersionRef.current !== scrollVersion || loadingMoreRef.current) return;
-                        pinScrollToBottomUntilSettled(el, scrollVersion);
-                        console.log(`[SCROLL] done (all loaded), sH=${el.scrollHeight}`);
-                    }
-                };
-                for (const img of pending) {
-                    img.addEventListener("load", onDone, { once: true });
-                    img.addEventListener("error", onDone, { once: true });
-                }
-            }
-        } else if (displayMessages.length > prevMsgCountRef.current && el) {
-            el.scrollTop = el.scrollHeight;
-        }
-        prevMsgCountRef.current = displayMessages.length;
-    }, [displayMessages, flashMessageHighlight, restoreScrollAnchor, watchLoadMoreAnchorImages, pinScrollToBottomUntilSettled]);
 
     // Sync current session+messages to debug store for DebugPromptPanel
     useEffect(() => {
@@ -1241,9 +935,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             } : {}),
         };
         updateMessageMediaData(targetMsg.id, updatedMediaData);
-        setMessages(prev => prev.map(m =>
-            m.id === targetMsg.id ? { ...m, mediaData: updatedMediaData } : m
-        ));
+        updateMedia(targetMsg.id, updatedMediaData);
         // Insert action notification (correct role + mediaType for prompt formatting)
         const sysMsg = pushChatMessage({
             sessionId: session.id,
@@ -1252,7 +944,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             mediaType: actionType as ChatMessage["mediaType"],
             ...buildAssistantActionEditMeta(rawResponseText),
         });
-        setMessages(prev => [...prev, sysMsg]);
+        appendMessages(sysMsg);
     };
 
     // ── 群聊红包/转账动作处理 ──
@@ -1308,7 +1000,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             const newStatus = allClaimed ? "opened" as const : "pending" as const;
             const updatedData = { ...targetMsg.mediaData, status: newStatus, claimedBy, claimedAmounts };
             updateMessageMediaData(targetMsg.id, updatedData);
-            setMessages(prev => prev.map(m => m.id === targetMsg.id ? { ...m, mediaData: updatedData } : m));
+            updateMedia(targetMsg.id, updatedData);
             const sysMsg = pushChatMessage({
                 sessionId: session.id,
                 role: "assistant",
@@ -1318,7 +1010,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 senderName: claimerName,
                 ...buildAssistantActionEditMeta(`[${claimerName}领取了${ownerDisplay}的红包]`),
             });
-            setMessages(prev => [...prev, sysMsg]);
+            appendMessages(sysMsg);
         } else {
             const sysMsg = pushChatMessage({
                 sessionId: session.id,
@@ -1329,7 +1021,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 senderName: claimerName,
                 ...buildAssistantActionEditMeta(`[${claimerName}退回了${ownerDisplay}的红包]`),
             });
-            setMessages(prev => [...prev, sysMsg]);
+            appendMessages(sysMsg);
         }
     };
 
@@ -1351,7 +1043,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const newStatus = action === "accept" ? "received" as const : "declined" as const;
         const updatedData = { ...targetMsg.mediaData, status: newStatus };
         updateMessageMediaData(targetMsg.id, updatedData);
-        setMessages(prev => prev.map(m => m.id === targetMsg.id ? { ...m, mediaData: updatedData } : m));
+        updateMedia(targetMsg.id, updatedData);
         const isAccept = action === "accept";
         const sysText = isAccept
             ? `${claimerName}领取了${ownerDisplay}的转账`
@@ -1369,7 +1061,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     : `[${claimerName}退回了${ownerDisplay}的转账]`
             ),
         });
-        setMessages(prev => [...prev, sysMsg]);
+        appendMessages(sysMsg);
     };
 
     const handleGroupPaymentRequestAction = (action: "accept" | "decline", claimerName: string, ownerName?: string) => {
@@ -1391,7 +1083,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             paymentPayerName: claimerName,
         };
         updateMessageMediaData(targetMsg.id, updatedData);
-        setMessages(prev => prev.map(m => m.id === targetMsg.id ? { ...m, mediaData: updatedData } : m));
+        updateMedia(targetMsg.id, updatedData);
         const sysText = isAccept
             ? `${claimerName}接受了${ownerDisplay}的代付请求`
             : `${claimerName}拒绝了${ownerDisplay}的代付请求`;
@@ -1408,7 +1100,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     : `[${claimerName}拒绝了${ownerDisplay}的代付]`
             ),
         });
-        setMessages(prev => [...prev, sysMsg]);
+        appendMessages(sysMsg);
     };
 
     // Group admin action from AI output: validate permission + apply.
@@ -1441,7 +1133,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     // Helper: process group chat AI response parts with media filtering
     const processGroupParts = async (
         results: { characterId: string; characterName: string; responseText: string }[],
-        msgsSetter: typeof setMessages,
+
         guard?: GenerationRunGuard,
         roundReasoning?: string,
     ) => {
@@ -1547,7 +1239,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         senderName: applied.senderName,
                     });
                     savedAnyPart = true;
-                    msgsSetter(prev => [...prev, msg]);
+                    appendMessages(msg);
                     continue;
                 }
                 // Poke: keep it as a poke media message so UI renders it as a system notice.
@@ -1571,7 +1263,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         senderName: pokeSender,
                     });
                     savedAnyPart = true;
-                    msgsSetter(prev => [...prev, msg]);
+                    appendMessages(msg);
                     dispatchChatMessageNotice({
                         sessionId: session.id,
                         senderName: session.groupName || "群聊",
@@ -1608,7 +1300,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 imageReplacementTasks.push(scheduleGeneratedImageReplacement(msg, r.characterId, guard));
                 if (attachHere) attachedState = true;
                 savedAnyPart = true;
-                msgsSetter(prev => [...prev, msg]);
+                appendMessages(msg);
                 const body = msg.content.trim()
                     || (msg.mediaType === "media_file" && msg.mediaData?.fileType === "image" && msg.mediaData?.label
                         ? `发了一张照片: ${msg.mediaData.label}`
@@ -1640,7 +1332,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     senderCharacterId: r.characterId,
                     senderName: r.characterName,
                 });
-                msgsSetter(prev => [...prev, msg]);
+                appendMessages(msg);
             }
             if (stateValues.length > 0) {
                 currentStateByCharacter.set(r.characterId, stateValues);
@@ -1661,7 +1353,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             if (!found) {
                 const playMsg = pushChatMessage({ sessionId: session.id, role: "system", content: `${charName}播放了「${title}」`, mediaType: "music_notify" });
                 const failMsg = pushChatMessage({ sessionId: session.id, role: "system", content: "没有找到这个音乐哦~", mediaType: "music_not_found", mediaData: { musicTitle: title } });
-                setMessages(prev => [...prev, playMsg, failMsg]);
+                appendMessages(playMsg, failMsg);
                 return;
             }
 
@@ -1687,12 +1379,12 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 });
             }
             const okMsg = pushChatMessage({ sessionId: session.id, role: "system", content: `${charName}播放了「${playedTitle}」`, mediaType: "music_notify" });
-            setMessages(prev => [...prev, okMsg]);
+            appendMessages(okMsg);
         } catch (err) {
             console.warn("[AutoPlay] Failed:", err);
             const playMsg = pushChatMessage({ sessionId: session.id, role: "system", content: `${charName}播放了「${title}」`, mediaType: "music_notify" });
             const failMsg = pushChatMessage({ sessionId: session.id, role: "system", content: "没有找到这个音乐哦~" });
-            setMessages(prev => [...prev, playMsg, failMsg]);
+            appendMessages(playMsg, failMsg);
         }
     };
 
@@ -1719,7 +1411,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     // 传给 memo(MessageBubble) 的回调必须稳定，否则每条可见气泡每次渲染都重跑
     // markdown/富文本解析。全部 useCallback 化。
     const handleBubbleUpdate = useCallback((updated: ChatMessage) => {
-        setMessages(prev => prev.map(m => m.id === updated.id ? updated : m));
+        updateMessage(updated.id, () => updated);
     }, []);
 
     const handleBubbleSystemMessage = useCallback((text: string) => {
@@ -1728,7 +1420,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             role: "system",
             content: text,
         });
-        setMessages(prev => [...prev, sysMsg]);
+        appendMessages(sysMsg);
     }, [session.id]);
 
     const handleBubbleActionSelect = useCallback((text: string) => {
@@ -1874,7 +1566,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         });
         if (recalledMessageIds.length > 0) {
             const recalledSet = new Set(recalledMessageIds);
-            setMessages(prev => prev.map(m => recalledSet.has(m.id) ? { ...m, isRetracted: true } : m));
+            retractMessages(recalledSet);
         }
         throwIfGenerationStopped(options);
 
@@ -1960,7 +1652,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     stateValues: stateValues.length > 0 ? stateValues : undefined,
                     freshStateValues,
                 });
-                setMessages(prev => [...prev, aiMsg]);
+                appendMessages(aiMsg);
             }
             return { hasVisible: false, stateValues, triggerCall, hasDecline };
         }
@@ -2047,7 +1739,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const publishVisibleMessage = (entry: { draft: AssistantMessageDraft; afterPublish?: (message: ChatMessage) => void }): ChatMessage => {
             throwIfGenerationStopped(options);
             const msg = pushChatMessage(entry.draft);
-            setMessages(prev => [...prev, msg]);
+            appendMessages(msg);
             dispatchVisibleNotice(msg);
             const body = getNoticeBody(msg);
             if (body) {
@@ -2125,34 +1817,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             content,
             mediaType: "tool_notice",
         });
-        setMessages(prev => [...prev, msg]);
-    };
-
-    const appendTransientMessage = (
-        role: ChatMessage["role"],
-        content: string,
-        mediaType?: ChatMessage["mediaType"],
-        mediaData?: ChatMessage["mediaData"],
-    ) => {
-        const transientMsg: ChatMessage = {
-            id: `${TRANSIENT_MESSAGE_PREFIX}${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-            sessionId: session.id,
-            role,
-            content,
-            status: "sent",
-            createdAt: new Date().toISOString(),
-            ...(mediaType ? { mediaType } : {}),
-            ...(mediaData ? { mediaData } : {}),
-        };
-        setTransientMessages(prev => [...prev, transientMsg]);
-    };
-
-    const updateTransientMessage = (msgId: string, updater: (msg: ChatMessage) => ChatMessage) => {
-        setTransientMessages(prev => prev.map(msg => msg.id === msgId ? updater(msg) : msg));
-    };
-
-    const removeTransientMessage = (msgId: string) => {
-        setTransientMessages(prev => prev.filter(msg => msg.id !== msgId));
+        appendMessages(msg);
     };
 
     const handleToolExecution = (results: ToolResult[], guard?: GenerationRunGuard, toolExecutionId?: string) => {
@@ -2183,7 +1848,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         senderName: result.actorName,
                     } : {}),
                 });
-                setMessages(prev => [...prev, msg]);
+                appendMessages(msg);
             }
         }
     };
@@ -2316,7 +1981,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 if (results.length === 0) {
                     showChatToast("群聊回复没有标出是谁说的，这条没有记到任何人身上");
                 }
-                await processGroupParts(results, setMessages, generationGuard, roundReasoning);
+                await processGroupParts(results, generationGuard, roundReasoning);
             } else {
                 let capturedReasoning: string | undefined;
                 const cr = await generateChatCompletion(
@@ -2343,7 +2008,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 role: "system",
                 content: `⚠️ ${errorPrefix}: ${error?.message || String(error)}`,
             });
-            setMessages(prev => [...prev, errorMsg]);
+            appendMessages(errorMsg);
         } finally {
             if (finishGenerationRun(session.id, generationRunId)) {
                 isGeneratingRef.current = false;
@@ -2392,7 +2057,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 mediaType: "poke",
                 mediaData: { pokeSender, pokeTarget },
             });
-            setMessages(prev => [...prev, sysMsg]);
+            appendMessages(sysMsg);
             setPendingGenerate(true);
             return true;
         }
@@ -2405,7 +2070,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             mediaData,
             ...(mediaUrl ? { mediaUrl } : {}),
         });
-        setMessages(prev => [...prev, newMsg]);
+        appendMessages(newMsg);
         // 内联 dataURL 不常驻落库：外置媒体仓回写引用（异步，不阻塞发送）
         if (mediaUrl?.startsWith("data:") || mediaData?.stickerUrl?.startsWith("data:")) {
             void import("@/lib/chat-storage").then(m => m.externalizeChatMessageMedia(newMsg.id));
@@ -2431,7 +2096,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             content: trimmed,
             mediaType: "system_instruction",
         });
-        setMessages(prev => [...prev, newMsg]);
+        appendMessages(newMsg);
         setPendingGenerate(true);
         return true;
     };
@@ -2505,7 +2170,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             streamedImageReplacementTasks.push(scheduleGeneratedImageReplacement(msg, senderInfo.characterId, generationGuard));
                             attachedState = true;
                             savedAnyPart = true;
-                            setMessages(prev => [...prev, msg]);
+                            appendMessages(msg);
                         }
                         if (!savedAnyPart && (statusPanel || innerMonologue || roundReasoning)) {
                             throwIfGenerationStopped(generationGuard);
@@ -2527,7 +2192,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                 senderCharacterId: senderInfo.characterId,
                                 senderName: senderInfo.characterName,
                             });
-                            setMessages(prev => [...prev, msg]);
+                            appendMessages(msg);
                         }
                     },
                     onToolNotice: (notice) => {
@@ -2558,7 +2223,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         const visibleResults = parseGroupChatResponse(content, nameToId)
                             .filter(item => item.responseText.trim());
                         if (visibleResults.length > 0) {
-                            await processGroupParts(visibleResults, setMessages, generationGuard, reasoning);
+                            await processGroupParts(visibleResults, generationGuard, reasoning);
                         }
 
                         throwIfGenerationStopped(generationGuard);
@@ -2603,7 +2268,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     await Promise.allSettled(streamedImageReplacementTasks);
                     throwIfGenerationStopped(generationGuard);
                 }
-                await processGroupParts(results, setMessages, generationGuard, pendingGroupReasoning);
+                await processGroupParts(results, generationGuard, pendingGroupReasoning);
             } else {
                 let lastSendResult: Awaited<ReturnType<typeof splitAndSaveAIMessages>> | undefined;
                 // 每轮 LLM 调用的思维链，onReasoning 先于该轮 onTextPart 触发
@@ -2655,7 +2320,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             nativeToolReasoning: reasoning,
                             nativeToolOpenRouterReasoningDetails: openRouterReasoningDetails,
                         });
-                        setMessages(prev => [...prev, carrier]);
+                        appendMessages(carrier);
                         trackNativeToolCalls(session.id, generationRunId, toolCalls.map(call => ({ id: call.id, name: call.name })));
                     },
                     onNativeToolResult: ({ toolCallId, name, content, toolExecutionId }) => {
@@ -2668,7 +2333,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             toolExecutionId,
                             nativeToolResult: { toolCallId, name, content },
                         });
-                        setMessages(prev => [...prev, msg]);
+                        appendMessages(msg);
                         resolveNativeToolCall(session.id, generationRunId, toolCallId);
                     },
                     onToolExecution: (results, _historyContent, options) => {
@@ -2690,7 +2355,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 role: "system",
                 content: `⚠️ 发送失败: ${error?.message || String(error)}`
             });
-            setMessages(prev => [...prev, errorMsg]);
+            appendMessages(errorMsg);
         } finally {
             if (finishGenerationRun(session.id, generationRunId)) {
                 isGeneratingRef.current = false;
@@ -2814,7 +2479,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             mediaType: isQuoting ? "quote" : undefined,
             mediaData: isQuoting ? quoteData : undefined,
         });
-        setMessages(prev => [...prev, newMsg]);
+        appendMessages(newMsg);
         setPendingGenerate(true);
         if (options?.autoReply) void triggerAIResponse();
         return true;
@@ -2830,7 +2495,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 meetingInviteResolvedAt: resolvedAt,
             };
             updateMessageMediaData(invite.id, nextMediaData);
-            setMessages((current) => current.map((item) => item.id === invite.id ? { ...item, mediaData: nextMediaData } : item));
+            updateMedia(invite.id, nextMediaData);
             // 按普通用户消息落库并立即触发回复，让角色真实收到拒绝而不是只改卡片外观。
             handleSendText("不同意", { autoReply: true });
             return;
@@ -2842,7 +2507,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             meetingInviteResolvedAt: resolvedAt,
         };
         updateMessageMediaData(invite.id, nextMediaData);
-        setMessages((current) => current.map((item) => item.id === invite.id ? { ...item, mediaData: nextMediaData } : item));
+        updateMedia(invite.id, nextMediaData);
         showChatToast("已同意线下见面邀请");
     };
 
@@ -2858,7 +2523,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             friendRequestResolvedAt: resolvedAt,
         };
         updateMessageMediaData(msg.id, nextMediaData);
-        setMessages((current) => current.map((item) => item.id === msg.id ? { ...item, mediaData: nextMediaData } : item));
+        updateMedia(msg.id, nextMediaData);
         if (action !== "accept" || session.isGroup) return;
 
         const charLabel = character?.name || msg.mediaData?.label || "对方";
@@ -2923,7 +2588,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
         // Delete this message and everything after it
         deleteChatMessagesFrom(msgId);
-        setMessages(prev => prev.slice(0, msgIndex));
+        truncateMessages(msgIndex);
         setActiveMessageId(null);
 
         // Cancel any pending follow-up for this session
@@ -3004,10 +2669,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             // synthesizedFromText 保留旧值，AI 语音会因文字不一致自动重新合成
             const nextMediaData = { ...originalMessage.mediaData, label: nextContent };
             updateMessageMediaData(editingMessageId, nextMediaData);
-            setMessages(prev => prev.map(m => m.id === editingMessageId ? { ...m, mediaData: nextMediaData } : m));
+            updateMedia(editingMessageId, nextMediaData);
         } else {
             editChatMessage(editingMessageId, nextContent);
-            setMessages(prev => prev.map(m => m.id === editingMessageId ? { ...m, content: nextContent } : m));
+            updateMessage(editingMessageId, item => ({ ...item, content: nextContent }));
         }
         setEditingMessageId(null);
         setEditingContent("");
@@ -3419,7 +3084,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         characterId: session.contactId, characterName: charLabel,
                         senderRole: m.role === "user" ? "user" : "assistant", content: previewText,
                     });
-                    if (notice) setMessages(prev => [...prev, notice]);
+                    if (notice) appendMessages(notice);
                     else if (favorited) showChatToast("已取消收藏");
                 }}
                 onEdit={() => {
@@ -3864,54 +3529,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
     /* Settings panel is rendered as an overlay (not early return) to preserve chat scroll position */
 
-    const jumpToStoredMessage = useCallback((messageId: string) => {
-        const allMsgs = loadChatMessages(session.id);
-        const targetIndex = allMsgs.findIndex(msg => msg.id === messageId);
-        if (targetIndex < 0) return;
-
-        let nextCount = Math.min(INITIAL_LOAD, allMsgs.length);
-        while (allMsgs.length - nextCount > targetIndex) {
-            nextCount = Math.min(allMsgs.length, nextCount + LOAD_MORE_COUNT);
-        }
-        const computedStartIndex = Math.max(0, allMsgs.length - nextCount);
-        const currentFirstVisibleId = visibleMessagesRef.current.find(msg => !isTransientMessage(msg))?.id;
-        const currentStartIndex = currentFirstVisibleId
-            ? allMsgs.findIndex(msg => msg.id === currentFirstVisibleId)
-            : -1;
-        const startIndex = currentStartIndex >= 0
-            ? Math.min(computedStartIndex, currentStartIndex)
-            : computedStartIndex;
-        const nextMessages = allMsgs.slice(startIndex);
-        const targetMsg = allMsgs[targetIndex];
-        const batchKey = targetMsg?.role === "assistant" && targetMsg.responseBatchId && targetMsg.rawResponseText?.trim()
-            ? `${targetMsg.responseRoundId || ""}\x1f${targetMsg.responseBatchId}\x1f${targetMsg.rawResponseText}`
-            : "";
-        const fallbackMessageId = batchKey
-            ? nextMessages.find(msg => (
-                msg.role === "assistant" &&
-                msg.responseBatchId &&
-                msg.rawResponseText?.trim() &&
-                `${msg.responseRoundId || ""}\x1f${msg.responseBatchId}\x1f${msg.rawResponseText}` === batchKey
-            ))?.id
-            : undefined;
-
-        stopLoadMoreAnchorTracking();
-        loadMoreScrollRestoreRef.current = null;
-        loadingMoreRef.current = false;
-        initialScrollVersionRef.current += 1;
-        needsInitialScrollRef.current = false;
-        pendingSearchJumpRef.current = {
-            messageId,
-            ...(fallbackMessageId && fallbackMessageId !== messageId ? { fallbackMessageId } : {}),
-        };
-
-        const nextHasMore = startIndex > 0;
-        visibleMessagesRef.current = nextMessages;
-        hasMoreRef.current = nextHasMore;
-        setHasMore(nextHasMore);
-        setMessages(nextMessages);
-    }, [session.id, stopLoadMoreAnchorTracking]);
-
     const editingMessage = editingMessageId ? messages.find(m => m.id === editingMessageId) : null;
     const editingSystemInstruction = editingMessage ? isSystemInstructionMessage(editingMessage) : false;
 
@@ -4120,7 +3737,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                         const groupMsgIds = groupMessages.map(m => m.id);
                                         applyLocalDelete(() => {
                                             groupMsgIds.forEach(id => deleteChatMessage(id));
-                                            setMessages(prev => prev.filter(m => !groupMsgIds.includes(m.id)));
+                                            removeMessages(groupMsgIds);
                                         });
                                     })}
                                 </div>
@@ -4927,7 +4544,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     userName={userIdentity?.name || "你"}
                     groupSize={session.isGroup ? (session.participantIds?.length || 0) + (session.isSpectator ? 0 : 1) : undefined}
                     onAccept={(updatedMsg, sysText, actionType) => {
-                        setMessages(prev => prev.map(m => m.id === updatedMsg.id ? updatedMsg : m));
+                        updateMessage(updatedMsg.id, () => updatedMsg);
                         setMediaDetailMsg(null);
                         const claimerN = userIdentity?.name || "你";
                         const ownerN = updatedMsg.senderName || (updatedMsg.role === "assistant" ? (character?.name || "对方") : claimerN);
@@ -4936,7 +4553,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             mediaType: actionType as ChatMessage["mediaType"],
                             ...(session.isGroup ? { mediaData: { claimer: claimerN, owner: ownerN }, senderName: claimerN } : {}),
                         });
-                        setMessages(prev => [...prev, sysMsg]);
+                        appendMessages(sysMsg);
                     }}
                     onClose={() => setMediaDetailMsg(null)}
                 />
@@ -5061,7 +4678,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             characterId: character.id, characterName: character.name,
                             userName: userIdentity?.name || "我",
                         });
-                        setMessages(prev => [...prev, ...entries]);
+                        appendMessages(...entries);
                     }}
                 />,
                 wrapperRef.current.parentElement,
