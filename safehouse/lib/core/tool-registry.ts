@@ -69,6 +69,44 @@ export interface RegisteredToolEntry {
 }
 
 const toolRegistry = new Map<string, RegisteredToolEntry>();
+const replayCache = new Map<string, RegisteredToolResult>();
+const MAX_REPLAY_CACHE_ENTRIES = 200;
+
+function stableSerialize(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableSerialize).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
+    a.localeCompare(b),
+  );
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableSerialize(v)}`).join(",")}}`;
+}
+
+function buildReplayKey(call: RegisteredToolCall, requestId: string): string {
+  const argsSig = stableSerialize(call.arguments ?? {});
+  return `${requestId}::${call.name}::${call.id || ""}::${argsSig}`;
+}
+
+function storeReplayResult(key: string, result: RegisteredToolResult): void {
+  if (replayCache.size >= MAX_REPLAY_CACHE_ENTRIES) {
+    const oldestKey = replayCache.keys().next().value;
+    if (oldestKey !== undefined) replayCache.delete(oldestKey);
+  }
+  replayCache.set(key, result);
+}
+
+/**
+ * Clears cached tool replay results (all entries, or only those matching `requestId`).
+ */
+export function clearToolReplayCache(requestId?: string): void {
+  if (!requestId) {
+    replayCache.clear();
+    return;
+  }
+  const prefix = `${requestId}::`;
+  for (const key of Array.from(replayCache.keys())) {
+    if (key.startsWith(prefix)) replayCache.delete(key);
+  }
+}
 
 export function registerToolHandler(entry: RegisteredToolEntry): void {
   toolRegistry.set(entry.name, entry);
@@ -108,8 +146,23 @@ export async function executeRegisteredTool(
     };
   }
 
+  // Tool replay / idempotency protection: mutating tools (`write` | `delete`) with a `requestId`
+  // return their cached successful result on retry instead of duplicating side effects.
+  const isMutating = entry.effect === "write" || entry.effect === "delete";
+  const replayKey = isMutating && ctx.requestId ? buildReplayKey(call, ctx.requestId) : null;
+  if (replayKey) {
+    const cached = replayCache.get(replayKey);
+    if (cached) {
+      return { ...cached };
+    }
+  }
+
   try {
-    return await entry.handler(call, ctx);
+    const result = await entry.handler(call, ctx);
+    if (replayKey && result.success) {
+      storeReplayResult(replayKey, { ...result });
+    }
+    return result;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return {

@@ -23,6 +23,7 @@ export type ToolExecutionContext = {
     appId?: string;
     sessionId?: string;
     characterId?: string;
+    requestId?: string;
     sourceEngine?: "chat" | "group_chat" | "custom_app";
     memoryWriteScope?: MemoryWriteScope;
     isIsolatedBranch?: boolean;

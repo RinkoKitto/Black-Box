@@ -185,3 +185,76 @@ test("Stage 4: Calendar feature owns all 7 tools with effect metadata and cleanl
   const executorSrc = fs.readFileSync(path.join(safehouseDir, "lib/tool-executor.ts"), "utf8");
   assert.equal(/calendar-storage|calendar-utils|life-hub\/storage/.test(executorSrc), false);
 });
+
+test("Stage 5: tool replay protection prevents duplicate write/delete side effects on retry", async () => {
+  const tr = await loadVirtualModule(`export * from "@/lib/core/tool-registry";`);
+  tr.clearToolReplayCache();
+
+  let writeCalls = 0;
+  let readCalls = 0;
+  let shouldFailWrite = true;
+
+  tr.registerToolHandler({
+    name: "replay_test_write",
+    ownerFeature: "replay_test",
+    effect: "write",
+    handler: async (call) => {
+      writeCalls += 1;
+      if (shouldFailWrite) {
+        return { name: call.name, success: false, error: "transient error" };
+      }
+      return { name: call.name, success: true, data: `written#${writeCalls}` };
+    },
+  });
+
+  tr.registerToolHandler({
+    name: "replay_test_read",
+    ownerFeature: "replay_test",
+    effect: "read",
+    handler: async (call) => {
+      readCalls += 1;
+      return { name: call.name, success: true, data: `read#${readCalls}` };
+    },
+  });
+
+  const ctx1 = { characterId: "simon", requestId: "req_turn_001" };
+  const writeCall = { id: "tc_1", name: "replay_test_write", arguments: { title: "吃饭", date: "2026-12-26" } };
+
+  // 1. Failed write is NOT cached -> retry can still succeed
+  const failed = await tr.executeRegisteredTool(writeCall, ctx1);
+  assert.equal(failed?.success, false);
+  assert.equal(writeCalls, 1);
+
+  shouldFailWrite = false;
+  const firstOk = await tr.executeRegisteredTool(writeCall, ctx1);
+  assert.equal(firstOk?.success, true);
+  assert.equal(firstOk?.data, "written#2");
+  assert.equal(writeCalls, 2);
+
+  // 2. Replaying the same requestId + args (even with different key order) returns cached result without side effect
+  const replayed = await tr.executeRegisteredTool(
+    { id: "tc_1", name: "replay_test_write", arguments: { date: "2026-12-26", title: "吃饭" } },
+    ctx1,
+  );
+  assert.equal(replayed?.success, true);
+  assert.equal(replayed?.data, "written#2");
+  assert.equal(writeCalls, 2, "write handler must NOT execute a second time on retry");
+
+  // 3. New requestId executes normally
+  const freshTurn = await tr.executeRegisteredTool(writeCall, {
+    characterId: "simon",
+    requestId: "req_turn_002",
+  });
+  assert.equal(freshTurn?.data, "written#3");
+  assert.equal(writeCalls, 3);
+
+  // 4. Read tools are never blocked by replay cache
+  const r1 = await tr.executeRegisteredTool({ id: "tc_r", name: "replay_test_read", arguments: {} }, ctx1);
+  const r2 = await tr.executeRegisteredTool({ id: "tc_r", name: "replay_test_read", arguments: {} }, ctx1);
+  assert.equal(r1?.data, "read#1");
+  assert.equal(r2?.data, "read#2");
+  assert.equal(readCalls, 2);
+
+  tr.clearToolReplayCache();
+  tr.unregisterFeatureTools("replay_test");
+});

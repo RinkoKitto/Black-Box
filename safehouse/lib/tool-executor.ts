@@ -293,6 +293,7 @@ async function executeSingleToolCall(
         {
             characterId: context?.characterId ?? "",
             sessionId: context?.sessionId,
+            requestId: context?.requestId,
             isGroup: context?.sourceEngine === "group_chat",
             memoryWriteScope: context?.memoryWriteScope,
             isIsolatedBranch: context?.isIsolatedBranch,
