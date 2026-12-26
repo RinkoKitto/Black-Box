@@ -2,10 +2,8 @@
 
 // features/phone-call/call-note-modal.tsx — 浅蓝毛玻璃「通话笔记」弹窗（P2）
 
-import { useRef, useState } from "react";
 import { ChevronRight, Loader2, Pencil, Phone, RotateCw, Sparkles, Video, X } from "lucide-react";
-import { getCallHistoryById, updateCallHistorySummary } from "./call-history-store";
-import { generateCallSummary } from "./call-summary-service";
+import { useCallSummary } from "./use-call-summary";
 import { formatCallDuration } from "./types";
 
 export type CallNoteModalProps = {
@@ -21,12 +19,8 @@ export function CallNoteModal({
     onClose,
     onViewDetail,
 }: CallNoteModalProps) {
-    const [record, setRecord] = useState(() => getCallHistoryById(callHistoryId));
-    const [editing, setEditing] = useState(false);
-    const [draft, setDraft] = useState(record?.summary || "");
-    const [generating, setGenerating] = useState(false);
-    const [error, setError] = useState("");
-    const abortRef = useRef<AbortController | null>(null);
+    const { record, editing, setEditing, draft, setDraft, generating, error, setError,
+        generate: handleGenerate, save: handleSaveEdit } = useCallSummary(callHistoryId, userName);
 
     if (!record) {
         return (
@@ -60,39 +54,7 @@ export function CallNoteModal({
         (t) => (t.role === "user" || t.role === "assistant") && t.text.trim(),
     );
 
-    const handleClose = () => {
-        abortRef.current?.abort();
-        onClose();
-    };
-
-    const handleGenerate = async () => {
-        if (generating) return;
-        setError("");
-        setEditing(false);
-        setGenerating(true);
-        abortRef.current?.abort();
-        const ctrl = new AbortController();
-        abortRef.current = ctrl;
-        try {
-            const res = await generateCallSummary({ record, userName, signal: ctrl.signal });
-            if (ctrl.signal.aborted) return;
-            if (res.error) {
-                setError(res.error);
-            } else if (res.summary) {
-                setRecord({ ...record, summary: res.summary });
-                setDraft(res.summary);
-            }
-        } finally {
-            setGenerating(false);
-        }
-    };
-
-    const handleSaveEdit = () => {
-        const clean = draft.trim();
-        const updated = updateCallHistorySummary(record.id, clean);
-        if (updated) setRecord(updated);
-        setEditing(false);
-    };
+    const handleClose = onClose;
 
     return (
         <div

@@ -86,15 +86,15 @@ export function MessageActionSheet({
 
     return (
         <div
-            className="fixed inset-0 z-[115] flex flex-col items-center justify-center px-5 bg-slate-900/28 backdrop-blur-md"
+            className="fixed inset-0 z-[115] flex flex-col items-center justify-center px-5 bg-black/30"
             onClick={onClose}
         >
             <div
-                className="w-full max-w-[320px] flex flex-col items-center gap-3"
+                className="w-full max-w-[300px] max-h-full overflow-y-auto no-scrollbar flex flex-col items-center gap-3 [&>*]:shrink-0"
                 onClick={(e) => e.stopPropagation()}
             >
                 {/* 1. 顶部可左右滑动贴表情白胶囊（长按可自定义修改表情） */}
-                <div className="w-full rounded-full bg-white/95 shadow-[0_8px_28px_rgba(15,23,42,0.14)] border border-white px-2.5 py-2">
+                <div className="w-full rounded-full bg-white/85 backdrop-blur-xl shadow-[0_8px_28px_rgba(15,23,42,0.14)] border border-white px-2.5 py-2">
                     <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                         {palette.map((emoji, idx) => {
                             const selected = activeReactions.includes(emoji);
@@ -166,13 +166,13 @@ export function MessageActionSheet({
 
                 {/* 2. 中间消息预览气泡 */}
                 {previewText.trim() && (
-                    <div className="w-full rounded-2xl bg-white/95 shadow-[0_6px_22px_rgba(15,23,42,0.1)] px-4 py-3 text-[13.5px] text-slate-800 leading-relaxed line-clamp-3 break-words">
+                    <div className="w-full rounded-2xl bg-white/85 backdrop-blur-xl shadow-[0_6px_22px_rgba(15,23,42,0.1)] px-4 py-3 text-[13.5px] text-slate-800 leading-relaxed line-clamp-3 break-words">
                         {previewText}
                     </div>
                 )}
 
                 {/* 3. 下方圆角白卡竖排 6 项菜单（严格按顺序） */}
-                <div className="w-full rounded-[22px] bg-white/96 shadow-[0_12px_36px_rgba(15,23,42,0.16)] overflow-hidden py-1.5">
+                <div className="w-full rounded-[22px] bg-white/85 backdrop-blur-xl shadow-[0_12px_36px_rgba(15,23,42,0.16)] overflow-hidden py-1.5">
                     <button type="button" onClick={() => { onCopy(); onClose(); }} className="im-sheet-row">
                         <Copy className="w-[18px] h-[18px] text-slate-700" />
                         <span>复制</span>

@@ -1,3 +1,4 @@
+import { backgroundToolOutput } from "./background-tool-output";
 import { forModel } from "@/lib/ai-history";
 /**
  * Background follow-up service.
@@ -124,6 +125,22 @@ const backgroundReplyFiringSet = new Set<string>();
 // 聊天室挂载时查询它：中途进入也能立刻显示「正在输入」，补上事件错过的缝
 const backgroundGeneratingSessions = new Set<string>();
 const cancelledBackgroundSessions = new Set<string>();
+const backgroundRequests = new Map<string, AbortController>();
+
+async function withBackgroundRequest<T>(id: string, run: (signal: AbortSignal) => Promise<T>, cancelled: T): Promise<T> {
+    if (backgroundRequests.has(id) || cancelledBackgroundSessions.has(id)) return cancelled;
+    const ctrl = new AbortController();
+    backgroundRequests.set(id, ctrl);
+    try {
+        const result = await run(ctrl.signal);
+        return ctrl.signal.aborted ? cancelled : result;
+    } catch (err) {
+        if (ctrl.signal.aborted) return cancelled;
+        throw err;
+    } finally {
+        backgroundRequests.delete(id);
+    }
+}
 
 /** 该会话是否正有后台回复在生成（聊天室中途挂载时用来恢复输入中状态）。 */
 export function isBackgroundReplyGenerating(sessionId: string): boolean {
@@ -132,6 +149,7 @@ export function isBackgroundReplyGenerating(sessionId: string): boolean {
 
 export function cancelBackgroundGeneration(sessionId: string): void {
     if (!backgroundGeneratingSessions.has(sessionId) && !firingSet.has(sessionId)) return;
+    backgroundRequests.get(sessionId)?.abort();
     cancelledBackgroundSessions.add(sessionId);
     if (firingSet.has(sessionId)) cancelledWhileFiring.add(sessionId);
 }
@@ -157,6 +175,7 @@ export function startFollowUpService() {
 }
 
 export function stopFollowUpService() {
+    for (const ctrl of backgroundRequests.values()) ctrl.abort();
     if (stopInterval) { stopInterval(); stopInterval = null; }
     if (typeof window !== "undefined" && periodCareUpdateHandler) {
         window.removeEventListener("menstrual-period-care-updated", periodCareUpdateHandler);
@@ -197,11 +216,14 @@ export function scheduleFollowUp(sessionId: string, count: number, stateValues?:
     saveFollowUpSchedule({ sessionId, fireAt, count, delaySec });
 }
 
-export async function requestBackgroundChatReply(sessionId: string): Promise<{ ok: boolean; skipped?: string }> {
-    if (backgroundReplyFiringSet.has(sessionId)) return { ok: false, skipped: "already_running" };
+export async function requestBackgroundChatReply(sessionId: string, cloudReceipt?: string): Promise<{ ok: boolean; skipped?: string }> {
+    if (backgroundReplyFiringSet.has(sessionId) || backgroundGeneratingSessions.has(sessionId)) return { ok: false, skipped: "already_running" };
     if (hasActiveGenerationLock(sessionId)) return { ok: false, skipped: "room_generating" };
     const session = loadChatSessions().find(s => s.id === sessionId);
     if (!session) return { ok: false, skipped: "missing_session" };
+
+    if (cloudReceipt && (session.isGroup || session.isBlacklisted || isWithinQuietHours(Date.now(), session.contactId)
+        || loadChatMessages(sessionId, 1)[0]?.id !== cloudReceipt)) return { ok: false, skipped: "stale_or_quiet" };
 
     backgroundReplyFiringSet.add(sessionId);
     try {
@@ -211,7 +233,7 @@ export async function requestBackgroundChatReply(sessionId: string): Promise<{ o
         const rounds = await generateBackgroundCompletionRounds(
             session,
             latestMessages,
-            { appTags: session.isGroup ? undefined : ["chat", "text"] },
+            { appTags: session.isGroup ? undefined : ["chat", "text"], cloudToolFollowup: !!cloudReceipt },
         );
         if (isBackgroundGenerationCancelled(session.id)) return { ok: false, skipped: "cancelled" };
         const { hasVisible, stateValues } = await saveBackgroundCompletionRounds(
@@ -242,6 +264,7 @@ export async function requestBackgroundChatReply(sessionId: string): Promise<{ o
 
 /** Cancel any pending follow-up for a session (called when user sends a message). */
 export function cancelFollowUp(sessionId: string) {
+    backgroundRequests.get(sessionId)?.abort();
     clearFollowUpSchedule(sessionId);
     // 用户发了消息：冷场重连计数清零
     resetIdleReconnectForSession(sessionId);
@@ -283,7 +306,10 @@ async function generateBackgroundCompletionRounds(
     const rounds: BackgroundCompletionRound[] = [];
     // 每轮 LLM 调用的思维链：onReasoning 先于该轮 onTextPart 触发，挂到该轮文本上
     let pendingReasoning: string | undefined;
-    const result = await generateChatCompletion(session, messages, options, {
+    const result = await withBackgroundRequest(session.id, signal => generateChatCompletion(session, messages, {
+        ...options, signal, forceEnableTools: true,
+    }, {
+        onToolExecution: backgroundToolOutput(session, signal),
         onReasoning: (t) => { pendingReasoning = t; },
         onTextPart: (text, _senderInfo, meta) => {
             if (!text.trim()) return;
@@ -296,7 +322,8 @@ async function generateBackgroundCompletionRounds(
                 reasoningText,
             });
         },
-    });
+    }), null);
+    if (!result) return [];
     if (rounds.length === 0) {
         const fallback = flattenCompletionResult(result);
         if (fallback.trim()) rounds.push({ text: fallback, rawResponseText: fallback, reasoningText: pendingReasoning });
@@ -732,7 +759,10 @@ async function fireGroupAutoChat(sessionId: string) {
         backgroundGeneratingSessions.add(session.id);
         window.dispatchEvent(new CustomEvent("followup-started", { detail: { sessionId: session.id } }));
 
-        const results = await generateGroupChatCompletion(session, [...latestMessages, nudge]);
+        const results = await withBackgroundRequest(session.id, signal =>
+            generateGroupChatCompletion({ ...session, participantIds: activeIds }, [...latestMessages, nudge], {
+                onToolExecution: backgroundToolOutput(session, signal),
+            }, { signal, forceEnableTools: true }), []);
 
         for (const result of results) {
             // 安静时段（含角色专属）的成员这轮不冒泡（生成期间状态可能变化，落库前再查一次）

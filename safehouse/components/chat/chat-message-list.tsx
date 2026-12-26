@@ -157,7 +157,7 @@ export function ChatMessageList({ onCloseApp, activeSession, onSelectSession, on
                                 {identity?.avatarUrl ? (
                                     <img decoding="async" src={identity.avatarUrl} alt="Avatar" className="w-full h-full object-cover" />
                                 ) : (
-                                    <ChatFallbackAvatar />
+                                    <ChatFallbackAvatar name={identity?.name || "用户"} />
                                 )}
                             </div>
                             <div className="flex flex-col whitespace-nowrap">
@@ -422,7 +422,7 @@ export function ChatMessageList({ onCloseApp, activeSession, onSelectSession, on
                                         {searchResult.avatar ? (
                                             <img decoding="async" src={searchResult.avatar} className="w-full h-full object-cover" alt="" />
                                         ) : (
-                                            <ChatFallbackAvatar />
+                                            <ChatFallbackAvatar name={searchResult.name} />
                                         )}
                                     </div>
                                     <div className="menu-label-group">
@@ -702,7 +702,7 @@ function ContactPicker({ onClose, onSelect }: { onClose: () => void; onSelect: (
                                     {c.char.avatar ? (
                                         <img decoding="async" src={c.char.avatar} alt="" />
                                     ) : (
-                                        <ChatFallbackAvatar />
+                                        <ChatFallbackAvatar name={c.char.name} />
                                     )}
                                 </div>
                                 <span className="chat-contact-name">{c.char.name}</span>
@@ -746,7 +746,7 @@ function SessionItem({ session, onSelect, isPinned, charsById }: { session: Chat
                             {c.avatar ? (
                                 <img decoding="async" src={c.avatar} className="w-full h-full object-cover pointer-events-none" alt="" />
                             ) : (
-                                <ChatFallbackAvatar className="pointer-events-none" />
+                                <ChatFallbackAvatar name={c.name} className="pointer-events-none" />
                             )}
                         </div>
                     ))}
@@ -759,7 +759,7 @@ function SessionItem({ session, onSelect, isPinned, charsById }: { session: Chat
                     {character?.avatar ? (
                         <img decoding="async" src={character.avatar} className="w-full h-full object-cover pointer-events-none rounded-full" alt="" />
                     ) : (
-                        <ChatFallbackAvatar className="pointer-events-none rounded-full" />
+                        <ChatFallbackAvatar name={session.alias || character?.name} className="pointer-events-none rounded-full" />
                     )}
                     <span className="minimal-online-dot" />
                 </div>

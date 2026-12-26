@@ -141,7 +141,7 @@ test("Stage 2: app-navigation supports openApp params, back stack, closeApp, and
   nav.resetNavigationForTests();
 });
 
-test("Stage 4: Calendar feature owns all 7 tools with effect metadata and cleanly tears down on removal", async () => {
+test("Stage 4: Calendar feature owns all 8 tools with effect metadata and cleanly tears down on removal", async () => {
   const mod = await loadVirtualModule(`
     export * from "@/lib/core/app-registry";
     export * from "@/lib/core/tool-registry";
@@ -151,7 +151,8 @@ test("Stage 4: Calendar feature owns all 7 tools with effect metadata and cleanl
   `);
 
   const toolMap = new Map(mod.CALENDAR_TOOLS.map((t) => [t.name, t]));
-  assert.equal(toolMap.size, 7);
+  assert.equal(toolMap.size, 8);
+  assert.equal(toolMap.get("记录心情")?.effect, "write");
   assert.equal(toolMap.get("查看日程")?.effect, "read");
   assert.equal(toolMap.get("添加日程")?.effect, "write");
   assert.equal(toolMap.get("修改日程")?.effect, "write");
@@ -174,7 +175,7 @@ test("Stage 4: Calendar feature owns all 7 tools with effect metadata and cleanl
   }
   assert.ok(mod.listAppChatContextProviders().some((p) => p.appId === "calendar"));
 
-  // Removal drill: unregister removes all 7 tools + chatContext + UI without touching tool-executor
+  // Removal drill: unregister removes all 8 tools + chatContext + UI without touching tool-executor
   calHandle.unregister();
   for (const name of toolMap.keys()) {
     assert.equal(mod.hasRegisteredTool(name), false, `expected ${name} to be unregistered`);
@@ -349,4 +350,20 @@ test("Stage 6: tool-executor is a pure orchestrator and chat engines forward req
   assert.equal(memMap.get("写入记忆")?.effect, "write");
   assert.equal(memMap.get("检索记忆")?.effect, "read");
   assert.equal(memMap.get("整理记忆")?.writesMainlineMemory, true);
+});
+
+test("calendar opt-in exposes diary and schedule schemas without enabling medication or todos", async () => {
+  const api = await loadVirtualModule('export * from "@/lib/internal-capability-storage"');
+  const config = {id:api.CALENDAR_MANAGEMENT_CAPABILITY_ID,calendarEntriesOnly:true};
+  const tools = api.getInternalCapabilitySubToolDefinitions(config);
+  assert.equal(tools.length,5);
+  assert.equal(api.getInternalCapabilitySubToolDefinition(config,"打卡吃药"), null);
+  assert.equal(api.getInternalCapabilitySubToolDefinition(config,"添加待办"), null);
+  const schema = JSON.parse(api.getInternalCapabilitySubToolDefinition(config,"添加日程").parameterSchema);
+  assert.ok(schema.properties.owner.enum.includes("user"));
+  assert.ok(!schema.required.includes("endTime"));
+  const guide = api.getInternalCapabilityToolDefinition(config).usageGuide;
+  assert.match(guide,/记录心情/);
+  assert.doesNotMatch(guide,/打卡吃药|添加待办/);
+  assert.equal(api.getInternalCapabilitySubToolDefinitions({...config,calendarEntriesOnly:false}).length,8);
 });

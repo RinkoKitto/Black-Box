@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CalendarAccess } from "@/features/calendar/calendar-access";
 import { CalendarDays, ChevronLeft, User } from "lucide-react";
 import type { CalendarScheduleItem } from "@/lib/calendar-types";
 import {
@@ -198,6 +199,7 @@ export function PhoneCalendarIos({
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
+        <CalendarAccess />
       </div>
 
       {/* Main Scroll Area */}

@@ -13,8 +13,6 @@ export type ActiveCallSnapshot = {
     updatedAt: string;
 };
 
-const MAX_SNAPSHOT_TURNS = 30;
-
 const activeCallStore = createKvStore<Record<string, ActiveCallSnapshot>>(
     "safehouse-active-call-snapshot-v1",
     {},
@@ -22,15 +20,14 @@ const activeCallStore = createKvStore<Record<string, ActiveCallSnapshot>>(
 
 export function saveActiveCallSnapshot(snapshot: ActiveCallSnapshot): void {
     if (!snapshot.sessionId) return;
-    const capped: ActiveCallSnapshot = {
+    const saved: ActiveCallSnapshot = {
         ...snapshot,
         durationSec: Math.max(0, Math.floor(snapshot.durationSec)),
-        turns: snapshot.turns.slice(-MAX_SNAPSHOT_TURNS),
         updatedAt: snapshot.updatedAt || new Date().toISOString(),
     };
     activeCallStore.update((map) => ({
         ...(map && typeof map === "object" ? map : {}),
-        [snapshot.sessionId]: capped,
+        [snapshot.sessionId]: saved,
     }));
 }
 

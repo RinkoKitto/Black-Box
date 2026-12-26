@@ -63,6 +63,10 @@ class CloudStore:
                 """
             )
 
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(outbox_messages)")}
+            if "tool_followup" not in columns:
+                conn.execute("ALTER TABLE outbox_messages ADD COLUMN tool_followup INTEGER NOT NULL DEFAULT 0")
+
     def save_state(self, payload: dict[str, Any]) -> int:
         now_ms = int(time.time() * 1000)
         with self._lock, self._connect() as conn:
@@ -146,15 +150,16 @@ class CloudStore:
         *,
         created_at_iso: str,
         created_at_ms: int,
+        tool_followup: bool = False,
     ) -> dict[str, Any]:
         msg_id = f"cloud_msg_{created_at_ms}_{uuid.uuid4().hex[:8]}"
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO outbox_messages (id, character_id, character_name, content, created_at_iso, created_at_ms, delivered)
-                VALUES (?, ?, ?, ?, ?, ?, 0)
+                INSERT INTO outbox_messages (id, character_id, character_name, content, created_at_iso, created_at_ms, tool_followup, delivered)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 0)
                 """,
-                (msg_id, character_id, character_name, content, created_at_iso, int(created_at_ms)),
+                (msg_id, character_id, character_name, content, created_at_iso, int(created_at_ms), int(tool_followup)),
             )
         return {
             "id": msg_id,
@@ -163,13 +168,14 @@ class CloudStore:
             "content": content,
             "createdAt": created_at_iso,
             "createdAtMs": int(created_at_ms),
+            "toolFollowup": tool_followup,
         }
 
     def pull_undelivered(self, *, mark_delivered: bool = False, limit: int = 50) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT id, character_id, character_name, content, created_at_iso, created_at_ms
+                SELECT id, character_id, character_name, content, created_at_iso, created_at_ms, tool_followup
                 FROM outbox_messages
                 WHERE delivered = 0
                 ORDER BY created_at_ms ASC
@@ -185,6 +191,7 @@ class CloudStore:
                     "content": r["content"],
                     "createdAt": r["created_at_iso"],
                     "createdAtMs": r["created_at_ms"],
+                    "toolFollowup": bool(r["tool_followup"]),
                 }
                 for r in rows
             ]

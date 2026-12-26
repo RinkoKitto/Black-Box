@@ -3,7 +3,8 @@
 // features/phone-call/call-summary-card.tsx — 聊天内的浅蓝色半透明毛玻璃通话卡片（P1）
 
 import { ChevronRight, Phone, PhoneOff, Video } from "lucide-react";
-import { getCallHistoryById } from "./call-history-store";
+import { useSyncExternalStore } from "react";
+import { getCallHistoryById, subscribeCallHistory } from "./call-history-store";
 import { formatCallDuration } from "./types";
 
 export type CallSummaryCardProps = {
@@ -25,6 +26,7 @@ export function CallSummaryCard({
     createdAt,
     onOpen,
 }: CallSummaryCardProps) {
+    const summary = useSyncExternalStore(subscribeCallHistory, () => getCallHistoryById(callHistoryId)?.summary ?? null);
     const record = getCallHistoryById(callHistoryId);
 
     if (!record) {
@@ -79,6 +81,9 @@ export function CallSummaryCard({
                 <span className="block text-[11.5px] font-semibold font-mono text-[#526072] mt-0.5 leading-tight">
                     {subtitle}
                 </span>
+                {summary && !isMissed && (
+                    <span className="mt-1 line-clamp-3 text-xs leading-relaxed text-slate-600 break-words">{summary}</span>
+                )}
             </span>
 
             <ChevronRight className="w-4 h-4 text-slate-400/80 shrink-0" strokeWidth={2} />

@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { LIFE_HUB_UPDATED_EVENT } from "@/lib/life-hub/storage";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Plus, RefreshCw, Send, Sparkles, Trash2, X } from "lucide-react";
 import { Avatar } from "@/components/ui/primitives";
 import type { CalendarScheduleItem } from "@/lib/calendar-types";
@@ -48,6 +49,11 @@ export function CalendarMonthIos({
   const [showJumpPicker, setShowJumpPicker] = useState(false);
   const [pickerYear, setPickerYear] = useState(() => new Date().getFullYear());
   const [moodMap, setMoodMap] = useState<Record<string, DayMoodRecord>>(() => loadAllDayMoods());
+  useEffect(() => {
+    const refresh = () => setMoodMap(loadAllDayMoods());
+    window.addEventListener(LIFE_HUB_UPDATED_EVENT, refresh);
+    return () => window.removeEventListener(LIFE_HUB_UPDATED_EVENT, refresh);
+  }, []);
   const [activeMoodDate, setActiveMoodDate] = useState<string | null>(null);
   const [customEmoji, setCustomEmoji] = useState("");
   const [noteDraft, setNoteDraft] = useState("");

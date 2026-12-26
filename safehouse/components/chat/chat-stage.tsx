@@ -573,7 +573,7 @@ export function ChatStage({
                                                     {senderChar?.avatar ? (
                                                         <img decoding="async" src={senderChar.avatar} className="w-full h-full object-cover" alt="" />
                                                     ) : (
-                                                        <ChatFallbackAvatar />
+                                                        <ChatFallbackAvatar name={senderChar?.name || msg.senderName || character?.name} />
                                                     )}
                                                 </div>
                                                         </>

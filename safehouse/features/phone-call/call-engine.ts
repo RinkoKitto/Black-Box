@@ -79,12 +79,13 @@ function buildCallSystemPrompt(params: {
             : "",
         moodLines ? `【你此刻的心境】${moodLines}` : "",
         recentMsgs.length > 0
-            ? `【通话前最近的文字聊天参考】\n${recentMsgs
+            ? `【最近的文字聊天（含通话期间）】\n${recentMsgs
                 .map((m) => `${m.role === "user" ? userName : character.name}：${m.content.slice(0, 120)}`)
                 .join("\n")}`
             : "",
         [
             "【通话回复要求】",
+            "仅当对方本轮明确要求你给聊天发表情时，在口头回复末尾加 [CHAT_EMOJI:😊]，替换成你选的一个 emoji。系统会先发送再说话。没带该标记时不要声称已发送。",
             "1. 像真实打电话一样口语化、自然简短（通常 1~3 句）；如果一句话说完有自然停顿想接着补一句，可以用换行分成多条短句，不要写长篇大论、不要用 Markdown 列表、不要加舞台括号动作描写。",
             hasVideoFrame ? "2. 对方打开了摄像头，你可以自然结合画面里看到的内容回应，但不用像机器人一样逐项报景。" : "",
             allowAiHangup
@@ -104,6 +105,7 @@ export async function requestCallReply(params: {
     trigger: "greeting" | "user" | "silence";
     silenceMinutes?: number;
     frameDataUrl?: string | null;
+    toolsPrompt?: string;
     reserveRequest: () => boolean;
     signal?: AbortSignal;
 }): Promise<{ text: string; shouldHangup: boolean; error?: string }> {
@@ -120,7 +122,7 @@ export async function requestCallReply(params: {
         mode: params.mode,
         allowAiHangup,
         hasVideoFrame: Boolean(params.frameDataUrl),
-    });
+    }) + (params.toolsPrompt ? "\n" + params.toolsPrompt : "");
 
     const historyMessages: Array<{ role: string; content: string }> = params.turns
         .filter((t) => t.role === "user" || t.role === "assistant")

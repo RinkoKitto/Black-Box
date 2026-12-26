@@ -3,6 +3,7 @@
 // Registered via `defineApp` in `features/calendar/index.ts` so `lib/tool-executor.ts`
 // no longer imports calendar-storage, calendar-utils, or life-hub/storage.
 
+import { loadAllDayMoods, upsertDayMood } from "@/lib/life-hub/day-mood-store";
 import { loadCharacters } from "@/lib/character-storage";
 import {
   clockForCalendarOwner,
@@ -31,9 +32,10 @@ import type {
 } from "@/lib/core/tool-registry";
 import {
   CALENDAR_MANAGEMENT_CAPABILITY_ID,
-  getInternalCapability,
+  getInternalCapability, getInternalCapabilitySubToolDefinition,
 } from "@/lib/internal-capability-storage";
 import {
+  LIFE_HUB_UPDATED_EVENT, nowHHMM,
   addTodoItem,
   completeTodoByKeyword,
   markMedicationTakenByKeyword,
@@ -65,6 +67,9 @@ function checkCalendarCapability(
       userNotice: "日历管理能力未启用",
     };
   }
+  if (capability.calendarEntriesOnly && !getInternalCapabilitySubToolDefinition(capability, toolName)) {
+    return { name: toolName, success: false, error: "只允许日程和心情操作" };
+  }
   if (!ctx.characterId) {
     return {
       name: toolName,
@@ -95,7 +100,7 @@ function calendarToolFailure(
 
 function dispatchCalendarUpdated(): void {
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent("calendar-updated"));
+    window.dispatchEvent(new CustomEvent(LIFE_HUB_UPDATED_EVENT));
   }
 }
 
@@ -117,7 +122,10 @@ function parseCalendarDraft(args: Record<string, unknown>): CalendarDraftParseRe
   if (!date) return { ok: false, error: "缺少有效日期，请使用 YYYY-MM-DD", notice: "日期格式无效" };
 
   const startTime = normalizeTime(cleanToolString(args.startTime ?? args.start_time ?? args.start, 16));
-  const endTime = normalizeTime(cleanToolString(args.endTime ?? args.end_time ?? args.end, 16));
+  const end = cleanToolString(args.endTime ?? args.end_time ?? args.end, 16);
+  const endTime = !end && startTime
+    ? (startTime < "23:00" ? String(Number(startTime.slice(0, 2)) + 1).padStart(2, "0") + startTime.slice(2) : "23:59")
+    : normalizeTime(end);
   if (!startTime || !endTime || !isCalendarTimeRangeAllowed(startTime, endTime)) {
     return {
       ok: false,
@@ -277,6 +285,28 @@ export const CALENDAR_TOOLS: RegisteredToolEntry[] = [
     }),
   },
   {
+    name: "记录心情",
+    ownerFeature: "calendar",
+    effect: "write",
+    handler: wrapCalendarHandler((args, ctx) => {
+      const date = normalizeCalendarDate(args.date, { fallbackToToday: true });
+      const text = cleanToolString(args.text, 500);
+      if (!date || !text || ctx.isGroup) return calendarToolFailure("记录心情", "请在私聊中提供有效日期和心情正文", "无法记录心情");
+      const previous = loadAllDayMoods()[date];
+      const name = loadCharacters().find(c => c.id === ctx.characterId)?.name;
+      if (!name || (previous?.charNote && previous.charName !== name)) {
+        return calendarToolFailure("记录心情", "角色不存在或当天已有其他角色的心情", "未覆盖原有心情");
+      }
+      const notes = previous?.charNote?.split("\n") ?? [];
+      upsertDayMood(date, {
+        charNote: notes.includes(text) ? previous?.charNote : [...notes, text].join("\n"),
+        charName: name, charMoodEmoji: cleanToolString(args.emoji, 16) || previous?.charMoodEmoji || "🌙",
+        charNoteTime: nowHHMM(),
+      });
+      return { name: "记录心情", success: true, data: date + " 的日历心情已保存", userNotice: "已记录心情", continueConversation: true };
+    }),
+  },
+  {
     name: "添加日程",
     ownerFeature: "calendar",
     effect: "write",
@@ -284,7 +314,12 @@ export const CALENDAR_TOOLS: RegisteredToolEntry[] = [
       const parsed = parseCalendarDraft(args);
       if (!parsed.ok) return calendarToolFailure("添加日程", parsed.error, parsed.notice);
       const weekStart = getWeekStartIso(parseIsoDate(parsed.item.date));
-      const plan = upsertCalendarScheduleItem("character", ctx.characterId, weekStart, parsed.item);
+      const user = args.owner === "user";
+      if (user && ctx.isGroup) return calendarToolFailure("添加日程", "请在私聊中添加个人日程", "群聊不可写个人日历");
+      if (args.owner != null && !user && args.owner !== "character") {
+        return calendarToolFailure("添加日程", "owner 应为 user 或 character", "日历归属无效");
+      }
+      const plan = upsertCalendarScheduleItem(user ? "user" : "character", user ? "self" : ctx.characterId, weekStart, parsed.item);
       const saved = plan.items.find(
         (item) =>
           item.title === parsed.item.title &&
@@ -295,7 +330,7 @@ export const CALENDAR_TOOLS: RegisteredToolEntry[] = [
       return {
         name: "添加日程",
         success: true,
-        data: `日程添加成功：${formatCalendarItemSummary(saved ?? parsed.item)}`,
+        data: (user ? "用户日历 · " : "角色日历 · ") + `日程添加成功：${formatCalendarItemSummary(saved ?? parsed.item)}`,
         continueConversation: true,
         persistToHistory: true,
         userNotice: "已添加日程",

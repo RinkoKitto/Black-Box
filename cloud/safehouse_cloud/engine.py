@@ -20,7 +20,8 @@ DECISION_SYSTEM_PROMPT = (
     "规则：\n"
     "1. 如果你觉得此刻没必要打扰、刚聊完不久、或按人设你现在不会主动找对方，请返回 {\"send\": false, \"messages\": []}。\n"
     "2. 如果你想主动发消息，请用角色自然口吻返回 1 到 3 条简短真实的消息，不要像机器人报时。\n"
-    "3. 严格只输出 JSON：{\"send\": true, \"messages\": [\"第一句\", \"第二句\"]} 或 {\"send\": false, \"messages\": []}\n"
+    "3. 如本轮主动联系需要使用工具，在消息里自然说明打算做什么，设 toolFollowup 为 true，手机会自行判断和执行。不要声称已经完成，不输出工具代码。普通问候用 false。\n"
+    "4. 严格只输出 JSON：{\"send\": true, \"messages\": [\"第一句\", \"第二句\"], \"toolFollowup\": false} 或 {\"send\": false, \"messages\": []}\n"
 )
 
 
@@ -272,6 +273,7 @@ class HeartbeatEngine:
                     text,
                     created_at_iso=stamp_iso,
                     created_at_ms=stamp_ms,
+                    tool_followup=idx == len(clean_msgs) - 1 and decision.get("toolFollowup") is True,
                 )
                 emitted.append(msg_obj)
                 if self.on_new_message:

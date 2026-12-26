@@ -1,4 +1,5 @@
 "use client";
+import { isTransientMessage } from "./chat-message-window";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     ChatSession,
@@ -25,13 +26,8 @@ import { CHARACTERS_UPDATED_EVENT, loadCharacters } from "@/lib/character-storag
 import { Character } from "@/lib/character-types";
 import { SafehouseChatSettings } from "@/features/chat-settings/chat-settings-view";
 import { loadChatSettings } from "@/features/chat-settings/store";
-import { PhoneCallOverlay } from "@/features/phone-call/phone-call-overlay";
-import { CallRecoveryBanner } from "@/features/phone-call/call-recovery-banner";
-import { CallNoteModal } from "@/features/phone-call/call-note-modal";
-import type { ActiveCallSnapshot } from "@/features/phone-call/call-recovery-store";
-import { archiveCall } from "@/features/phone-call/archive";
-import { CallHistoryModal } from "@/features/phone-call/call-history-modal";
-import type { CallMode } from "@/features/phone-call/types";
+import { CallHost, useCallHost } from "@/features/phone-call/call-host";
+import { useDelayedReply } from "./use-delayed-reply";
 import { loadAllReactions } from "@/features/message-actions/store";
 import { ForwardModal } from "@/features/message-actions/forward-modal";
 import {
@@ -189,14 +185,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [onlineActionDesc, setOnlineActionDesc] = useState<boolean>(() =>
         !session.isGroup && session.contactId ? loadChatSettings(session.contactId).onlineActionDesc : false
     );
-    const [delayReplyCfg, setDelayReplyCfg] = useState(() => {
-        const s = !session.isGroup && session.contactId ? loadChatSettings(session.contactId) : null;
-        return {
-            enabled: Boolean(s?.delayedAutoReply),
-            minMin: Math.max(1, s?.delayMinMinutes || 1),
-            maxMin: Math.max(1, s?.delayMaxMinutes || 5),
-        };
-    });
     const [rerollSlot, setRerollSlot] = useState<RerollSlotState | null>(() => getRerollSlot(session.id));
 
     useEffect(() => {
@@ -205,11 +193,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             const s = loadChatSettings(session.contactId);
             setShowThinkingChain(s.showThinkingChain);
             setOnlineActionDesc(s.onlineActionDesc);
-            setDelayReplyCfg({
-                enabled: Boolean(s.delayedAutoReply),
-                minMin: Math.max(1, s.delayMinMinutes || 1),
-                maxMin: Math.max(Math.max(1, s.delayMinMinutes || 1), s.delayMaxMinutes || 5),
-            });
         };
         sync();
         return onAppEvent("chat-settings-updated", (detail) => {
@@ -219,11 +202,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     // 思维链底部弹窗：存当前查看的 reasoning 文本，null = 关闭
     const [reasoningSheetText, setReasoningSheetText] = useState<string | null>(null);
 
-    const [activeCall, setActiveCall] = useState<{ mode: CallMode; incoming?: boolean; resumeSnapshot?: ActiveCallSnapshot } | null>(null);
+    const calls = useCallHost();
+    const { dial: setActiveCall } = calls;
     const [showCallMenu, setShowCallMenu] = useState(false);
-    const [showCallHistory, setShowCallHistory] = useState(false);
-    const [callHistoryInitialId, setCallHistoryInitialId] = useState<string | undefined>(undefined);
-    const [activeCallNoteId, setActiveCallNoteId] = useState<string | null>(null);
     const [reactionsMap, setReactionsMap] = useState<Record<string, string[]>>(() => loadAllReactions());
     const [forwardQueue, setForwardQueue] = useState<Array<{ senderLabel: string; content: string }> | null>(null);
 
@@ -431,13 +412,23 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         }
     }, [clearChatToast, showChatToast, showPersistentChatToast]);
 
+    const resolveMemoryRequest = (msg: ChatMessage, memoryRequestStatus: "approved" | "ignored") => {
+        const data = { ...msg.mediaData, memoryRequestStatus };
+        if (isTransientMessage(msg)) {
+            updateTransientMessage(msg.id, current => ({ ...current, mediaData: data }));
+        } else {
+            updateMessageMediaData(msg.id, data);
+            updateMedia(msg.id, data);
+        }
+    };
+
     const handleApproveMemoryWrite = async (msg: ChatMessage) => {
         if (msg.mediaType !== "memory_write_request") return;
         persistHiddenToolResult("确认写入记忆");
         const request: MemoryWriteRequest = {
             capabilityId: "memory_write",
             sessionId: session.id,
-            characterId: session.contactId,
+            characterId: session.isGroup ? msg.senderCharacterId || session.contactId : session.contactId,
             content: msg.mediaData?.memoryContent || msg.content,
             importance: msg.mediaData?.memoryImportance ?? 0.8,
             ...(msg.mediaData?.memoryReason ? { reason: msg.mediaData.memoryReason } : {}),
@@ -445,13 +436,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
         const result = await approveMemoryWriteRequest(request);
         if (result.success) {
-            updateTransientMessage(msg.id, current => ({
-                ...current,
-                mediaData: {
-                    ...current.mediaData,
-                    memoryRequestStatus: "approved",
-                },
-            }));
+            resolveMemoryRequest(msg, "approved");
         }
 
         persistToolNotice(result.userNotice || (result.success ? "已写入长期记忆" : (result.error || "记忆写入失败")));
@@ -460,13 +445,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const handleIgnoreMemoryWrite = (msg: ChatMessage) => {
         if (msg.mediaType !== "memory_write_request") return;
         persistHiddenToolResult("忽略写入记忆");
-        updateTransientMessage(msg.id, current => ({
-            ...current,
-            mediaData: {
-                ...current.mediaData,
-                memoryRequestStatus: "ignored",
-            },
-        }));
+        resolveMemoryRequest(msg, "ignored");
         persistToolNotice("已忽略本次记忆写入");
     };
 
@@ -475,7 +454,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const customStatusActive = isCustomStatusRegionActive(statusRegionCfg);
 
     const {
-        clearStuckGeneration, runManagedGeneration, triggerReply, triggerAIResponse,
+        clearStuckGeneration, runManagedGeneration, triggerReply, triggerAIResponse, handleToolExecution,
         persistHiddenToolResult, persistToolNotice,
     } = createChatGeneration({
         session, character, groupCharacters, userIdentity, theaterMode, customStatusActive,
@@ -528,9 +507,14 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         return () => window.removeEventListener(CHAT_REQUEST_REPLY_EVENT, handleCustomAppReplyRequest);
     }, [session.contactId, session.id, session.isGroup, syncMessagesFromStorage, triggerAIResponse]);
 
+    const scheduleReply = useDelayedReply(session, isGenerating || !!calls.activeCall, triggerReply, isGeneratingRef);
     const delivery = createChatDelivery({
         session, character, userIdentity, isGenerating, quotingMessage, setQuotingMessage,
-        setPendingGenerate, appendMessages, showChatToast, triggerAIResponse,
+        setPendingGenerate, showChatToast, triggerAIResponse,
+        appendMessages: message => {
+            appendMessages(message);
+            scheduleReply(message);
+        },
         getPokeOptions: () => {
             if (session.isGroup || !session.contactId) return {};
             const s = loadChatSettings(session.contactId);
@@ -539,24 +523,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     });
     const { handleSendText, sendRichMessage, sendSystemInstruction } = delivery;
 
-    // 延迟自动回复：用户发完消息后未手动点小飞机时，在设定分钟区间内随机自动触发回复
-    const lastMessage = messages[messages.length - 1];
-    const lastMsgId = lastMessage?.id || "";
-    const lastMsgRole = lastMessage?.role || "";
-    const triggerReplyRef = useRef(triggerReply);
-    triggerReplyRef.current = triggerReply;
-    useEffect(() => {
-        if (session.isGroup || !delayReplyCfg.enabled || isGenerating) return;
-        if (lastMsgRole !== "user" || !lastMsgId) return;
-        const minMs = Math.max(1, delayReplyCfg.minMin) * 60_000;
-        const maxMs = Math.max(minMs, delayReplyCfg.maxMin * 60_000);
-        const waitMs = minMs + Math.round(Math.random() * (maxMs - minMs));
-        const timer = window.setTimeout(() => {
-            if (!mountedRef.current || isGeneratingRef.current) return;
-            triggerReplyRef.current();
-        }, waitMs);
-        return () => window.clearTimeout(timer);
-    }, [session.isGroup, delayReplyCfg.enabled, delayReplyCfg.minMin, delayReplyCfg.maxMin, isGenerating, lastMsgId, lastMsgRole]);
 
     const handleMeetingInviteAction = async (invite: ChatMessage, action: "accept" | "decline") => {
         if (invite.mediaData?.meetingInviteStatus && invite.mediaData.meetingInviteStatus !== "pending") return;
@@ -740,9 +706,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             <ChatRoomHeader
                 session={session} character={character} isGenerating={isGenerating}
                 showCallMenu={showCallMenu} setShowCallMenu={setShowCallMenu}
-                setActiveCall={setActiveCall} onBack={onBack}
+                setActiveCall={setActiveCall} confirmDial={calls.confirmDial} toggleConfirm={calls.toggleConfirm} onBack={onBack}
                 onSettings={() => setShowSettings(true)}
-                onHistory={() => { setCallHistoryInitialId(undefined); setShowCallHistory(true); }}
+                onHistory={() => calls.openHistory()}
             />
 
             <ChatStage
@@ -763,7 +729,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     closePanels();
                     if (showCallMenu) setShowCallMenu(false);
                 }}
-                onOpenCallNote={(id) => setActiveCallNoteId(id)}
+                onOpenCallNote={calls.setActiveCallNoteId}
                 actions={{
                     handleApproveMemoryWrite, handleIgnoreMemoryWrite, sendRichMessage, handleBubbleUpdate,
                     handleMusicCardPlay, handleBubbleActionSelect,
@@ -771,16 +737,11 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 }}
             />
 
-            {/* 通话意外中断恢复卡片 */}
-            {!activeCall && !isMultiSelectMode && !session.isGroup && character && (
-                <CallRecoveryBanner
-                    sessionId={session.id}
-                    characterId={character.id}
-                    characterName={session.alias || character.name}
-                    userName={userIdentity?.name || "我"}
-                    onResume={(snap) => setActiveCall({ mode: snap.mode, incoming: false, resumeSnapshot: snap })}
-                    onArchived={(entries) => appendMessages(...entries)}
-                />
+            {!session.isGroup && character && (
+                <CallHost state={calls} session={session} character={character}
+                    parent={wrapperRef.current?.parentElement ?? null} selecting={isMultiSelectMode}
+                    userName={userIdentity?.name || "我"} appendSavedMessage={timeline.appendSavedMessage}
+                    notify={showChatToast} memoryWriteScope="main" onMemoryResult={handleToolExecution} />
             )}
 
             {/* Input Bar — absolute at bottom, same layer as header */}
@@ -973,65 +934,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 </div>
             )}
 
-            {/* 单聊语音/视频通话：内联挂载（而非提前 return），使缩小为悬浮窗时通话组件
-                不被卸载，计时/字幕等状态得以保留；组件内部依据 minimized 决定渲染
-                全屏界面还是左侧悬浮窗 */}
-            {/* 通话层挂到聊天室的父容器，脱离 session 自定义 CSS 的作用域。
-                这样用户美化 header/footer、定位和 z-index 时不会遮挡通话顶栏/底栏。 */}
-            {activeCall && !session.isGroup && character && wrapperRef.current?.parentElement && createPortal(
-                <PhoneCallOverlay
-                    character={character}
-                    sessionId={session.id}
-                    mode={activeCall.mode}
-                    incoming={activeCall.incoming}
-                    resumeSnapshot={activeCall.resumeSnapshot}
-                    onEnded={({ mode, durationSec, turns, endedBy }) => {
-                        setActiveCall(null);
-                        const entries = archiveCall({
-                            mode, durationSec, turns, endedBy, sessionId: session.id,
-                            characterId: character.id, characterName: character.name,
-                            userName: userIdentity?.name || "我",
-                        });
-                        appendMessages(...entries);
-                    }}
-                />,
-                wrapperRef.current.parentElement,
-            )}
-
-            {showCallHistory && !session.isGroup && character && wrapperRef.current?.parentElement && createPortal(
-                <CallHistoryModal
-                    characterId={character.id}
-                    characterName={session.alias || character.name}
-                    characterAvatar={character.avatar || undefined}
-                    sessionId={session.id}
-                    userName={userIdentity?.name || "我"}
-                    initialRecordId={callHistoryInitialId}
-                    onClose={() => { setShowCallHistory(false); setCallHistoryInitialId(undefined); }}
-                    onStartCall={loadChatSettings(character.id).callEnabled
-                        ? (mode) => setActiveCall({ mode, incoming: false })
-                        : undefined}
-                    onResumeInterrupted={(snap) => {
-                        setShowCallHistory(false);
-                        setCallHistoryInitialId(undefined);
-                        setActiveCall({ mode: snap.mode, incoming: false, resumeSnapshot: snap });
-                    }}
-                />,
-                wrapperRef.current.parentElement,
-            )}
-
-            {activeCallNoteId && !session.isGroup && character && wrapperRef.current?.parentElement && createPortal(
-                <CallNoteModal
-                    callHistoryId={activeCallNoteId}
-                    userName={userIdentity?.name || "我"}
-                    onClose={() => setActiveCallNoteId(null)}
-                    onViewDetail={(id) => {
-                        setActiveCallNoteId(null);
-                        setCallHistoryInitialId(id);
-                        setShowCallHistory(true);
-                    }}
-                />,
-                wrapperRef.current.parentElement,
-            )}
 
             {forwardQueue && wrapperRef.current?.parentElement && createPortal(
                 <ForwardModal

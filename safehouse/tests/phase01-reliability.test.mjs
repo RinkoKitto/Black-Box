@@ -39,7 +39,7 @@ async function loadTsModule(relPath, stubs = {}) {
         return null;
       });
       build.onLoad({ filter: /.*/, namespace: "stub" }, (args) => ({
-        contents: `module.exports = globalThis.__TEST_STUBS__[${JSON.stringify(args.path)}];`,
+        contents: `module.exports = __moduleStubs[${JSON.stringify(args.path)}];`,
         loader: "js",
       }));
     },
@@ -55,16 +55,11 @@ async function loadTsModule(relPath, stubs = {}) {
     plugins: [plugin],
   });
 
-  const prevStubs = globalThis.__TEST_STUBS__;
-  globalThis.__TEST_STUBS__ = stubs;
-  try {
-    const mod = { exports: {} };
-    const fn = new Function("exports", "require", "module", result.outputFiles[0].text);
-    fn(mod.exports, require, mod);
-    return mod.exports;
-  } finally {
-    globalThis.__TEST_STUBS__ = prevStubs;
-  }
+  // Keep stubs in module scope so deferred imports can resolve them after initialization.
+  const mod = { exports: {} };
+  const fn = new Function("exports", "require", "module", "__moduleStubs", result.outputFiles[0].text);
+  fn(mod.exports, require, mod, stubs);
+  return mod.exports;
 }
 
 test("1. MemoryWriteScope & IF-line isolation is fail-closed for mainline memory writes", async () => {
@@ -216,9 +211,11 @@ test("3. Cloud Sync lifecycle closes EventSource on disable or empty URL and ign
   };
   globalThis.EventSource = FakeEventSource;
 
+  const requestedTurns = [];
   const cloudSync = await loadTsModule("lib/cloud-sync.ts", {
+    "follow-up-service": { requestBackgroundChatReply: (...args) => requestedTurns.push(args) },
     "cloud-config": { loadNotifyCloudConfig: () => ({ ...notifyCfg }) },
-    "background-activity-config": { loadBgActivityConfig: () => ({ characters: [] }) },
+    "background-activity-config": { loadBgActivityConfig: () => ({ enabled:true, characters: [{characterId:"simon"}] }) },
     "character-storage": { loadCharacters: () => [] },
     "settings-storage": { loadApiConfigs: () => [{ id: "a1", apiKey: "sk-secret", defaultModel: "gpt-4o" }] },
     "api-helpers": { determineBaseUrl: () => "https://api.example.com" },
@@ -245,6 +242,14 @@ test("3. Cloud Sync lifecycle closes EventSource on disable or empty URL and ign
   assert.equal(createdSources.length, 1);
   assert.equal(createdSources[0].closed, false);
 
+  const incoming = { id:"tool-test", characterId:"simon", characterName:"Simon", content:"hi",
+    createdAt:new Date().toISOString(), createdAtMs:Date.now(), toolFollowup:true };
+  for (const msg of [incoming, incoming, {...incoming,id:"expired",createdAtMs:Date.now()-360000}]) {
+    createdSources[0].emit("message", { data: JSON.stringify(msg) });
+  }
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(requestedTurns,[["sess_simon","cloud_tool-test"]]);
+  persistCalls = [];
   // 2) Clear URL and re-sync -> MUST close the old EventSource
   notifyCfg = { ...notifyCfg, relayUrl: "" };
   cloudSync.startCloudRealtimeListener();
@@ -288,6 +293,7 @@ test("3. Cloud Sync lifecycle closes EventSource on disable or empty URL and ign
   fetchCalls = [];
   notifyCfg = { ...notifyCfg, relayUrl: "http://server-a.local:18765", relayToken: "tokA", syncEnabled: true };
   const cloudSyncPinned = await loadTsModule("lib/cloud-sync.ts", {
+    "follow-up-service": {},
     "cloud-config": { loadNotifyCloudConfig: () => ({ ...notifyCfg }) },
     "background-activity-config": { loadBgActivityConfig: () => ({ characters: [] }) },
     "character-storage": { loadCharacters: () => [] },
@@ -542,7 +548,7 @@ test("splitCallReplyBubbles splits multi-line replies and keeps single-line inta
   );
 });
 
-test("call-recovery-store saves, caps turns, loads and clears interrupted snapshots", async () => {
+test("call-recovery-store saves, keeps all turns, loads and clears interrupted snapshots", async () => {
   const kv = new Map();
   const store = await loadTsModule("features/phone-call/call-recovery-store.ts", {
     "@/lib/core/kv-store": {
@@ -567,8 +573,8 @@ test("call-recovery-store saves, caps turns, loads and clears interrupted snapsh
   const loaded = store.loadActiveCallSnapshot("sess_1");
   assert.ok(loaded);
   assert.equal(loaded.durationSec, 42);
-  assert.equal(loaded.turns.length, 30);
-  assert.equal(loaded.turns[0].id, "t_5");
+  assert.equal(loaded.turns.length, 35);
+  assert.equal(loaded.turns[0].id, "t_0");
   store.clearActiveCallSnapshot("sess_1");
   assert.equal(store.loadActiveCallSnapshot("sess_1"), null);
 });
@@ -581,6 +587,7 @@ test("call-history-store supports summary read/update and legacy records without
     }]],
   ]);
   const store = await loadTsModule("features/phone-call/call-history-store.ts", {
+    "kv-db": {},
     "@/lib/core/kv-store": {
       createKvStore: (key, initial) => ({
         load: () => (kv.has(key) ? kv.get(key) : initial),
@@ -734,4 +741,214 @@ test("createNpcFromContactCard creates bound NPC under recommender and reuses ex
   });
   assert.equal(reused.id, created.id);
   assert.equal(chars.length, 2);
+});
+
+test("phone emoji confirms only one saved delivery from an explicit current request", async () => {
+  const {resolveCallChatReply: reply} = await loadTsModule("features/phone-call/call-chat.ts");
+  const sent = [];
+  const send = async emoji => { sent.push(emoji); return true; };
+  const text = "发了[CHAT_EMOJI:😊][CHAT_EMOJI:😃]";
+  assert.equal(await reply(text, "给我发个表情", send), "发了");
+  for (const user of ["", "别给我发表情", "说说天气"]) await reply(text, user, send);
+  await reply("[CHAT_EMOJI:hello]", "给我发个表情", send);
+  assert.deepEqual(sent, ["😊"]);
+  assert.doesNotMatch(await reply(text, "发个表情", async () => false), /发了/);
+  assert.doesNotMatch(await reply("发了", "发个表情", send), /发了/);
+  assert.match(await reply("我刚刚给你发了个大拇指。", "你能给我聊天里发一个表情吗", send), /发了/);
+  assert.deepEqual(sent, ["😊", "👍"]);
+  assert.equal(await reply("你好", "你好", send), "你好");
+});
+
+test("phone archive waits for both stores, honors scope, and leaves manual notes alone", async () => {
+  let saved = false, cleared = 0, writes = 0, pending = 0, notes = 0;
+  const snapshot = {characterId:"c", updatedAt:"now"};
+  const record = { id:"id", sessionId:"s", characterId:"c", createdAt:"2026-12-26", endedBy:"user",
+    turns:[{role:"user",text:"测试"}] };
+  let current = record;
+  const {finishArchive, summarizeArchive} = await loadTsModule("features/phone-call/finish-archive.ts", {
+    "chat-db":{chatDb:{messages:{bulkGet:async () => [saved ? {} : undefined]}}},
+    "chat-storage":{loadChatSessions:()=>[{id:"s",contactId:"c"}]},
+    "archive":{archiveCall:()=>[{id:"msg",callHistoryId:"id"}]},
+    "call-history-store":{persistCallHistory:async()=>{},getCallHistoryById:()=>current, loadCallHistory:()=>[record],
+      updateCallHistorySummary:()=>{notes++}},
+    "call-recovery-store":{loadActiveCallSnapshot:()=>snapshot,clearActiveCallSnapshot:()=>{cleared++}},
+    "call-summary-service":{generateCallSummary:async()=>({summary:"测试总结"})},
+    "tool-executor":{executeToolCalls:async ([call],ctx)=>{
+      writes++;
+      assert.equal(call.name,"写入记忆");
+      assert.equal(ctx.requestId,"id");
+      return [{pendingApproval:true}];
+    }},
+  });
+  await assert.rejects(finishArchive(record));
+  assert.equal(cleared,0);
+  saved = true;
+  await finishArchive(record);
+  assert.equal(cleared,1);
+  const callback = ([result])=>{if(result.pendingApproval)pending++};
+  for (const scope of ["isolated","readonly",undefined]) await summarizeArchive(record,"用户",scope,callback);
+  assert.equal(writes,0);
+  await summarizeArchive(record,"用户","main",callback);
+  assert.equal(pending,1);
+  current = {...record,summary:"手写"};
+  await summarizeArchive(record,"用户","main",callback);
+  await summarizeArchive({...record,endedBy:"declined"},"用户","main",callback);
+  assert.equal(writes,1);
+  assert.equal(notes,4);
+});
+
+test("archiving a partial recovery reuses the existing card", async () => {
+  const card = {id:"card", role:"system", callHistoryId:"r"};
+  const {archiveCall} = await loadTsModule("features/phone-call/archive.ts", {
+    "call-history-store":{appendCallHistory:()=>assert.fail("duplicate history")},
+    "chat-storage":{loadChatMessages:()=>[card],pushChatMessage:m=>m},
+  });
+  const entries = archiveCall({mode:"voice",sessionId:"s",durationSec:5,endedBy:"user",
+    turns:[{id:"1",role:"user",text:"你好"}]}, {id:"r"});
+  assert.equal(entries[0], card);
+  assert.equal(entries[1].mediaType, "tool_result");
+});
+
+test("delayed replies require a new send and cancel when manual generation begins", async () => {
+  const old = globalThis.window;
+  const timers = new Map();
+  let cleanup, count = 0, id = 0;
+  const last = {id:"m",sessionId:"s",role:"user"};
+  const {useDelayedReply} = await loadTsModule("components/chat/use-delayed-reply.ts", {
+    "react":{useRef:current=>({current}),useEffect:fn=>{cleanup=fn()}},
+    "chat-storage":{loadChatMessages:()=>[last]},
+    "chat-settings/store":{loadChatSettings:()=>({delayedAutoReply:true})},
+    "event-bus":{onAppEvent:()=>()=>{}},
+  });
+  try {
+    globalThis.window = {setTimeout:fn=>{timers.set(++id,fn);return id},clearTimeout:key=>timers.delete(key)};
+    const mount = busy=>useDelayedReply({id:"s",contactId:"c"},busy,async()=>{count++},{current:false});
+    const send = mount(false);
+    assert.equal(timers.size,0);
+    send(last);
+    send(last);
+    assert.equal(timers.size,1);
+    cleanup();
+    mount(true);
+    cleanup();
+    const next = mount(false);
+    assert.equal(timers.size,0);
+    next(last);
+    await [...timers.values()][0]();
+    assert.equal(count,1);
+  } finally {
+    cleanup?.();
+    if (old === undefined) delete globalThis.window;
+    else globalThis.window = old;
+  }
+});
+
+test("calendar writes to the user's visible plan, keeps character plans separate and preserves mood notes", async () => {
+  const kv = new Map();
+  const previous = globalThis.window;
+  const events = [];
+  let enabled = true;
+  const stubs = {
+    "kv-db":{kvGet:key=>kv.get(key),kvSet:(key,value)=>kv.set(key,value),registerKvMigration:()=>{}},
+    "character-storage":{loadCharacters:()=>[{id:"c",name:"小周"}]},
+    "character-time":{},
+    "@/lib/life-hub/storage":{LIFE_HUB_UPDATED_EVENT:"life",nowHHMM:()=>"17:00"},
+    "./life-hub/storage":{}, "./storage":{LIFE_HUB_UPDATED_EVENT:"life"},
+    "tool-shared":{cleanToolString:(s,n)=>String(s??"").trim().slice(0,n)},
+    "internal-capability-storage":{getInternalCapability:()=>({enabled,mode:"auto"})},
+  };
+  const {CALENDAR_TOOLS} = await loadTsModule("features/calendar/tools.ts",stubs);
+  const {loadOwnerCalendarPlans} = await loadTsModule("lib/calendar-storage.ts",stubs);
+  const mood = await loadTsModule("lib/life-hub/day-mood-store.ts",stubs);
+  const run=(name,args,isGroup=false)=>CALENDAR_TOOLS.find(t=>t.name===name)
+    .handler({name,arguments:args},{characterId:"c",isGroup});
+  const date = "2026-12-27";
+  try {
+    globalThis.window = {dispatchEvent:e=>events.push(e.type)};
+    const item = {date,owner:"user",startTime:"20:00",title:"画画课"};
+    assert.equal((await run("添加日程",item)).success,true);
+    const saved = loadOwnerCalendarPlans("user","self")[0].items[0];
+    assert.equal(saved.title,item.title);
+    assert.equal(saved.endTime,"21:00");
+    assert.equal(loadOwnerCalendarPlans("character","c").length,0);
+    assert.equal((await run("添加日程",{...item,owner:"character"})).success,true);
+    assert.equal(loadOwnerCalendarPlans("character","c").length,1);
+    assert.equal((await run("添加日程",item,true)).success,false);
+    mood.upsertDayMood(date,{userNote:"用户自己的文字"});
+    assert.equal((await run("记录心情",{date,text:"开心"})).success,true);
+    assert.equal(mood.loadAllDayMoods()[date].charNote,"开心");
+    assert.equal(mood.loadAllDayMoods()[date].userNote,"用户自己的文字");
+    assert.ok(events.includes("life"));
+    enabled = false;
+    assert.equal((await run("记录心情",{date,text:"禁止"})).success,false);
+    assert.equal(mood.loadAllDayMoods()[date].charNote,"开心");
+  } finally {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  }
+});
+
+test("call actions deliver files and restrict MCP by character, mode, turn and live settings", async () => {
+  let enabled = true;
+  const executed = [];
+  const mod = await loadTsModule("features/phone-call/call-tools.ts", {
+    "tool-storage":{
+      getEnabledTools:()=>[
+        {source:"internal",sourceId:"file",name:"发送文件"},
+        {source:"mcp_server",sourceId:"svc",mcpTools:[{name:"查询天气"}]},
+        {source:"mcp_server",sourceId:"private",mcpTools:[{name:"私有"}]},
+      ],
+      loadMcpServers:()=>[{id:"svc",enabled,scope:"characters",allowedCharacterIds:["c"]},
+        {id:"private",enabled:true,mode:"memory"}],
+    },
+    "tool-registry":{listRegisteredTools:()=>[{name:"发送文件",effect:"write"}]},
+    "app-permissions":{isAppToolEffectAllowed:()=>true},
+    "internal-capability-storage":{SEND_FILE_CAPABILITY_ID:"file",getInternalCapability:()=>({}),getInternalCapabilitySubToolDefinitions:()=>[]},
+    "tool-executor":{
+      parseToolCalls:name=>({toolCalls:name.split(",").map(name=>({name,args:{content:"demo"}}))}),
+      executeToolCalls:async ([call],ctx,server)=>{
+        executed.push([call.name,server]);
+        return [server ? {success:true,data:"晴"} : {success:true,mediaAttachments:[{type:"file",url:"blob:test"}]}];
+      },
+    },
+  });
+  const ctx={sessionId:"s",characterId:"c",turnId:"t",signal:new AbortController().signal,
+    speakResult:async data=>data,deliver:async file=>file.url==="blob:test"};
+  assert.doesNotMatch(mod.callToolPrompt("c"),/私有/);
+  assert.doesNotMatch(mod.callToolPrompt("other"),/查询天气/);
+  assert.match(await mod.handleCallAction("发送文件",ctx),/发到聊天/);
+  assert.equal(await mod.handleCallAction("查询天气",ctx),"晴");
+  for (const trigger of ["greeting", "silence"]) {
+    assert.match(mod.callToolPrompt("c",trigger), /查询天气/);
+    executed.length = 0;
+    const reply = await mod.handleCallAction("发送文件,查询天气,发送文件,查询天气",{...ctx,turnId:trigger});
+    assert.match(reply,/前三项/);
+    assert.deepEqual(executed,[["发送文件",undefined],["查询天气","svc"],["发送文件",undefined]]);
+  }
+  executed.length = 0;
+  await mod.handleCallAction("查询天气",{...ctx,turnId:undefined});
+  enabled=false;
+  await mod.handleCallAction("查询天气",ctx);
+  assert.deepEqual(executed,[]);
+});
+
+test("proactive tool output persists attachments and approvals once and respects cancellation", async () => {
+  const saved = [];
+  const { backgroundToolOutput } = await loadTsModule("lib/background-tool-output.ts", {
+    "chat-storage": { pushChatMessage: m => { saved.push(m); return m; } },
+  });
+  const prev = globalThis.window;
+  globalThis.window = {dispatchEvent() {}};
+  try {
+    const ctrl = new AbortController();
+    const emit = backgroundToolOutput({id:"s"},ctrl.signal);
+    const results = [{mediaAttachments:[{type:"file",url:"blob:test"}]},
+      {pendingApproval:true,pendingRequest:{characterId:"c",content:"demo"}}];
+    emit(results,[],{toolExecutionId:"one"});
+    emit(results,[],{toolExecutionId:"one"});
+    ctrl.abort();
+    emit(results,[],{toolExecutionId:"two"});
+    assert.deepEqual(saved.map(m=>m.mediaType),["media_file","memory_write_request"]);
+    assert.equal(saved[1].mediaData.memoryRequestStatus,"pending");
+  } finally { globalThis.window = prev; }
 });

@@ -2,6 +2,7 @@
 
 import { lazy, memo, Suspense, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
+import { minimizeCallWindow } from "@/features/phone-call/call-window";
 import { updateStatusBarTone } from "@/lib/bg-tone";
 import { AppChunkBoundary, DesktopAppHost, PhoneChatApp } from "@/components/desktop/app-host";
 import { startDesktopBootstrap } from "@/components/desktop/desktop-bootstrap";
@@ -308,6 +309,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     let disposed = false;
     let handle: { remove: () => Promise<void> } | null = null;
     void CapacitorApp.addListener("backButton", () => {
+      if (minimizeCallWindow()) return;
       const current = activeAppRef.current;
       if (current) {
         void closeNavApp();
@@ -2950,25 +2952,23 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                       ))}
                     </div>
                 </div>
-                {activeApp && (
-                  <DesktopAppHost
-                    activeApp={activeApp}
-                    hasActiveIcon={Boolean(activeIcon)}
-                    activeAppParams={activeAppParams}
-                    onCloseApp={handleCloseActiveApp}
-                    onNotice={setNotice}
-                    chatInitSessionId={chatInitSessionId}
-                    onActiveChatSessionChange={setActiveChatSession}
-                    draftTheme={draftTheme}
-                    onDraftThemeChange={setDraftTheme}
-                    onApplyTheme={applyTheme}
-                    widgets={widgets}
-                    onDesktopThemeChange={handleThemeDesktopChange}
-                    layout={layout}
-                    wallpaperStyle={wallpaperStyle}
-                    resourcesInitialPage={resourcesInitialPage}
-                  />
-                )}
+                <DesktopAppHost
+                  activeApp={activeApp}
+                  hasActiveIcon={Boolean(activeIcon)}
+                  activeAppParams={activeAppParams}
+                  onCloseApp={handleCloseActiveApp}
+                  onNotice={setNotice}
+                  chatInitSessionId={chatInitSessionId}
+                  onActiveChatSessionChange={setActiveChatSession}
+                  draftTheme={draftTheme}
+                  onDraftThemeChange={setDraftTheme}
+                  onApplyTheme={applyTheme}
+                  widgets={widgets}
+                  onDesktopThemeChange={handleThemeDesktopChange}
+                  layout={layout}
+                  wallpaperStyle={wallpaperStyle}
+                  resourcesInitialPage={resourcesInitialPage}
+                />
               </div>
 
               {/* Dock 同样常驻：App 开着时仅隐藏，回桌面不重建图标 */}

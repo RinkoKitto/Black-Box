@@ -55,7 +55,8 @@ export function CallHistoryModal({
     const [editing, setEditing] = useState(false);
     const [selectedRecordId, setSelectedRecordId] = useState<string | null>(initialRecordId ?? null);
 
-    const interrupted = sessionId ? loadActiveCallSnapshot(sessionId) : null;
+    const snapshot = sessionId ? loadActiveCallSnapshot(sessionId) : null;
+    const interrupted = snapshot?.characterId === characterId ? snapshot : null;
 
     if (selectedRecordId) {
         return (

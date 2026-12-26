@@ -190,10 +190,10 @@ const MUSIC_CONTROL_USAGE_GUIDE = [
     "查看类动作会返回结果，你可以基于结果继续选择音乐。播放和切换会直接执行，执行时只输出执行动作指令，不要附加闲聊内容。",
 ].join("\n");
 
-const CALENDAR_MANAGEMENT_USAGE_GUIDE = [
+const calendarUsageGuide = (entriesOnly = false) => [
     "以下是你获取指令的返回结果：",
     "服务：日历管理",
-    "用途：查看、添加、修改、取消你本周或指定日期所在周的日程。",
+    "用途：管理角色日程；私聊中给用户记日程时添加日程传 owner=user；写自己的日历心情用记录心情。",
     "",
     "执行时必须使用下面的具体动作名，不要输出“日历管理”本身。",
     "",
@@ -204,16 +204,20 @@ const CALENDAR_MANAGEMENT_USAGE_GUIDE = [
     "示例：",
     '[执行动作:查看日程({"date":"2026-03-17"})]',
     "",
+    "动作：记录心情（私聊）",
+    "参数：text 为角色自己的心情正文，date 可省略默认今天，emoji 可选。不修改用户笔记。",
+    '[执行动作:记录心情({"text":"今天很开心","emoji":"😊"})]',
+    "",
     "动作：添加日程",
-    "描述：添加一条日程。",
+    "描述：给用户记日程时必须传 owner=user，角色自己的日程传 owner=character。未指定结束时间默认一小时。",
     "参数：",
     "  - date (string): 日期，YYYY-MM-DD",
-    "  - startTime (string): 开始时间，HH:MM，范围 08:00-23:00",
+    "  - startTime (string): 开始时间，HH:MM，范围 00:00-23:59",
     "  - endTime (string): 结束时间，HH:MM，必须晚于开始时间",
     "  - location (string): 地点；不确定写“无”",
     "  - title (string): 事项",
     "示例：",
-    '[执行动作:添加日程({"date":"2026-03-17","startTime":"14:00","endTime":"16:00","location":"咖啡店","title":"和小明喝咖啡"})]',
+    '[执行动作:添加日程({"owner":"user","date":"2026-03-17","startTime":"20:00","title":"画画课"})]',
     "",
     "动作：修改日程",
     "描述：修改一条已存在日程。优先使用查看日程返回的 itemId；没有 itemId 时用 keyword 搜索。",
@@ -236,8 +240,9 @@ const CALENDAR_MANAGEMENT_USAGE_GUIDE = [
     "示例：",
     '[执行动作:取消日程({"keyword":"部门周会"})]',
     "",
+    ...(entriesOnly ? [] : [
     "动作：添加待办",
-    "描述：当用户在聊天里说要做什么、让你帮她记一下，或你给自己定待办时，添加到待办清单。",
+    "描述：用户明确要求记待办时加入待办清单。带日期时间的约课、约会等安排优先添加日程。",
     "参数：",
     "  - text (string): 待办内容，简洁清晰",
     "  - owner (string): 可选，\"user\"（用户待办，默认）或 \"character\"（你的待办）",
@@ -258,10 +263,11 @@ const CALENDAR_MANAGEMENT_USAGE_GUIDE = [
     "  - keyword (string): 药名关键词（可选，留空自动打卡最近一条未服药物）",
     "示例：",
     '[执行动作:打卡吃药({"keyword":"维生素"})]',
+    ]),
     "",
     "注意：",
     "- 日期必须使用 YYYY-MM-DD，时间必须使用 24 小时制 HH:MM。",
-    "- 日程时间只能在 08:00-23:00 之间。",
+    "- 日程需在同一天内；工具成功后才能说已记入，不代表已设置系统闹钟。",
     "- 修改和取消前，如果不确定 itemId 或关键词是否足够明确，先执行“查看日程”。",
     "- 添加、修改、取消会直接执行。执行时只输出执行动作指令，不要附加闲聊内容。",
 ].join("\n");
@@ -342,13 +348,14 @@ const CALENDAR_LIST_PARAMETER_SCHEMA = JSON.stringify({
 const CALENDAR_ADD_PARAMETER_SCHEMA = JSON.stringify({
     type: "object",
     properties: {
+        owner: { type: "string", enum: ["user", "character"], description: "给用户记安排必须传 user，角色本人传 character" },
         date: { type: "string", description: "日期，YYYY-MM-DD" },
-        startTime: { type: "string", description: "开始时间，HH:MM，范围 08:00-23:00" },
+        startTime: { type: "string", description: "开始时间，HH:MM，范围 00:00-23:59" },
         endTime: { type: "string", description: "结束时间，HH:MM，必须晚于开始时间" },
         location: { type: "string", description: "地点；不确定写“无”" },
         title: { type: "string", description: "事项" },
     },
-    required: ["date", "startTime", "endTime", "title"],
+    required: ["date", "startTime", "title"],
 });
 
 const CALENDAR_UPDATE_PARAMETER_SCHEMA = JSON.stringify({
@@ -412,6 +419,7 @@ const MUSIC_CONTROL_SUBTOOLS: InternalToolDefinition[] = [
     },
 ];
 
+const calendarEntryNames = new Set(["查看日程", "添加日程", "记录心情", "修改日程", "取消日程"]);
 const CALENDAR_MANAGEMENT_SUBTOOLS: InternalToolDefinition[] = [
     {
         name: "查看日程",
@@ -419,8 +427,17 @@ const CALENDAR_MANAGEMENT_SUBTOOLS: InternalToolDefinition[] = [
         parameterSchema: CALENDAR_LIST_PARAMETER_SCHEMA,
     },
     {
+        name: "记录心情",
+        description: "在日历情绪日记中追加角色自己的心情，仅私聊。用户要求写心情时调用。",
+        parameterSchema: JSON.stringify({ type: "object", properties: {
+            text: { type: "string", description: "心情正文" },
+            date: { type: "string", description: "YYYY-MM-DD，默认今天" },
+            emoji: { type: "string" },
+        }, required: ["text"] }),
+    },
+    {
         name: "添加日程",
-        description: "添加一条日程。",
+        description: "私聊给用户记日程传 owner=user，自己传 character。未给结束时间默认一小时，不设闹钟。",
         parameterSchema: CALENDAR_ADD_PARAMETER_SCHEMA,
     },
     {
@@ -1134,7 +1151,7 @@ const BUILTIN_INTERNAL_CAPABILITIES: InternalCapabilityConfig[] = [
     {
         id: CALENDAR_MANAGEMENT_CAPABILITY_ID,
         name: "日历管理",
-        description: "查看、添加、修改和取消当前角色的日程安排。",
+        description: "管理角色日程，私聊中也能为用户添加个人日程、写角色的日历心情。",
         enabled: false,
         mode: "auto",
         createdAt: 0,
@@ -1248,7 +1265,7 @@ export function getInternalCapabilityToolDefinition(capability: InternalCapabili
             name: capability.name,
             description: capability.description,
             parameterSchema: "{}",
-            usageGuide: CALENDAR_MANAGEMENT_USAGE_GUIDE,
+            usageGuide: calendarUsageGuide(capability.calendarEntriesOnly),
         };
     }
     if (capability.id === AGENT_COMPUTER_CAPABILITY_ID) {
@@ -1310,7 +1327,7 @@ export function getInternalCapabilitySubToolDefinition(
         return MUSIC_CONTROL_SUBTOOLS.find(tool => tool.name === name) ?? null;
     }
     if (capability.id === CALENDAR_MANAGEMENT_CAPABILITY_ID) {
-        return CALENDAR_MANAGEMENT_SUBTOOLS.find(tool => tool.name === name) ?? null;
+        return getInternalCapabilitySubToolDefinitions(capability).find(tool => tool.name === name) ?? null;
     }
     if (capability.id === LOCAL_DATA_LIBRARY_CAPABILITY_ID) {
         return LOCAL_DATA_LIBRARY_SUBTOOLS.find(tool => tool.name === name) ?? null;
@@ -1331,7 +1348,9 @@ export function getInternalCapabilitySubToolDefinitions(
         return MUSIC_CONTROL_SUBTOOLS;
     }
     if (capability.id === CALENDAR_MANAGEMENT_CAPABILITY_ID) {
-        return CALENDAR_MANAGEMENT_SUBTOOLS;
+        return capability.calendarEntriesOnly
+            ? CALENDAR_MANAGEMENT_SUBTOOLS.filter(t => calendarEntryNames.has(t.name))
+            : CALENDAR_MANAGEMENT_SUBTOOLS;
     }
     if (capability.id === LOCAL_DATA_LIBRARY_CAPABILITY_ID) {
         return LOCAL_DATA_LIBRARY_SUBTOOLS;

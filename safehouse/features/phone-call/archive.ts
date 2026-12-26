@@ -1,4 +1,4 @@
-import { pushChatMessage } from "@/lib/chat-storage";
+import { loadChatMessages, pushChatMessage } from "@/lib/chat-storage";
 import { formatCallDuration } from "./types";
 import { appendCallHistory, type CallHistoryRecord } from "./call-history-store";
 
@@ -6,15 +6,15 @@ type FinishedCall = Omit<CallHistoryRecord, "id" | "createdAt"> & { userName: st
 
 export function archiveCall({
     mode, durationSec, turns, endedBy, characterId, characterName, sessionId, userName,
-}: FinishedCall) {
-    const record = appendCallHistory({
+}: FinishedCall, previous?: CallHistoryRecord) {
+    const record = previous ?? appendCallHistory({
         characterId,
         characterName,
         sessionId,
         mode,
         durationSec,
         endedBy,
-        turns,
+        turns: endedBy === "declined" ? [] : turns,
     });
     const label = mode === "video" ? "视频通话" : "语音通话";
     const icon = mode === "video" ? "📹" : "📞";
@@ -27,9 +27,12 @@ export function archiveCall({
         });
         return [msg];
     }
+    const existing = previous
+        ? loadChatMessages(sessionId).filter(m => m.callHistoryId === record.id)
+        : [];
     const dur = formatCallDuration(durationSec);
     const who = endedBy === "ai" ? `（${characterName} 挂断）` : "";
-    const summaryMsg = pushChatMessage({
+    const summaryMsg = existing.find(m => m.role === "system") ?? pushChatMessage({
         callHistoryId: record.id,
         sessionId,
         role: "system",
@@ -43,7 +46,7 @@ export function archiveCall({
             .slice(-16)
             .map((t) => `${t.role === "user" ? userName : characterName}：${t.text}`)
             .join("\n");
-        const ctxMsg = pushChatMessage({
+        const ctxMsg = existing.find(m => m.role === "tool") ?? pushChatMessage({
             callHistoryId: record.id,
             sessionId,
             role: "tool",

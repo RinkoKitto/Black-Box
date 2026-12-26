@@ -211,7 +211,7 @@ function resolveGeneratedFileMeta(filename: string, title: string, content: stri
 const SEND_FILE_TOOL: RegisteredToolEntry = {
   name: "发送文件",
   ownerFeature: "system",
-  effect: "read",
+  effect: "write",
   handler: async (call): Promise<RegisteredToolResult> => {
     const capability = getInternalCapability(SEND_FILE_CAPABILITY_ID);
     if (!capability || !capability.enabled || capability.mode === "off") {

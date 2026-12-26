@@ -67,11 +67,13 @@ class CloudEngineTests(unittest.TestCase):
             engine_send = HeartbeatEngine(
                 store,
                 on_new_message=pushed.append,
-                llm_caller=lambda _a, _s, _u: {"send": True, "messages": ["睡了吗？", "刚核对完一份表格。"]},
+                llm_caller=lambda _a, _s, _u: {"send": True, "toolFollowup": True, "messages": ["睡了吗？", "刚核对完一份表格。"]},
             )
             r2 = engine_send.tick(force=True, now_ms=fixed_ms)
             self.assertEqual(r2[0]["status"], "sent")
             self.assertEqual(len(pushed), 2)
+            self.assertEqual([m["toolFollowup"] for m in pushed], [False, True])
+            self.assertEqual([m["toolFollowup"] for m in store.pull_undelivered()], [False, True])
             self.assertEqual(pushed[0]["createdAtMs"], fixed_ms)
             self.assertEqual(pushed[1]["createdAtMs"], fixed_ms + 1200)
 

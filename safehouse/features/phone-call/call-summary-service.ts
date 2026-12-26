@@ -2,7 +2,7 @@
 
 import { simpleLLMCall } from "@/lib/api-helpers";
 import { resolveCallApiConfig } from "./call-engine";
-import { updateCallHistorySummary, type CallHistoryRecord } from "./call-history-store";
+import { type CallHistoryRecord } from "./call-history-store";
 import { formatCallDuration } from "./types";
 
 export async function generateCallSummary(params: {
@@ -25,15 +25,15 @@ export async function generateCallSummary(params: {
 
     const modeLabel = record.mode === "video" ? "视频电话" : "语音电话";
     const transcript = spoken
-        .slice(-40)
         .map((t) => `${t.role === "user" ? userName : record.characterName}：${t.text.trim()}`)
         .join("\n");
 
+    // Bound the request while retaining the opening and closing of long calls.
     const prompt = [
         `请根据下面的${modeLabel}记录（时长 ${formatCallDuration(record.durationSec)}），写一段自然简洁的中文通话总结（100~220字左右，一段话即可）。`,
         "要求：忠实记录主要聊了什么、双方情绪变化和结尾约定；不要编造对话里没出现过的细节，不要使用 Markdown 列表或标题。",
         "",
-        transcript,
+        transcript.length > 16000 ? transcript.slice(0, 8000) + "\n[中间内容省略]\n" + transcript.slice(-8000) : transcript,
     ].join("\n");
 
     const res = await simpleLLMCall(
@@ -47,6 +47,6 @@ export async function generateCallSummary(params: {
     }
 
     const clean = res.content.trim();
-    updateCallHistorySummary(record.id, clean);
+    if (signal?.aborted) return { summary: null };
     return { summary: clean };
 }

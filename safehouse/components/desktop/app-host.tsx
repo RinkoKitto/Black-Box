@@ -1,5 +1,6 @@
 "use client";
 
+import { useCallWindowOpen } from "@/features/phone-call/call-window";
 import {
   Component,
   lazy,
@@ -125,21 +126,9 @@ export function DesktopAppHost({
   wallpaperStyle,
   resourcesInitialPage,
 }: DesktopAppHostProps) {
-  if (!activeApp || !hasActiveIcon) {
-    return null;
-  }
-
+  const inCall = useCallWindowOpen();
   const renderBody = (): ReactNode => {
-    if (activeApp === "chat") {
-      return (
-        <PhoneChatApp
-          onClose={onCloseApp}
-          initialSessionId={chatInitSessionId}
-          onSessionChange={onActiveChatSessionChange}
-        />
-      );
-    }
-
+    if (!activeApp || !hasActiveIcon) return null;
     if (activeApp === "theme") {
       return (
         <PhoneThemeApp
@@ -200,10 +189,24 @@ export function DesktopAppHost({
   };
 
   return (
-    <section className="phone-app-pane">
-      <AppChunkBoundary onClose={onCloseApp}>
-        <Suspense fallback={null}>{renderBody()}</Suspense>
-      </AppChunkBoundary>
-    </section>
+    <>
+      {(activeApp === "chat" || inCall) && (
+        <section className="phone-app-pane" style={activeApp === "chat" ? undefined : { display: "none" }}>
+          <AppChunkBoundary onClose={onCloseApp}>
+            <Suspense fallback={null}>
+              <PhoneChatApp onClose={onCloseApp} initialSessionId={chatInitSessionId}
+                onSessionChange={onActiveChatSessionChange} />
+            </Suspense>
+          </AppChunkBoundary>
+        </section>
+      )}
+      {activeApp && activeApp !== "chat" && hasActiveIcon && (
+        <section className="phone-app-pane">
+          <AppChunkBoundary onClose={onCloseApp}>
+            <Suspense fallback={null}>{renderBody()}</Suspense>
+          </AppChunkBoundary>
+        </section>
+      )}
+    </>
   );
 }

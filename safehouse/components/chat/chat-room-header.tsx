@@ -14,6 +14,8 @@ type HeaderProps = {
     isGenerating: boolean;
     showCallMenu: boolean;
     setShowCallMenu: Dispatch<SetStateAction<boolean>>;
+    confirmDial: boolean;
+    toggleConfirm: () => void;
     setActiveCall: (call: { mode: "voice" | "video"; incoming: boolean }) => void;
     onBack: () => void;
     onSettings: () => void;
@@ -22,7 +24,7 @@ type HeaderProps = {
 
 export function ChatRoomHeader({
     session, character, isGenerating, showCallMenu, setShowCallMenu,
-    setActiveCall, onBack, onSettings, onHistory,
+    setActiveCall, confirmDial, toggleConfirm, onBack, onSettings, onHistory,
 }: HeaderProps) {
     return !session.isGroup ? (
             <header className="im-header chat-room-main-pane" data-ui="header">
@@ -101,6 +103,13 @@ export function ChatRoomHeader({
                             >
                                 <History size={15} />
                                 <span>通话记录</span>
+                            </button>
+                            <button type="button" role="switch" aria-checked={confirmDial} onClick={toggleConfirm}
+                                className="im-call-menu-item border-t border-slate-200/70 justify-between">
+                                <span>拨打前二次确认</span>
+                                <span className={"w-9 h-5 p-0.5 rounded-full " + (confirmDial ? "bg-blue-500" : "bg-slate-300")}>
+                                    <span className={"block w-4 h-4 rounded-full bg-white shadow transition-transform " + (confirmDial ? "translate-x-4" : "")} />
+                                </span>
                             </button>
                         </div>
                     )}

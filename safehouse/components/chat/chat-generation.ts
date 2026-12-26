@@ -555,7 +555,7 @@ export function createChatGeneration(context: GenerationContext) {
     };
 
     return {
-        clearStuckGeneration, runManagedGeneration, triggerReply, triggerAIResponse,
+        clearStuckGeneration, runManagedGeneration, triggerReply, triggerAIResponse, handleToolExecution,
         persistHiddenToolResult, persistToolNotice,
     };
 }

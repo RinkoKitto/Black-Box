@@ -15,6 +15,7 @@ import { loadNotifyCloudConfig } from "./cloud-config";
 import { loadBgActivityConfig } from "./background-activity-config";
 
 export type CloudEmittedMessage = {
+    toolFollowup?: boolean;
     id: string;
     characterId: string;
     characterName: string;
@@ -156,6 +157,16 @@ async function deliverCloudMessage(msg: CloudEmittedMessage): Promise<DeliveryRe
                     window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId: session.id } }));
                 }
                 const notifyCfg = loadNotifyCloudConfig();
+                // Only a new local receipt may start a turn. Never execute directives from cloud text.
+                if (msg.toolFollowup === true && notifyCfg.syncEnabled && !session.isBlacklisted
+                    && Math.abs(Date.now() - msg.createdAtMs) < 5 * 60_000) {
+                    const bg = loadBgActivityConfig();
+                    if (bg.enabled && bg.characters.some(rule => rule.characterId === msg.characterId)) {
+                        void import("./follow-up-service").then(({ requestBackgroundChatReply }) =>
+                            requestBackgroundChatReply(session.id, "cloud_" + msg.id)
+                        ).catch(() => console.warn("[CloudSync] Skipped tool follow-up"));
+                    }
+                }
                 if (notifyCfg.browserNotifyEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
                     try {
                         new Notification(msg.characterName || "Safehouse", {

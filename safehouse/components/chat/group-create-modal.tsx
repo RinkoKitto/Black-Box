@@ -65,7 +65,7 @@ export function GroupCreateModal({ onClose, onCreate }: GroupCreateModalProps) {
                                                 {c.char.avatar ? (
                                                     <img src={c.char.avatar} alt="" />
                                                 ) : (
-                                                    <ChatFallbackAvatar />
+                                                    <ChatFallbackAvatar name={c.char.name} />
                                                 )}
                                             </div>
                                             <span className="chat-contact-name">{c.char.name}</span>
@@ -105,7 +105,7 @@ export function GroupCreateModal({ onClose, onCreate }: GroupCreateModalProps) {
                                         {c.avatar ? (
                                             <img src={c.avatar} alt="" />
                                         ) : (
-                                            <ChatFallbackAvatar />
+                                            <ChatFallbackAvatar name={c.name} />
                                         )}
                                     </div>
                                     <span className="chat-contact-name">{c.name}</span>

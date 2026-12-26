@@ -7,8 +7,7 @@ import { ChevronLeft, Download, Loader2, Phone, Play, Share, Square, Video } fro
 import { PageShell } from "@/components/ui/page-shell";
 import { downloadFile } from "@/lib/download-utils";
 import { playCallSpeech } from "./call-engine";
-import { getCallHistoryById, updateCallHistorySummary, type CallHistoryRecord } from "./call-history-store";
-import { generateCallSummary } from "./call-summary-service";
+import { useCallSummary } from "./use-call-summary";
 import { formatCallDuration, type CallMode } from "./types";
 
 export type CallDetailViewProps = {
@@ -41,20 +40,15 @@ export function CallDetailView({
     onBack,
     onStartCall,
 }: CallDetailViewProps) {
-    const [record, setRecord] = useState<CallHistoryRecord | null>(() => getCallHistoryById(recordId));
-    const [editing, setEditing] = useState(false);
-    const [draft, setDraft] = useState(record?.summary || "");
-    const [generating, setGenerating] = useState(false);
-    const [summaryError, setSummaryError] = useState("");
+    const { record, editing, setEditing, draft, setDraft, generating, error: summaryError,
+        setError: setSummaryError, generate: handleGenerateSummary, save } = useCallSummary(recordId, userName);
     const [toast, setToast] = useState("");
     const [playingTurnId, setPlayingTurnId] = useState<string | null>(null);
 
-    const summaryAbortRef = useRef<AbortController | null>(null);
     const playAbortRef = useRef<AbortController | null>(null);
 
     useEffect(() => {
         return () => {
-            summaryAbortRef.current?.abort();
             playAbortRef.current?.abort();
         };
     }, []);
@@ -133,34 +127,7 @@ export function CallDetailView({
         }
     };
 
-    const handleGenerateSummary = async () => {
-        if (generating) return;
-        setSummaryError("");
-        setEditing(false);
-        setGenerating(true);
-        summaryAbortRef.current?.abort();
-        const ctrl = new AbortController();
-        summaryAbortRef.current = ctrl;
-        try {
-            const res = await generateCallSummary({ record, userName, signal: ctrl.signal });
-            if (ctrl.signal.aborted) return;
-            if (res.error) {
-                setSummaryError(res.error);
-            } else if (res.summary) {
-                setRecord({ ...record, summary: res.summary });
-                setDraft(res.summary);
-            }
-        } finally {
-            setGenerating(false);
-        }
-    };
-
-    const handleSaveSummary = () => {
-        const updated = updateCallHistorySummary(record.id, draft.trim());
-        if (updated) setRecord(updated);
-        setEditing(false);
-        showNotice("总结已保存");
-    };
+    const handleSaveSummary = () => showNotice(save() ? "总结已保存" : "记录不存在");
 
     const handlePlayTurn = async (turnId: string, text: string) => {
         if (playingTurnId === turnId) {

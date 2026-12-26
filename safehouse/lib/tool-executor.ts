@@ -228,10 +228,11 @@ export function parseToolCalls(text: string): { cleanText: string; toolCalls: To
 
 // ── Execute tool calls (unified entry) ────────
 
-export async function executeToolCalls(toolCalls: ToolCall[], context?: ToolExecutionContext): Promise<ToolResult[]> {
+export async function executeToolCalls(toolCalls: ToolCall[], context?: ToolExecutionContext, mcpServerId?: string,
+    mcpServerCallCounts = new Map<string, number>(),
+): Promise<ToolResult[]> {
     throwIfAborted(context?.signal);
-    const mcpServerCallCounts = new Map<string, number>();
-    return Promise.all(toolCalls.map(call => executeSingleToolCall(call, context, { depth: 0, mcpServerCallCounts })));
+    return Promise.all(toolCalls.map(call => executeSingleToolCall(call, context, { depth: 0, mcpServerCallCounts, ...(mcpServerId ? { toolType: "mcp" as const, serverId: mcpServerId } : {}) })));
 }
 
 type ToolExecutionHint = {
@@ -261,7 +262,7 @@ async function executeSingleToolCall(
     hint: ToolExecutionHint,
 ): Promise<ToolResult> {
     throwIfAborted(context?.signal);
-    const registeredResult = await executeRegisteredTool(
+    const registeredResult = hint.serverId && hint.toolType === "mcp" ? null : await executeRegisteredTool(
         { id: call.name, name: call.name, arguments: call.args ?? {} },
         {
             characterId: context?.characterId ?? "",

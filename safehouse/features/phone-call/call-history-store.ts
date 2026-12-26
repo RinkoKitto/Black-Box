@@ -1,3 +1,4 @@
+import { kvSetAsync } from "@/lib/kv-db";
 // features/phone-call/call-history-store.ts — 通话记录持久化（基于 lib/core/kv-store.ts）
 
 import { createKvStore } from "@/lib/core/kv-store";
@@ -17,13 +18,18 @@ export type CallHistoryRecord = {
 };
 
 const MAX_RECORDS = 80;
-const callHistoryStore = createKvStore<CallHistoryRecord[]>("safehouse-call-history-v1", []);
+const CALL_HISTORY_KEY = "safehouse-call-history-v1";
+const callHistoryStore = createKvStore<CallHistoryRecord[]>(CALL_HISTORY_KEY, []);
 
 export function loadCallHistory(characterId?: string): CallHistoryRecord[] {
     const all = callHistoryStore.load();
     const list = Array.isArray(all) ? all : [];
     if (!characterId) return list;
     return list.filter((r) => r.characterId === characterId);
+}
+
+export function persistCallHistory() {
+    return kvSetAsync(CALL_HISTORY_KEY, JSON.stringify(loadCallHistory()));
 }
 
 export function appendCallHistory(record: Omit<CallHistoryRecord, "id" | "createdAt">): CallHistoryRecord {
@@ -42,6 +48,12 @@ export function getCallHistoryById(id: string): CallHistoryRecord | null {
     return hit ?? null;
 }
 
+const listeners = new Set<() => void>();
+export function subscribeCallHistory(listener: () => void) {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+}
+
 export function updateCallHistorySummary(id: string, summary: string): CallHistoryRecord | null {
     if (!id) return null;
     let updated: CallHistoryRecord | null = null;
@@ -49,12 +61,16 @@ export function updateCallHistorySummary(id: string, summary: string): CallHisto
         list.map((r) => {
             if (r.id !== id) return r;
             updated = { ...r, summary };
-            return updated;
+            if (updated) listeners.forEach(notify => notify());
+    return updated;
         }),
     );
+    if (updated) listeners.forEach(notify => notify());
     return updated;
 }
 
 export function deleteCallHistoryRecord(id: string): CallHistoryRecord[] {
-    return callHistoryStore.update((list) => list.filter((r) => r.id !== id));
+    const remaining = callHistoryStore.update((list) => list.filter((r) => r.id !== id));
+    listeners.forEach(notify => notify());
+    return remaining;
 }

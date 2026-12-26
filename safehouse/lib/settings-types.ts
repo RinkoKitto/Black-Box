@@ -463,6 +463,8 @@ export type McpServerConfig = {
 export type InternalCapabilityMode = "off" | "confirm" | "auto";
 
 export type InternalCapabilityConfig = {
+    /** Calendar opt-in does not enable medication or todo actions. */
+    calendarEntriesOnly?: boolean;
     id: string;
     name: string;
     description: string;

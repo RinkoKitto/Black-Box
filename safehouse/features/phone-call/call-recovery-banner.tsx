@@ -4,10 +4,7 @@
 
 import { useEffect, useState } from "react";
 import { PhoneCall, X } from "lucide-react";
-import type { ChatMessage } from "@/lib/chat-storage";
-import { archiveCall } from "./archive";
 import {
-    clearActiveCallSnapshot,
     loadActiveCallSnapshot,
     type ActiveCallSnapshot,
 } from "./call-recovery-store";
@@ -16,21 +13,17 @@ import { formatCallDuration } from "./types";
 export type CallRecoveryBannerProps = {
     sessionId: string;
     characterId: string;
-    characterName: string;
-    userName: string;
     refreshKey?: number;
     onResume: (snapshot: ActiveCallSnapshot) => void;
-    onArchived: (entries: ChatMessage[]) => void;
+    onArchive: (snapshot: ActiveCallSnapshot) => void;
 };
 
 export function CallRecoveryBanner({
     sessionId,
     characterId,
-    characterName,
-    userName,
     refreshKey = 0,
     onResume,
-    onArchived,
+    onArchive,
 }: CallRecoveryBannerProps) {
     const [snapshot, setSnapshot] = useState<ActiveCallSnapshot | null>(() =>
         loadActiveCallSnapshot(sessionId),
@@ -40,28 +33,12 @@ export function CallRecoveryBanner({
         setSnapshot(loadActiveCallSnapshot(sessionId));
     }, [sessionId, refreshKey]);
 
-    if (!snapshot) return null;
+    if (!snapshot || snapshot.characterId !== characterId) return null;
 
     const label = snapshot.mode === "video" ? "视频通话" : "语音通话";
     const lastTurn = [...snapshot.turns]
         .reverse()
         .find((t) => (t.role === "user" || t.role === "assistant") && t.text.trim());
-
-    const handleArchive = () => {
-        clearActiveCallSnapshot(sessionId);
-        const entries = archiveCall({
-            mode: snapshot.mode,
-            durationSec: snapshot.durationSec,
-            turns: snapshot.turns,
-            endedBy: "user",
-            sessionId,
-            characterId: snapshot.characterId || characterId,
-            characterName: snapshot.characterName || characterName,
-            userName,
-        });
-        setSnapshot(null);
-        onArchived(entries);
-    };
 
     return (
         <div
@@ -79,7 +56,7 @@ export function CallRecoveryBanner({
                 </div>
                 {lastTurn && (
                     <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                        {lastTurn.role === "user" ? "我" : characterName}：{lastTurn.text}
+                        {lastTurn.role === "user" ? "我" : snapshot.characterName}：{lastTurn.text}
                     </div>
                 )}
             </div>
@@ -94,7 +71,7 @@ export function CallRecoveryBanner({
                 </button>
                 <button
                     type="button"
-                    onClick={handleArchive}
+                    onClick={() => onArchive(snapshot)}
                     className="px-2 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11.5px] cursor-pointer inline-flex items-center gap-0.5"
                     title="结束并保存通话记录"
                 >

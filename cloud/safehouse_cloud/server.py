@@ -104,7 +104,7 @@ def create_server(
             path = parsed.path
 
             if path == "/health":
-                self._send_json(200, {"ok": True, "service": "safehouse-cloud", "version": "0.1.0"})
+                self._send_json(200, {"ok": True, "service": "safehouse-cloud", "version": "0.1.1"})
                 return
 
             if not self._check_auth():

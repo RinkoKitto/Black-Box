@@ -315,6 +315,7 @@ function scheduleGroupMemorySummarization(
  * Shared prompt builder for group chat — used by both generate and preview.
  */
 export type GroupChatPromptBuildOptions = {
+    forceEnableTools?: boolean;
     appTags?: string[];
     excludeOfflineSessionId?: string;
     disableTools?: boolean;
@@ -607,6 +608,10 @@ async function buildGroupChatPromptMessages(
         appendEmptyGenerateGuardMessage(llmMessages, config, history);
     }
 
+    if (options?.forceEnableTools && !usesNativeActions && groupToolsPrompt && !llmMessages.some(m =>
+        typeof m.content === "string" && m.content.includes("<available_actions"))) {
+        llmMessages.unshift({ role: "system", content: groupToolsPrompt });
+    }
     return { llmMessages, config, preset, regexes, nameToId, memberNames, enabledTools, userName, appTags: activeAppTags };
 }
 
@@ -861,6 +866,7 @@ export async function generateGroupChatCompletion(
     const { llmMessages, config, preset, regexes, nameToId, memberNames, enabledTools, userName, appTags } = await buildGroupChatPromptMessages(session, history, {
         appTags: options?.appTags,
         disableTools: options?.disableTools,
+        forceEnableTools: options?.forceEnableTools,
         promptProfile: options?.promptProfile,
         apiConfigId: options?.apiConfigId,
         regenerationHint: options?.regenerationHint,

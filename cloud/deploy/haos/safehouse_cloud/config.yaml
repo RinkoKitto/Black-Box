@@ -1,5 +1,5 @@
 name: Safehouse Cloud
-version: "0.1.0"
+version: "0.1.1"
 slug: safehouse_cloud
 description: "Safehouse 安全屋后台大脑：随机抖动心跳、真人自主判断、勿扰时段保护与实时 SSE 推送。"
 arch: [aarch64, amd64]
