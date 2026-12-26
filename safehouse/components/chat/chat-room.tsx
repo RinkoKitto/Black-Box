@@ -357,15 +357,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         updateMessage(updated.id, () => updated);
     }, []);
 
-    const handleBubbleSystemMessage = useCallback((text: string) => {
-        const sysMsg = pushChatMessage({
-            sessionId: session.id,
-            role: "system",
-            content: text,
-        });
-        appendMessages(sysMsg);
-    }, [session.id]);
-
     const handleBubbleActionSelect = useCallback((text: string) => {
         chatTextInputRef.current?.appendText(text);
     }, []);
@@ -713,7 +704,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 }}
                 actions={{
                     handleApproveMemoryWrite, handleIgnoreMemoryWrite, sendRichMessage, handleBubbleUpdate,
-                    handleBubbleSystemMessage, handleMusicCardPlay, handleBubbleActionSelect,
+                    handleMusicCardPlay, handleBubbleActionSelect,
                     handleMeetingInviteAction, handleFriendRequestAction,
                 }}
             />
@@ -869,7 +860,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 <MediaDetailModal
                     msg={mediaDetailMsg}
                     userName={userIdentity?.name || "你"}
-                    groupSize={session.isGroup ? (session.participantIds?.length || 0) + (session.isSpectator ? 0 : 1) : undefined}
                     onAccept={(updatedMsg, sysText, actionType) => {
                         updateMessage(updatedMsg.id, () => updatedMsg);
                         setMediaDetailMsg(null);

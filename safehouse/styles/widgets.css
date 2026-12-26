@@ -758,17 +758,9 @@
   pointer-events: none;
 }
 
-.wm-cat-active {
-  border-color: var(--c-icon-active);
-}
-
 .wm-cat-name {
   font-size: calc(9.9px*var(--app-text-scale,1));
   color: #4b5563; /* Removed variable dependency as requested */
-}
-
-.wm-cat-active .wm-cat-name {
-  color: var(--c-icon-active);
 }
 
 /* Real-size previews */

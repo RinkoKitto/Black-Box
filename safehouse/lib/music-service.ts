@@ -811,24 +811,8 @@ export async function unifiedSearch(query: string): Promise<UnifiedSearchResult[
     return results;
 }
 
-/** Search for a specific song (by title-artist) and return the best match */
-export async function findBestMatch(title: string, artist?: string): Promise<UnifiedSearchResult | null> {
-    const query = artist ? `${title} ${artist}` : title;
-    const results = await unifiedSearch(query);
-    if (results.length === 0) return null;
-
-    // Prefer local exact match
-    const titleLower = title.toLowerCase();
-    const localExact = results.find(r => r.source === "local" && r.title.toLowerCase() === titleLower);
-    if (localExact) return localExact;
-
-    // Return first result (local results come first)
-    return results[0];
-}
-
 /**
  * Find best PLAYABLE match — tries each result until one has a valid play URL.
- * Falls back to findBestMatch if all fail.
  */
 export async function findPlayableMatch(title: string, _artist?: string): Promise<{ result: UnifiedSearchResult; playUrl?: string } | null> {
     const results = await unifiedSearch(title);
@@ -850,7 +834,6 @@ export async function findPlayableMatch(title: string, _artist?: string): Promis
 
     return null;
 }
-
 
 // ── 「我的」页真数据接口（全部优雅降级：接口缺失/未登录返回空） ──
 

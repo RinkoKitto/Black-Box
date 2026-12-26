@@ -3,21 +3,16 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSPr
 import { createPortal } from "react-dom";
 import {
   AlertCircle,
-  AppWindow,
   Bookmark,
   CheckCircle2,
-  Code2,
   Download,
-  LayoutGrid,
   PaintBucket,
   Plus,
   RotateCcw,
   Save,
-  Smartphone,
   Trash2,
   Type,
   Upload,
-  Wallpaper,
 } from "lucide-react";
 import CSSSchemeBar from "@/components/ui/css-scheme-picker";
 import { normalizeThemeProfile, resolveActiveIconSkins, type ThemeProfile } from "@/lib/theme-types";
@@ -40,7 +35,6 @@ import {
 import { BINDING_ACCENTS } from "@/lib/ui-accent-colors";
 import { ConfirmDialog, ContentDialog } from "@/components/ui/modal";
 import type { DIYWidgetTemplate } from "@/lib/widget-types";
-const DIYWidgetEditor = (_props: Record<string, unknown>) => null;
 import {
   createThemePackageBlob,
   installThemePackageFile,
@@ -66,7 +60,6 @@ type ThemeSection =
   | "text"
   | "css";
 
-type ThemeMenuItemSection = Exclude<ThemeSection, "menu"> | "presets" | "transfer" | "reset";
 type WallpaperSliderField = "wallpaperOpacity" | "wallpaperBlur" | "wallpaperScale" | "wallpaperX" | "wallpaperY";
 
 type PhoneThemeAppProps = {
@@ -76,7 +69,6 @@ type PhoneThemeAppProps = {
   onClose: () => void;
   onNotice: (text: string) => void;
   widgets: WidgetInstance[];
-  onWidgetsChange: (next: WidgetInstance[]) => void;
   onDesktopThemeChange: (next: {
     widgets: WidgetInstance[];
     iconLayout: DesktopIconLayout;
@@ -84,71 +76,8 @@ type PhoneThemeAppProps = {
     folders?: DesktopFolderMap;
   }) => void;
   pageIcons: DesktopIconLayout;
-  iconSkins: Record<string, string | null>;
   wallpaperStyle?: CSSProperties;
 };
-
-function IconPalette() {
-  return <PaintBucket size={22} strokeWidth={1.75} />;
-}
-
-function IconWallpaper() {
-  return <Wallpaper size={22} strokeWidth={1.75} />;
-}
-
-function IconGrid() {
-  return <LayoutGrid size={22} strokeWidth={1.75} />;
-}
-
-function IconWidgets() {
-  return <AppWindow size={22} strokeWidth={1.75} />;
-}
-
-function IconCase() {
-  return <Smartphone size={22} strokeWidth={1.75} />;
-}
-
-function IconText() {
-  return <Type size={22} strokeWidth={1.75} />;
-}
-
-function IconCode() {
-  return <Code2 size={22} strokeWidth={1.75} />;
-}
-
-function IconTransfer() {
-  return <Download size={22} strokeWidth={1.75} />;
-}
-
-function IconPresets() {
-  return <Bookmark size={22} strokeWidth={1.75} />;
-}
-
-function IconReset() {
-  return <RotateCcw size={22} strokeWidth={1.75} />;
-}
-
-const MENU_ITEMS: Array<{
-  section: ThemeMenuItemSection;
-  icon: () => React.JSX.Element;
-  /** 菜单里用的玻璃图标名，见 assets/glass-icons/ */
-  glass: string;
-  label: string;
-  desc?: string;
-  color?: string;
-  glow?: string;
-}> = [
-  { section: "palette", icon: IconPalette, label: "主题色", desc: "调色板预设", color: BINDING_ACCENTS.preset, glow: `color-mix(in srgb, ${BINDING_ACCENTS.preset} 35%, transparent)`, glass: "palette" },
-  { section: "wallpaper", icon: IconWallpaper, label: "壁纸", desc: "桌面背景", color: BINDING_ACCENTS.api, glow: `color-mix(in srgb, ${BINDING_ACCENTS.api} 35%, transparent)`, glass: "wallpaper" },
-  { section: "icons", icon: IconGrid, label: "图标", desc: "应用图标", color: BINDING_ACCENTS.regex, glow: `color-mix(in srgb, ${BINDING_ACCENTS.regex} 35%, transparent)`, glass: "icons" },
-  { section: "widgets", icon: IconWidgets, label: "桌面组件", desc: "小组件", color: BINDING_ACCENTS.voice, glow: `color-mix(in srgb, ${BINDING_ACCENTS.voice} 35%, transparent)`, glass: "widgets" },
-  { section: "case", icon: IconCase, label: "状态栏", color: BINDING_ACCENTS.memory, glass: "status-bar" },
-  { section: "text", icon: IconText, label: "文字", color: BINDING_ACCENTS.identity, glow: `color-mix(in srgb, ${BINDING_ACCENTS.identity} 35%, transparent)`, glass: "text" },
-  { section: "css", icon: IconCode, label: "CSS 变量", desc: "自定义全局样式变量", color: BINDING_ACCENTS.embedding, glow: `color-mix(in srgb, ${BINDING_ACCENTS.embedding} 35%, transparent)`, glass: "css" },
-  { section: "presets", icon: IconPresets, label: "主题预设", desc: "保存、切换与管理", color: BINDING_ACCENTS.preset, glow: `color-mix(in srgb, ${BINDING_ACCENTS.preset} 35%, transparent)`, glass: "theme-transfer" },
-  { section: "transfer", icon: IconTransfer, label: "主题导入 / 导出", desc: "备份与迁移", color: BINDING_ACCENTS.api, glow: `color-mix(in srgb, ${BINDING_ACCENTS.api} 35%, transparent)`, glass: "theme-transfer" },
-  { section: "reset", icon: IconReset, label: "恢复默认", desc: "重置外观", color: BINDING_ACCENTS.regex, glow: `color-mix(in srgb, ${BINDING_ACCENTS.regex} 30%, transparent)`, glass: "theme-reset" },
-];
 
 const menuIconStyle = (color?: string): CSSProperties => ({
   "--icon-color": color ?? "var(--c-icon)",
@@ -177,10 +106,8 @@ export function PhoneThemeApp({
   onClose,
   onNotice,
   widgets,
-  onWidgetsChange,
   onDesktopThemeChange,
   pageIcons,
-  iconSkins,
   wallpaperStyle,
 }: PhoneThemeAppProps) {
   const [section, setSection] = useState<ThemeSection>(() => {
@@ -392,13 +319,7 @@ export function PhoneThemeApp({
               onNotice={onNotice}
             />
           ) : section === "widgets" ? (
-            <WidgetManagerPage
-              widgets={widgets}
-              onWidgetsChange={onWidgetsChange}
-              pageIcons={pageIcons}
-              iconSkins={iconSkins}
-              wallpaperStyle={wallpaperStyle}
-            />
+            <WidgetManagerPage />
           ) : section === "palette" ? (
             <PalettePresetPage draft={draft} onDraftChange={onDraftChange} onApply={onApply} onNotice={onNotice} />
           ) : section === "css" ? (
@@ -1665,22 +1586,8 @@ function WallpaperPage({
    Widget Manager Page
    ══════════════════════════════════════════ */
 
-function WidgetManagerPage({
-  widgets,
-  onWidgetsChange,
-  pageIcons,
-  iconSkins,
-  wallpaperStyle,
-}: {
-  widgets: WidgetInstance[];
-  onWidgetsChange: (next: WidgetInstance[]) => void;
-  pageIcons: DesktopIconLayout;
-  iconSkins: Record<string, string | null>;
-  wallpaperStyle?: CSSProperties;
-}) {
+function WidgetManagerPage() {
   const [diyTemplates, setDiyTemplates] = useState<DIYWidgetTemplate[]>([]);
-  const [showStudio, setShowStudio] = useState<boolean>(false);
-  const [editingTemplate, setEditingTemplate] = useState<DIYWidgetTemplate | undefined>(undefined);
 
   useEffect(() => {
     setDiyTemplates(loadDIYTemplates());
@@ -1700,41 +1607,6 @@ function WidgetManagerPage({
   return (
     <div className="theme-section-page flex flex-col gap-6" data-bottom-reserve style={{ padding: "16px 20px 0" }}>
       
-      {/* Studio Header Toggle */}
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-col items-center justify-center pt-2 pb-4 border-b border-black/5">
-          <button
-             className={`px-6 py-2.5 rounded-[20px] text-sm font-bold shadow-sm transition-all focus:outline-none ${(showStudio && !editingTemplate) ? 'bg-gray-200 text-gray-700 hover:bg-gray-300' : 'bg-black text-white hover:bg-gray-800 hover:shadow-md active:scale-95'}`}
-             onClick={() => {
-               if (showStudio && !editingTemplate) {
-                 setShowStudio(false);
-               } else {
-                 setEditingTemplate(undefined);
-                 setShowStudio(true);
-               }
-             }}
-          >
-            {(showStudio && !editingTemplate) ? "收起面板" : "➕ 创建新组件"}
-          </button>
-          <p className="text-[calc(11px*var(--app-text-scale,1))] text-gray-400 font-medium mt-3">创建和管理个性化桌面组件</p>
-        </div>
-        
-        {/* 新建面板（顶部）。编辑已有组件改为在该组件下方就地展开。 */}
-        {showStudio && !editingTemplate && (
-          <div className="rounded-[32px] w-full">
-             <DIYWidgetEditor
-               template={undefined}
-               onClose={() => setShowStudio(false)}
-               onSave={(newTemplate: any) => {
-                 const updated = [...diyTemplates, newTemplate];
-                 saveDIYTemplates(updated);
-                 setDiyTemplates(updated);
-                 setShowStudio(false);
-               }}
-             />
-          </div>
-        )}
-      </div>
 
       {/* Widget catalog */}
       <div className="wm-catalog" style={{ marginTop: 8 }}>
@@ -1754,11 +1626,9 @@ function WidgetManagerPage({
               col: 1,
             };
             const isDIY = entry.type.startsWith("diy-");
-            const isEditingThis = isDIY && showStudio && editingTemplate?.id === entry.type;
             return (
-              <Fragment key={entry.type}>
-              <div
-                className={`wm-cat-item ${sizeClass} relative group ${isEditingThis ? "wm-cat-active" : ""}`}
+              <div key={entry.type}
+                      className={`wm-cat-item ${sizeClass} relative group`}
                 style={{ overflow: "visible" }}
               >
                 {isDIY && (
@@ -1771,45 +1641,17 @@ function WidgetManagerPage({
                          const updated = diyTemplates.filter(t => t.id !== entry.type);
                          saveDIYTemplates(updated);
                          setDiyTemplates(updated);
-                         if (editingTemplate?.id === entry.type) { setShowStudio(false); setEditingTemplate(undefined); }
                       }
                     }}
                   >
                    <span className="mb-[2px] leading-none text-sm font-bold">×</span>
                   </button>
                 )}
-                <div role="button" tabIndex={0} onClick={() => {
-                    if(isDIY) {
-                      if (isEditingThis) {
-                        setShowStudio(false);
-                        setEditingTemplate(undefined);
-                      } else {
-                        const template = diyTemplates.find(t => t.id === entry.type);
-                        setEditingTemplate(template);
-                        setShowStudio(true);
-                      }
-                    }
-                  }} className="w-full h-full flex flex-col items-center gap-2">
+                <div className="w-full h-full flex flex-col items-center gap-2">
                   <WidgetRenderer widget={dummyWidget} preview />
                   <span className="wm-cat-name">{entry.name}</span>
                 </div>
               </div>
-              {isEditingThis && (
-                <div style={{ flexBasis: "100%", width: "100%" }} className="rounded-[32px]">
-                  <DIYWidgetEditor
-                    template={editingTemplate}
-                    onClose={() => { setShowStudio(false); setEditingTemplate(undefined); }}
-                    onSave={(newTemplate: any) => {
-                      const updated = diyTemplates.map(t => t.id === newTemplate.id ? newTemplate : t);
-                      saveDIYTemplates(updated);
-                      setDiyTemplates(updated);
-                      setShowStudio(false);
-                      setEditingTemplate(undefined);
-                    }}
-                  />
-                </div>
-              )}
-              </Fragment>
             );
           })}
         </div>

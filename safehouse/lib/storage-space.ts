@@ -41,11 +41,8 @@ export type StorageCategoryId =
   | "chat_images"
   | "chat_voice"
   | "chat_media_files"
-  | "moments_images"
-  | "xiaohongshu_images"
   | "local_music"
   | "theme_assets"
-  | "reading_raw_files"
   | "orphan_media";
 
 export type StorageCategoryStat = {
@@ -83,16 +80,6 @@ const CATEGORY_META: Record<StorageCategoryId, { label: string; description: str
     description: "聊天里收发的视频和其他文件。清理后无法再打开。",
     supportsKeepDays: true,
   },
-  moments_images: {
-    label: "朋友圈图片",
-    description: "朋友圈帖子里的真实图片。清理后帖子和文字保留。",
-    supportsKeepDays: true,
-  },
-  xiaohongshu_images: {
-    label: "小红书图片",
-    description: "小红书笔记里的真实图片。清理后笔记文字保留。",
-    supportsKeepDays: true,
-  },
   local_music: {
     label: "本地音乐",
     description: "导入的本地音乐文件（不含在线音乐）。清理后需重新导入。",
@@ -101,11 +88,6 @@ const CATEGORY_META: Record<StorageCategoryId, { label: string; description: str
   theme_assets: {
     label: "主题素材",
     description: "壁纸、字体、图标等素材总占用。清理只删除确定无引用的旧素材，正在使用的不受影响。",
-    supportsKeepDays: false,
-  },
-  reading_raw_files: {
-    label: "阅读原始文件",
-    description: "TXT/EPUB 导入后的原始文件（章节已单独入库，删除不影响阅读）。PDF 需要原文才能阅读，会自动保留。",
     supportsKeepDays: false,
   },
   orphan_media: {
@@ -269,12 +251,6 @@ export async function scanStorageSpace(onProgress?: (detail: string) => void): P
   stats.push(makeStat("chat_voice", chatTotals.voice.bytes, chatTotals.voice.count));
   stats.push(makeStat("chat_media_files", chatTotals.file.bytes, chatTotals.file.count));
 
-  onProgress?.("统计朋友圈图片…");
-  // 保留已有存储分类和顺序，旧朋友圈不再产生图片。
-  stats.push(makeStat("moments_images", 0, 0));
-
-  stats.push(makeStat("xiaohongshu_images", 0, 0));
-
   onProgress?.("统计本地音乐…");
   const tracks = await loadAllTracks().catch(() => []);
   let musicBytes = 0;
@@ -288,24 +264,11 @@ export async function scanStorageSpace(onProgress?: (detail: string) => void): P
   }
   stats.push(makeStat("local_music", musicBytes, musicCount));
 
-  onProgress?.("统计阅读原始文件…");
-  const deletableRawFiles = await listDeletableRawFiles();
-  stats.push(makeStat(
-    "reading_raw_files",
-    deletableRawFiles.reduce((sum, item) => sum + item.bytes, 0),
-    deletableRawFiles.length,
-  ));
-
   onProgress?.("扫描残留媒体（全库引用检查，需要一点时间）…");
   const orphans = await collectOrphanMedia().catch(() => []);
   stats.push(makeStat("orphan_media", orphans.reduce((sum, item) => sum + item.bytes, 0), orphans.length));
 
   return stats.sort((a, b) => b.bytes - a.bytes);
-}
-
-function themeAssetIdFromUrl(value: string | undefined): string | null {
-  if (!value?.startsWith("asset://")) return null;
-  return value.slice("asset://".length).trim() || null;
 }
 
 // ── 清理 ──
@@ -377,10 +340,6 @@ async function clearChatCategory(kind: ChatMediaClass, keepDays?: number): Promi
   return { cleared, freedBytes };
 }
 
-async function clearXiaohongshuImages(_keepDays?: number): Promise<StorageClearResult> {
-  return { cleared: 0, freedBytes: 0 };
-}
-
 async function clearLocalMusic(keepDays?: number): Promise<StorageClearResult> {
   const cutoff = cutoffMs(keepDays);
   const tracks = await loadAllTracks().catch(() => []);
@@ -400,17 +359,6 @@ async function clearLocalMusic(keepDays?: number): Promise<StorageClearResult> {
   return { cleared, freedBytes };
 }
 
-
-/** 可删除的原始文件 = 非 PDF 书的原件（TXT/EPUB 章节已入库）+ 书已删除的孤儿原件。
- *  PDF 的正文渲染和章节懒解析都要现读原文件，删了书就打不开了，必须保留。 */
-async function listDeletableRawFiles(): Promise<Array<{ bookId: string; bytes: number }>> {
-  return [];
-}
-
-async function clearReadingRawFiles(): Promise<StorageClearResult> {
-  return { cleared: 0, freedBytes: 0 };
-}
-
 async function clearOrphanMedia(): Promise<StorageClearResult> {
   // 墓碑 + 孤儿一起扫：manual 清理必须真实回收，不能只挂墓碑。
   const result = await runMediaSweep();
@@ -425,14 +373,11 @@ export async function clearStorageCategory(
     case "chat_images": return clearChatCategory("image", options.keepDays);
     case "chat_voice": return clearChatCategory("voice", options.keepDays);
     case "chat_media_files": return clearChatCategory("file", options.keepDays);
-    case "moments_images": return { cleared: 0, freedBytes: 0 };
-    case "xiaohongshu_images": return clearXiaohongshuImages(options.keepDays);
     case "local_music": return clearLocalMusic(options.keepDays);
     case "theme_assets": {
       const result = await cleanupOrphanThemeAssets();
       return { cleared: result.deletedAssets, freedBytes: result.freedBytes };
     }
-    case "reading_raw_files": return clearReadingRawFiles();
     case "orphan_media": return clearOrphanMedia();
   }
 }

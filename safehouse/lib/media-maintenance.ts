@@ -31,10 +31,6 @@ export type MediaMaintenanceResult = OrphanThemeCleanupResult & {
   finishedAt: string;
   chatImagesCompressed: number;
   chatImagesCleaned: number;
-  momentImagesCompressed: number;
-  momentImagesCleaned: number;
-  xiaohongshuImagesCompressed: number;
-  xiaohongshuImagesCleaned: number;
   chatVoicesExternalized: number;
   musicTracksCleaned: number;
 };
@@ -359,11 +355,6 @@ async function runChatImageMaintenance(result: MediaMaintenanceResult, nowMs: nu
   }
 }
 
-function themeAssetIdFromUrl(value: string | undefined): string | null {
-  if (!value?.startsWith("asset://")) return null;
-  return value.slice("asset://".length).trim() || null;
-}
-
 async function compressThemeAssetById(assetId: string): Promise<{ changed: boolean; freedBytes: number; newAssetId?: string }> {
   const [record] = await readThemeAssetRecords([assetId]);
   if (record && isDataImageUrl(record.dataUrl)) {
@@ -395,19 +386,6 @@ async function compressThemeAssetById(assetId: string): Promise<{ changed: boole
     changed: true,
     freedBytes: Math.max(0, media.blob.size - compressed.size),
     newAssetId,
-  };
-}
-
-async function compactDataUrlToThemeAsset(dataUrl: string): Promise<{ ref: string; freedBytes: number } | null> {
-  if (!isDataImageUrl(dataUrl)) return null;
-  const sourceBlob = await dataUrlToBlob(dataUrl);
-  const compressed = await compressImageBlob(sourceBlob).catch(() => null);
-  const nextBlob = compressed ?? sourceBlob;
-  // 进媒体仓（内容寻址），ref 仍走 asset:// 逻辑协议——读侧双协议解析
-  const ref = await storeMediaBlob(nextBlob, nextBlob.type || "image/jpeg", "image");
-  return {
-    ref: `asset://${ref.slice(MEDIA_STORE_PROTOCOL.length)}`,
-    freedBytes: Math.max(0, estimateValueBytes(dataUrl) - nextBlob.size),
   };
 }
 
@@ -724,10 +702,6 @@ function createEmptyResult(startedAt: string): MediaMaintenanceResult {
     finishedAt: startedAt,
     chatImagesCompressed: 0,
     chatImagesCleaned: 0,
-    momentImagesCompressed: 0,
-    momentImagesCleaned: 0,
-    xiaohongshuImagesCompressed: 0,
-    xiaohongshuImagesCleaned: 0,
     chatVoicesExternalized: 0,
     musicTracksCleaned: 0,
     deletedAssets: 0,
@@ -750,10 +724,6 @@ function formatStorageBytes(bytes: number): string {
 export function formatMediaMaintenanceResult(result: MediaMaintenanceResult): string {
   const dynamicChanged = result.chatImagesCompressed
     + result.chatImagesCleaned
-    + result.momentImagesCompressed
-    + result.momentImagesCleaned
-    + result.xiaohongshuImagesCompressed
-    + result.xiaohongshuImagesCleaned
     + result.chatVoicesExternalized
     + result.musicTracksCleaned
     + result.deletedAssets;
@@ -761,8 +731,6 @@ export function formatMediaMaintenanceResult(result: MediaMaintenanceResult): st
   return [
     `聊天图片：压缩 ${result.chatImagesCompressed}，清理 ${result.chatImagesCleaned}`,
     `语音/贴纸外置：${result.chatVoicesExternalized}`,
-    `朋友圈图片：压缩 ${result.momentImagesCompressed}，清理 ${result.momentImagesCleaned}`,
-    `小红书图片：压缩 ${result.xiaohongshuImagesCompressed}，清理 ${result.xiaohongshuImagesCleaned}`,
     `本地音乐：清理 ${result.musicTracksCleaned}`,
     `孤儿主题素材：删除 ${result.deletedAssets}`,
     `预计释放 ${formatStorageBytes(result.freedBytes)}`,

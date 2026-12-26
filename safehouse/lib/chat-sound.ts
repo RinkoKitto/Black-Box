@@ -56,45 +56,6 @@ export async function playChatSoundOnce(kind: ChatSoundKind, session?: SessionLi
     audio.play().catch(() => { /* 自动播放被拦截时静默 */ });
 }
 
-// ── 循环铃声（来电等待 / 致电等待）───────────────────────────────
-// 同一时间只保留一个循环：来电横幅与通话屏切换时后启动的会顶掉先前的；
-// 停止函数带令牌，只停自己启动的那个循环，不会误停后来者。
-
-type ActiveSoundLoop = { audio: HTMLAudioElement; token: object };
-let activeSoundLoop: ActiveSoundLoop | null = null;
-let soundLoopSeq = 0;
-
-function stopActiveSoundLoop(): void {
-    if (!activeSoundLoop) return;
-    activeSoundLoop.audio.pause();
-    activeSoundLoop = null;
-}
-
-/** 循环播放某提示音（如铃声），返回停止函数；传会话时优先用该角色专属配置。 */
-export function startChatSoundLoop(kind: ChatSoundKind, session?: SessionLike): () => void {
-    const config = resolveChatSoundConfig(kind, session);
-    if (!config.enabled || !config.value) return () => {};
-    let cancelled = false;
-    const token = {};
-    const mySeq = ++soundLoopSeq;
-    void resolveChatSoundSrc(kind, session).then(src => {
-        if (cancelled || !src) return;
-        // 异步解析乱序完成时，只认最新启动的那个循环
-        if (mySeq !== soundLoopSeq) return;
-        stopActiveSoundLoop();
-        const audio = new Audio(src);
-        audio.loop = true;
-        activeSoundLoop = { audio, token };
-        audio.play().catch(() => { /* 自动播放被拦截时静默 */ });
-    });
-    return () => {
-        cancelled = true;
-        if (activeSoundLoop?.token === token) stopActiveSoundLoop();
-    };
-}
-
-// ── 通话屏声音 Hook（来电铃声 / 致电等待音 / 挂断音）──────────────
-
 // ── 新消息 / 发送消息音效监听 ────────────────────────────────────
 
 // 通话系统消息（“[我向XX发起了语音通话]”“[我挂断了语音通话]”等）：

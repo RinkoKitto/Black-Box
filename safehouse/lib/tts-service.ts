@@ -188,59 +188,11 @@ async function synthesizeOpenAI(text: string, config: VoiceApiConfig): Promise<B
 }
 
 // ── iOS audio playback that coexists with speech recognition ──────────
-// On iOS Safari, playing TTS through an <audio> element keeps the system audio
-// session in "playback" mode, which steals the mic from webkitSpeechRecognition
-// and stops it from restarting on the next turn (calls go silent after one
-// round). To keep hands-free multi-turn working we play through a Web Audio
-// AudioContext and explicitly suspend() it after each clip so iOS hands the
-// audio session back to the microphone. A shared <audio> element is kept as a
-// fallback for browsers without AudioContext.
 
 let _audioCtx: AudioContext | null = null;
 let _sharedAudio: HTMLAudioElement | null = null;
 let _audioUnlocked = false;
 let _unlockListenerInstalled = false;
-
-// ── In-app TTS volume (0..1) ──
-// iOS plays Web Audio on the ringer/voice stream, so the hardware volume keys
-// don't control character speech. This in-app gain does. Synced to localStorage.
-const TTS_VOLUME_KEY = "ai_phone_tts_volume_v1";
-let _ttsVolume = ((): number => {
-    if (typeof window === "undefined") return 1;
-    try {
-        const raw = window.localStorage.getItem(TTS_VOLUME_KEY);
-        const v = raw == null ? 1 : Number(raw);
-        return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1;
-    } catch { return 1; }
-})();
-// Live gain node of the currently-playing AudioContext clip, so the slider can
-// adjust volume mid-sentence.
-let _activeGain: GainNode | null = null;
-
-export function getTtsVolume(): number {
-    return _ttsVolume;
-}
-
-export function setTtsVolume(volume: number): void {
-    _ttsVolume = Math.min(1, Math.max(0, volume));
-    try { window.localStorage.setItem(TTS_VOLUME_KEY, String(_ttsVolume)); } catch { /* ignore */ }
-    if (_activeGain) { try { _activeGain.gain.value = _ttsVolume; } catch { /* ignore */ } }
-    if (_sharedAudio) { try { _sharedAudio.volume = _ttsVolume; } catch { /* ignore */ } }
-}
-
-// ── 通话音频会话开关 ──
-// 只有通话界面在场时才让 Web Audio 上下文保持 running。此前全局点击解锁会把
-// 上下文永久 resume，页面从第一次点击起就一直持有系统音频会话；叠加通话退出
-// 后识别泄漏，整页音频会被钉在"通话模式"（语音条/试听音量巨大且音量键失灵）。
-let _callAudioSessionActive = false;
-
-/** 通话界面挂载时置 true、卸载/挂断时置 false（false 时立即挂起空闲的上下文）。 */
-export function setCallAudioSessionActive(active: boolean): void {
-    _callAudioSessionActive = active;
-    if (!active && _audioCtx && !_activeGain) {
-        try { void _audioCtx.suspend(); } catch { /* ignore */ }
-    }
-}
 
 function getAudioContext(): AudioContext | null {
     if (typeof window === "undefined") return null;
@@ -288,14 +240,11 @@ export function unlockAudioPlayback(): void {
 
     // Primary path: resume the Web Audio context within the gesture. Once
     // resumed under a gesture, subsequent programmatic resume()s are allowed.
-    // 非通话期只借这次手势拿"授权"，随即挂起——不让页面平时一直持有音频会话。
+    // 仅在用户手势内解锁，不持续占用音频会话。
     const ctx = getAudioContext();
     if (ctx && ctx.state === "suspended") {
-        const keepRunning = _callAudioSessionActive;
         ctx.resume().then(() => {
-            if (!keepRunning && !_activeGain && !_callAudioSessionActive) {
-                try { void ctx.suspend(); } catch { /* ignore */ }
-            }
+            try { void ctx.suspend(); } catch { /* ignore */ }
         }).catch(() => {});
     }
 
@@ -337,143 +286,6 @@ function installUnlockListener(): void {
 // The call screens import this module statically (via chat-room), so the
 // listener is in place well before the user taps the call button.
 if (typeof window !== "undefined") installUnlockListener();
-
-function decodeAudio(ctx: AudioContext, data: ArrayBuffer): Promise<AudioBuffer> {
-    // Support both the promise and legacy callback forms (older webkitAudioContext).
-    return new Promise((resolve, reject) => {
-        const ret = ctx.decodeAudioData(data, resolve, reject);
-        if (ret && typeof (ret as Promise<AudioBuffer>).then === "function") {
-            (ret as Promise<AudioBuffer>).then(resolve, reject);
-        }
-    });
-}
-
-/**
- * Playback via a shared <audio> element. Used as the fallback when AudioContext
- * is unavailable, and as the PRIMARY path for gesture-less auto-play scenarios
- * (e.g. VN/漫卷 auto voice): a media element that was unlocked once keeps playing
- * programmatically, whereas resuming a suspended AudioContext far from any user
- * gesture is often rejected on Android Chrome/Edge (the "only plays with WeChat
- * keep-alive on" bug — the keep-alive's looping silent <audio> was what kept the
- * context alive). Bonus: media-element playback also obeys hardware volume keys.
- */
-export function playAudioBlobViaMediaElement(blob: Blob): { promise: Promise<void>; abort: () => void } {
-    return playAudioBlobElement(blob);
-}
-
-function playAudioBlobElement(blob: Blob): { promise: Promise<void>; abort: () => void } {
-    const url = URL.createObjectURL(blob);
-    const audio = getSharedAudio();
-    audio.muted = false;
-    audio.volume = _ttsVolume;
-    audio.src = url;
-
-    let settled = false;
-    let resolveFn: () => void = () => {};
-    const finalize = () => {
-        if (settled) return;
-        settled = true;
-        audio.onended = null;
-        audio.onerror = null;
-        URL.revokeObjectURL(url);
-        try { audio.pause(); audio.removeAttribute("src"); audio.load(); } catch {}
-        resolveFn();
-    };
-    const promise = new Promise<void>((resolve) => {
-        resolveFn = resolve;
-        audio.onended = finalize;
-        audio.onerror = finalize;
-        audio.play().catch(() => {
-            finalize();
-        });
-    });
-    return { promise, abort: finalize };
-}
-
-/**
- * Play an audio blob through the Web Audio context and resolve when playback
- * ends. After playback the context is suspended so iOS releases the audio
- * session back to the microphone (lets SpeechRecognition restart next turn).
- * Returns an abort function to stop playback early. Playback is sequential.
- */
-export function playAudioBlob(blob: Blob): { promise: Promise<void>; abort: () => void } {
-    const ctx = getAudioContext();
-    if (!ctx) return playAudioBlobElement(blob);
-
-    let settled = false;
-    let resolveFn: () => void = () => {};
-    let source: AudioBufferSourceNode | null = null;
-
-    let gain: GainNode | null = null;
-    let fallbackAbort: (() => void) | null = null;
-
-    const cleanupWebAudio = () => {
-        if (source) {
-            source.onended = null;
-            try { source.stop(); } catch {}
-            try { source.disconnect(); } catch {}
-            source = null;
-        }
-        if (gain) { try { gain.disconnect(); } catch {} }
-        if (_activeGain === gain) _activeGain = null;
-        gain = null;
-        // Suspend so iOS hands the audio session back to the microphone.
-        try { ctx.suspend(); } catch {}
-    };
-
-    const finalize = () => {
-        if (settled) return;
-        settled = true;
-        cleanupWebAudio();
-        if (fallbackAbort) { fallbackAbort(); fallbackAbort = null; }
-        resolveFn();
-    };
-
-    const promise = new Promise<void>((resolve) => {
-        resolveFn = resolve;
-        (async () => {
-            try {
-                if (ctx.state === "suspended") {
-                    // 程序化 resume 在部分安卓浏览器上会被拒绝，甚至让 promise 永远
-                    // 悬着（要等下一次用户手势）。限时等待后检查状态，走不通就回落。
-                    await Promise.race([
-                        ctx.resume().catch(() => {}),
-                        new Promise(r => setTimeout(r, 800)),
-                    ]);
-                }
-                if (ctx.state !== "running") throw new Error("audio_context_not_running");
-                const audioBuffer = await decodeAudio(ctx, await blob.arrayBuffer());
-                if (settled) return;
-                source = ctx.createBufferSource();
-                source.buffer = audioBuffer;
-                // Route through a gain node so the in-app volume slider applies.
-                gain = ctx.createGain();
-                gain.gain.value = _ttsVolume;
-                source.connect(gain);
-                gain.connect(ctx.destination);
-                _activeGain = gain;
-                source.onended = finalize;
-                source.start();
-            } catch {
-                // Web Audio 走不通（resume 被拒/解码失败等）时回落媒体元素播放：
-                // 宁可这一段绕过「iOS 归还麦克风」的优化，也不要静默无声——
-                // 此前这里直接 finalize，正是「语音条有声、通话没声」的来源之一。
-                if (settled) return;
-                cleanupWebAudio();
-                const fallback = playAudioBlobElement(blob);
-                fallbackAbort = fallback.abort;
-                void fallback.promise.then(() => {
-                    if (settled) return;
-                    settled = true;
-                    fallbackAbort = null;
-                    resolveFn();
-                });
-            }
-        })();
-    });
-
-    return { promise, abort: finalize };
-}
 
 // ── ElevenLabs (11labs) TTS ─────────────────────────────────
 

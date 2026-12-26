@@ -4,7 +4,6 @@
 // 用户可以按组选择合并或保留；选了「不合并」的组记签名，成员不变就不再提醒。
 
 import { loadCharacters } from "./character-storage";
-const getLastChatOfflineTurn = (_id: string): { createdAt?: string } | null => null; const loadChatOfflineTurns = (_id: string): any[] => []; const saveChatOfflineTurns = (_id: string, _turns: any[]) => {};
 import { removeChatSessionCompletely } from "./chat-session-remove";
 import {
     getLastVisibleSessionMessage,
@@ -48,7 +47,6 @@ function parseIso(value?: string | null): number {
 function sessionActivityTime(session: ChatSession): number {
     return Math.max(
         parseIso(getLastVisibleSessionMessage(session.id)?.createdAt),
-        parseIso(getLastChatOfflineTurn(session.id)?.createdAt),
         parseIso(session.updatedAt),
     );
 }
@@ -128,14 +126,6 @@ export function mergeDuplicateSessionGroup(group: DuplicateSessionGroup): void {
     for (const source of rest) {
         // 线上消息挪过去（目标会话按时间重排序号）
         reassignChatSessionMessages(source.id, target.id);
-        // 线下记录并入（saveChatOfflineTurns 会按 createdAt 排序）
-        const sourceTurns = loadChatOfflineTurns(source.id);
-        if (sourceTurns.length > 0) {
-            saveChatOfflineTurns(target.id, [
-                ...loadChatOfflineTurns(target.id),
-                ...sourceTurns.map(turn => ({ ...turn, sessionId: target.id })),
-            ]);
-        }
         // 剩下的空壳连同散装状态一并清掉
         removeChatSessionCompletely(source.id);
     }

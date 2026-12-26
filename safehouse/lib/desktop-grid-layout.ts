@@ -30,19 +30,6 @@ export type DesktopLayout = DesktopIconLayout;
 
 export const DEFAULT_LAYOUT: DesktopLayout = createDefaultDesktopIconLayout(createDefaultWidgets());
 
-/** Convert an IconId array into absolute positions (flow left-to-right, top-to-bottom). */
-export function flowIconsToPositions(icons: IconId[]): IconPosition[] {
-  const result: IconPosition[] = [];
-  let idx = 0;
-  for (let r = 0; r < GRID_ROWS && idx < icons.length; r++) {
-    for (let c = 0; c < GRID_COLS && idx < icons.length; c++) {
-      result.push({ id: icons[idx], row: r + 1, col: c + 1 });
-      idx++;
-    }
-  }
-  return result;
-}
-
 export function getDesktopPageKeysForState(layout: DesktopLayout, widgets: WidgetInstance[] = []): DesktopPageKey[] {
   const maxPage = Math.max(
     2,

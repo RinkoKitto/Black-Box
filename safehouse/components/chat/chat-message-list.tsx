@@ -14,7 +14,6 @@ import { PageShell } from "@/components/ui/page-shell";
 import { GroupCreateModal } from "./group-create-modal";
 import { Toggle } from "@/components/ui/form";
 import { formatChatUiTime } from "@/lib/chat-time";
-const getChatOfflineTurnPreview = (_t: any) => ""; const getLastChatOfflineTurn = (_id: string): any => null;
 import {
     dismissMergeSignatures,
     findPromptableDuplicateSessionGroups,
@@ -30,26 +29,13 @@ function parseTime(value?: string | null): number {
     return Number.isNaN(time) ? 0 : time;
 }
 
-/** 取两个时间里更晚的那个（空值视为最早） */
-function pickLaterTime(a?: string | null, b?: string | null): string {
-    if (!a) return b || "";
-    if (!b) return a;
-    return parseTime(a) >= parseTime(b) ? a : b;
-}
-
-/**
- * 会话在列表里是否有内容：线上可见消息、线下模式记录都算。
- * 只在线下聊过的会话（或线上记录被清空的会话）不该从列表里消失。
- */
 function hasSessionListContent(sessionId: string): boolean {
-    return Boolean(getLastVisibleSessionMessage(sessionId)) || Boolean(getLastChatOfflineTurn(sessionId));
+    return Boolean(getLastVisibleSessionMessage(sessionId));
 }
 
-/** 列表排序用的活跃时间：线上最后一条与线下最后一条里更晚的那个 */
 function getSessionListTime(session: ChatSession): string {
     const onlineTime = getLastVisibleSessionMessage(session.id)?.createdAt;
-    const offlineTime = getLastChatOfflineTurn(session.id)?.createdAt;
-    return pickLaterTime(onlineTime, offlineTime) || session.updatedAt;
+    return onlineTime || session.updatedAt;
 }
 
 /** Fallback: find last non-empty, non-system message preview when session preview is empty */
@@ -60,8 +46,6 @@ function getLastNonEmptyPreview(sessionId: string): string {
             const preview = getChatMessagePreview(lastVisible) || lastVisible.content;
             if (preview.trim()) return preview;
         }
-        const offlinePreview = getChatOfflineTurnPreview(getLastChatOfflineTurn(sessionId));
-        if (offlinePreview.trim()) return offlinePreview;
     } catch { /* ignore */ }
     return "暂无消息...";
 }
@@ -114,8 +98,6 @@ export function ChatMessageList({ onCloseApp, activeSession, onSelectSession, on
         window.addEventListener(USER_IDENTITIES_UPDATED_EVENT, syncIdentity);
         return () => window.removeEventListener(USER_IDENTITIES_UPDATED_EVENT, syncIdentity);
     }, []);
-
-
 
     useEffect(() => {
         if (!activeSession) {
@@ -736,13 +718,8 @@ function ContactPicker({ onClose, onSelect }: { onClose: () => void; onSelect: (
 function SessionItem({ session, onSelect, isPinned, charsById }: { session: ChatSession, onSelect: () => void, isPinned?: boolean, charsById: Map<string, Character> }) {
     const character = charsById.get(session.contactId);
     const lastVisibleMessage = getLastVisibleSessionMessage(session.id);
-    const lastOfflineTurn = getLastChatOfflineTurn(session.id);
-    // 线下记录比线上消息新时（含只在线下聊过的会话），列表展示线下摘要
-    const offlineIsNewer = Boolean(lastOfflineTurn)
-        && parseTime(lastOfflineTurn?.createdAt) > parseTime(lastVisibleMessage?.createdAt);
-    const onlinePreview = lastVisibleMessage ? (getChatMessagePreview(lastVisibleMessage) || lastVisibleMessage.content) : "";
-    const preview = offlineIsNewer ? getChatOfflineTurnPreview(lastOfflineTurn) : onlinePreview;
-    const displayTime = pickLaterTime(lastVisibleMessage?.createdAt, lastOfflineTurn?.createdAt) || session.updatedAt;
+    const preview = lastVisibleMessage ? (getChatMessagePreview(lastVisibleMessage) || lastVisibleMessage.content) : "";
+    const displayTime = lastVisibleMessage?.createdAt || session.updatedAt;
 
     // Group chat: build grid of participant avatars (2×2)
     const isGroup = session.isGroup;

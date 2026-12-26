@@ -13,9 +13,6 @@ export const CHAT_APP_CSS_EXAMPLE = `/* 聊天应用全局自定义 CSS 示例 *
 }
 `;
 
-export const STORY_CSS_EXAMPLE = `/* 剧情样式（已移除） */`;
-export const VN_CSS_EXAMPLE = `/* 漫卷样式（已移除） */`;
-
 export const CALENDAR_CSS_EXAMPLE = `/* 日历自定义 CSS 示例 */
 .ios-cal-root {
   /* --cal-accent: #576b95; */

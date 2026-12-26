@@ -2098,20 +2098,6 @@
   color: var(--reading-text-color, var(--reading-warm-ink)) !important;
 }
 
-.chat-bilingual-prompt-dialog {
-  width: min(520px, 88vw);
-  max-width: 520px;
-  align-items: stretch;
-}
-
-.chat-bilingual-prompt-textarea {
-  min-height: 260px;
-  resize: vertical;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: calc(10.8px*var(--app-text-scale,1));
-  line-height: 1.5;
-}
-
 /* ── Context menu role positioning ── */
 .ctx-menu[data-role="user"] {
   left: auto;
@@ -2349,33 +2335,6 @@
 }
 
 /* ── 表情面板「特效」栏 ── */
-.emoji-effect-tile {
-  border: none;
-  background: var(--c-input);
-  border-radius: 12px;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 10px 4px;
-}
-
-.emoji-effect-tile:active {
-  transform: scale(0.94);
-}
-
-.emoji-effect-tile-icon {
-  font-size: 26px;
-  line-height: 1;
-}
-
-.emoji-effect-tile-name {
-  font-size: 10px;
-  color: var(--c-text);
-  opacity: 0.75;
-}
 
 /* ── 骰子消息气泡：3D 实骰翻滚后定格点数（中式骰，1/4 红点） ── */
 .dice-bubble3d {

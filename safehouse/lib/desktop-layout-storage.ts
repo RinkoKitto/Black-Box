@@ -76,21 +76,6 @@ function buildWidgetOccupancy(widgets: WidgetInstance[], page: number): boolean[
   return grid;
 }
 
-function flowIconsToPositions(icons: DesktopIconId[], occupied?: boolean[][]): IconPosition[] {
-  const result: IconPosition[] = [];
-  let index = 0;
-  for (let row = 0; row < GRID_ROWS && index < icons.length; row++) {
-    for (let col = 0; col < GRID_COLS && index < icons.length; col++) {
-      if (occupied?.[row]?.[col]) {
-        continue;
-      }
-      result.push({ id: icons[index], row: row + 1, col: col + 1 });
-      index++;
-    }
-  }
-  return result;
-}
-
 export function createDefaultDesktopIconLayout(_widgets: WidgetInstance[] = []): DesktopIconLayout {
   return {
     page1: PAGE_1_DEFAULT.map((id, i) => ({

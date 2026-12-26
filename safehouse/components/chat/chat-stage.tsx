@@ -91,7 +91,6 @@ type StageProps = {
         handleIgnoreMemoryWrite: (message: ChatMessage) => void;
         sendRichMessage: ReturnType<typeof createChatDelivery>["sendRichMessage"];
         handleBubbleUpdate: (message: ChatMessage) => void;
-        handleBubbleSystemMessage: (text: string) => void;
         handleMusicCardPlay: (title: string, artist?: string) => Promise<void>;
         handleBubbleActionSelect: (text: string) => void;
         handleMeetingInviteAction: (message: ChatMessage, action: "accept" | "decline") => Promise<void>;
@@ -118,11 +117,10 @@ export function ChatStage({
     } = menu;
     const {
         handleApproveMemoryWrite, handleIgnoreMemoryWrite, sendRichMessage, handleBubbleUpdate,
-        handleBubbleSystemMessage, handleMusicCardPlay, handleBubbleActionSelect, handleMeetingInviteAction,
+        handleMusicCardPlay, handleBubbleActionSelect, handleMeetingInviteAction,
         handleFriendRequestAction,
     } = actions;
     const [expandedMonologueId, setExpandedThinkingId] = useState<string | null>(null);
-    const [voiceTextIds] = useState<Set<string>>(new Set());
     const [expandedVoiceCallIds, setExpandedVoiceCallIds] = useState<Set<string>>(new Set());
     const [expandedBlacklistEventIds, setExpandedBlacklistEventIds] = useState<Set<string>>(new Set());
     const swipeReplyRef = useRef<{ msgId: string; startX: number; startY: number; triggered: boolean } | null>(null);
@@ -607,11 +605,9 @@ export function ChatStage({
                                             displayContent={msg.displayProjected ? undefined : bubbleDisplayContent}
                                             charName={character?.name}
                                             userName={userIdentity?.name || "你"}
-                                            groupSize={session.isGroup ? (session.participantIds?.length || 0) + (session.isSpectator ? 0 : 1) : undefined}
                                             onShowDetail={setMediaDetailMsg}
                                             characterId={msg.senderCharacterId || session.contactId}
                                             onUpdate={handleBubbleUpdate}
-                                            onSystemMessage={handleBubbleSystemMessage}
                                             onMusicPlay={handleMusicCardPlay}
                                             onActionSelect={handleBubbleActionSelect}
                                             onMeetingInviteAction={handleMeetingInviteAction}
@@ -682,20 +678,6 @@ export function ChatStage({
                         {/* 仿真拉黑：拒收提示（仿微信灰字，靠角色一侧） */}
                         {msg.role === "assistant" && msg.status === "rejected" && (
                             <div className="chat-msg-rejected-note">消息已发出，但被对方拒收了</div>
-                        )}
-                        {/* Voice message: text transcription bubble */}
-                        {renderMsg.mediaType === "audio" && voiceTextIds.has(msg.id) && renderMsg.mediaData?.label && (
-                            <div className={`chat-msg-wrapper`} data-role={uiRole(msg)} style={{ marginTop: -12 }}>
-                                {msg.role !== "user" && <div className="w-[40px] shrink-0" />}
-                                <div className="voice-msg-text-bubble">
-                                    <BilingualTextBlock
-                                        text={msg.displayProjected ? (renderMsg.mediaData?.label || "") : renderDisplayText(renderMsg.mediaData?.label || "", msg.role === "user" ? 1 : 2, false)}
-                                        mode="markdown"
-                                        defaultExpanded={session.collapseBilingualTranslation !== false ? false : true}
-                                    />
-                                </div>
-                                {msg.role === "user" && <div className="w-[40px] shrink-0" />}
-                            </div>
                         )}
                         {/* 状态栏：一律裸渲染，不套便利贴外框（自定义模式下交给用户的渲染代码，
                             否则 [状态栏] 原文直接走 markdown/内联 HTML，让 AI 直出的卡片自己当外框）。

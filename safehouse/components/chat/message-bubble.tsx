@@ -6,9 +6,7 @@ import { isMediaStoreRef, loadMediaObjectUrl } from "@/lib/media-cache-storage";
 import { getChatImageFromIndexedDB } from "@/lib/chat-asset-storage";
 import { ChatMessage, createOrGetSession, loadChatAppSettings, resolveMeetingInviteCardConfig, updateMessageMediaStatus, updateMessageMediaData } from "@/lib/chat-storage";
 import { resolveContactCard } from "@/lib/contact-card";
-import { loadCharacters } from "@/lib/character-storage";
 import { CHAT_OPEN_SESSION_EVENT, dispatchOpenAddContact } from "@/lib/chat-notification-events";
-const ContactCardGenerateFlow = (_p: any) => null; const canGenerateContactCardCharacter = () => false;
 import { MediaPreviewOverlay } from "@/components/chat/media-preview-overlay";
 import { findStickerByName } from "@/lib/sticker-data";
 import { splitBilingualText } from "@/lib/bilingual-text";
@@ -21,11 +19,7 @@ import { createPortal } from "react-dom";
 import { Blocks, Maximize2, ReceiptText } from "lucide-react";
 import { retryChatGeneratedImage } from "@/lib/generated-image-retry";
 import { GeneratedImageErrorDialog } from "./generated-image-error-dialog";
-const ScanPayCard = (_p: any) => null;
-const payWithWalletBalance = (..._a: any[]): any => ({ ok: true, transaction: null, error: "" });
-const ChatPluginSlot = (_p: any) => null;
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
-const CHAT_PLUGIN_SLOTS_CHANGED_EVENT = "chat-plugin-slots-changed"; const getChatPluginRuntime = (): any => ({ getSlots: () => [], getMessageBadges: () => [] });
 import { anchorGeneratedCss, isHostDocumentHtml, scopeGeneratedCss } from "@/lib/css-scoper";
 
 interface MessageBubbleProps {
@@ -33,8 +27,6 @@ interface MessageBubbleProps {
     onUpdate?: (updated: ChatMessage) => void;
     charName?: string;
     userName?: string;
-    onSystemMessage?: (text: string) => void;
-    groupSize?: number;
     onShowDetail?: (msg: ChatMessage) => void;
     characterId?: string;
     onMusicPlay?: (title: string, artist?: string) => void;
@@ -45,53 +37,16 @@ interface MessageBubbleProps {
     defaultTranslationExpanded?: boolean;
 }
 
-/** 聊天插件自定义消息气泡：把裸 DOM 容器交给注册了该 kind 的插件渲染 */
-function PluginKindBubble({ msg, kind }: { msg: ChatMessage; kind: string }) {
-    const containerRef = useRef<HTMLDivElement>(null);
-    const [slotVersion, setSlotVersion] = useState(0);
-
-    useEffect(() => {
-        const bump = () => setSlotVersion(v => v + 1);
-        window.addEventListener(CHAT_PLUGIN_SLOTS_CHANGED_EVENT, bump);
-        return () => window.removeEventListener(CHAT_PLUGIN_SLOTS_CHANGED_EVENT, bump);
-    }, []);
-
-    const registration = getChatPluginRuntime().getMessageKindRenderer(kind);
-
-    useEffect(() => {
-        const el = containerRef.current;
-        if (!el || !registration) return;
-        let cleanup: (() => void) | void;
-        try {
-            cleanup = registration.renderer(el, msg);
-        } catch { /* 渲染失败按占位处理 */ }
-        return () => {
-            try { if (typeof cleanup === "function") cleanup(); } catch { /* ignore */ }
-            el.replaceChildren();
-        };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [registration, slotVersion, msg.id, msg.content, msg.mediaData]);
-
-    if (!registration) {
-        return (
-            <div className="bubble bubble-text opacity-60">
-                <span className="ts-12">[插件消息：{kind}]（对应插件未启用）</span>
-            </div>
-        );
-    }
-    return <div ref={containerRef} data-chat-plugin-kind={kind} />;
-}
-
 /**
  * Renders a message bubble based on its mediaType.
  * Falls back to ReactMarkdown for plain text messages.
  */
-export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charName, userName, onSystemMessage, groupSize, onShowDetail, characterId, onMusicPlay, onActionSelect, onMeetingInviteAction, onFriendRequestAction, displayContent, defaultTranslationExpanded = false }: MessageBubbleProps) {
+export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charName, userName, onShowDetail, characterId, onMusicPlay, onActionSelect, onMeetingInviteAction, onFriendRequestAction, displayContent, defaultTranslationExpanded = false }: MessageBubbleProps) {
     switch (msg.mediaType) {
         case "red_packet":
-            return <RedPacketBubble msg={msg} charName={charName} userName={userName} groupSize={groupSize} onShowDetail={onShowDetail} />;
+            return <RedPacketBubble msg={msg} userName={userName} onShowDetail={onShowDetail} />;
         case "transfer":
-            return <TransferBubble msg={msg} charName={charName} userName={userName} onShowDetail={onShowDetail} />;
+            return <TransferBubble msg={msg} onShowDetail={onShowDetail} />;
         case "gift":
             return <GiftBubble msg={msg} />;
         case "contact_card":
@@ -119,27 +74,25 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
         case "xiaohongshu_note_share":
             return <XiaohongshuShareBubble msg={msg} />;
         case "audio":
-            return <VoiceMessageBubble msg={msg} characterId={characterId} onUpdate={onUpdate} defaultTranslationExpanded={defaultTranslationExpanded} />;
+            return <VoiceMessageBubble msg={msg} characterId={characterId} onUpdate={onUpdate} />;
         case "meeting_invite":
             return <MeetingInviteBubble msg={msg} charName={charName} onAction={onMeetingInviteAction} />;
         case "friend_request":
             return <FriendRequestBubble msg={msg} charName={charName} onAction={onFriendRequestAction} />;
         default: {
-            // 聊天插件自定义消息类型：mediaType = "plugin:<kind>"，由注册插件渲染
+                // 已卸载的插件只展示旧消息占位，不执行插件代码。
             if (msg.mediaType?.startsWith("plugin:")) {
-                return <PluginKindBubble msg={msg} kind={msg.mediaType.slice("plugin:".length)} />;
+                    return (
+                        <div className="bubble bubble-text opacity-60">
+                            <span className="ts-12">[插件消息：{msg.mediaType.slice("plugin:".length)}]（对应插件未启用）</span>
+                        </div>
+                    );
             }
-            const textBubble = <TextBubble content={displayContent ?? msg.content} onActionSelect={onActionSelect} defaultTranslationExpanded={defaultTranslationExpanded} manualTranslation={msg.mediaData?.manualTranslation} />;
-            return (
-                <>
-                    {textBubble}
-                    <ChatPluginSlot name="message.footer" slotProps={{ sessionId: msg.sessionId, message: msg }} className="chat-plugin-message-footer" />
-                </>
-            );
+            return <TextBubble content={displayContent ?? msg.content} onActionSelect={onActionSelect} defaultTranslationExpanded={defaultTranslationExpanded} manualTranslation={msg.mediaData?.manualTranslation} />;
         }
     }
 }, (prev, next) => {
-    // Skip function props (onUpdate, onSystemMessage, onShowDetail) — they're inline and always new
+    // Skip function props (onUpdate, onShowDetail) — they're inline and always new
     if (prev.msg !== next.msg) {
         if (prev.msg.id !== next.msg.id) return false;
         if (prev.msg.content !== next.msg.content) return false;
@@ -163,7 +116,6 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
     }
     if (prev.charName !== next.charName) return false;
     if (prev.userName !== next.userName) return false;
-    if (prev.groupSize !== next.groupSize) return false;
     if (prev.characterId !== next.characterId) return false;
     if (prev.displayContent !== next.displayContent) return false;
     if (prev.defaultTranslationExpanded !== next.defaultTranslationExpanded) return false;
@@ -483,18 +435,9 @@ function mapMarkdownOutsideCode(text: string, mapper: (segment: string) => strin
 
 /**
  * 浏览器无法直接打开的支付类 scheme（微信 Native 扫码付、支付宝等）。
- * 命中后在气泡里渲染 ScanPayCard（二维码 + 在钱包中打开 + 复制），并从正文里剥掉这串。
+ * 保持历史气泡的过滤规则，不再构造已移除的钱包卡片。
  */
 const PAY_SCHEME_RE = /(?:weixin|wechat|alipays|alipay):\/\/[^\s<>"'`)\]，。！？、；]+/gi;
-
-function extractPaySchemeUrls(text: string): string[] {
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const m of text.matchAll(PAY_SCHEME_RE)) {
-        if (!seen.has(m[0])) { seen.add(m[0]); out.push(m[0]); }
-    }
-    return out;
-}
 
 function stripPaySchemeUrls(text: string): string {
     // 连同包裹的反引号（行内代码）一起剥掉，避免残留 ``
@@ -570,7 +513,7 @@ const MARKDOWN_COMPONENTS = {
 } as any;
 
 // ── 文本预处理结果缓存 ──
-// normalizeTextBubbleContent → extractPaySchemeUrls → splitChatContent →
+// normalizeTextBubbleContent → splitChatContent →
 // extractStyles → wrapQuotedDialogue/linkifyBareUrls/stripPaySchemeUrls 整条链
 // 都是 content 的纯函数。气泡重渲染/重挂载（滚动窗口、投影重建）时反复跑这条链
 // 是长会话里掉帧的一块来源。模块级 LRU（300 条）按 content 原文缓存全部派生结果。
@@ -580,7 +523,6 @@ type PreparedMdSegment =
 
 type PreparedMarkdown = {
     cleaned: string;
-    payUrls: string[];
     /** 整段是未包裹的富 HTML → 直接走 HtmlPreviewCard */
     htmlPreviewOnly: boolean;
     /** null = 纯 markdown 用 simple*；非 null = 逐段已预处理 */
@@ -612,11 +554,9 @@ function prepareMarkdownContentUncached(content: string): PreparedMarkdown | nul
     const cleaned = normalizeTextBubbleContent(content);
     if (!cleaned) return null;
 
-    const payUrls = extractPaySchemeUrls(cleaned);
-
     const strippedCodeBlocks = cleaned.replace(/```[\s\S]*?```/g, "").replace(/`[^`]+`/g, "");
     if (isHostDocumentHtml(strippedCodeBlocks)) {
-        return { cleaned, payUrls, htmlPreviewOnly: true, segments: null, simpleStyles: "", simpleMd: "" };
+        return { cleaned, htmlPreviewOnly: true, segments: null, simpleStyles: "", simpleMd: "" };
     }
 
     const segments = splitChatContent(cleaned);
@@ -626,8 +566,8 @@ function prepareMarkdownContentUncached(content: string): PreparedMarkdown | nul
         const { styles, body } = extractStyles(cleaned);
         const safeBody = mapMarkdownOutsideCode(body, anchorGeneratedCss);
         const simpleMd = wrapQuotedDialogue(linkifyBareUrls(stripPaySchemeUrls(safeBody.trim())));
-        if (!simpleMd && !styles && payUrls.length === 0) return null;
-        return { cleaned, payUrls, htmlPreviewOnly: false, segments: null, simpleStyles: styles, simpleMd };
+        if (!simpleMd && !styles && !cleaned.match(PAY_SCHEME_RE)) return null;
+        return { cleaned, htmlPreviewOnly: false, segments: null, simpleStyles: styles, simpleMd };
     }
 
     const preparedSegs: PreparedMdSegment[] = segments.map(seg => {
@@ -636,7 +576,7 @@ function prepareMarkdownContentUncached(content: string): PreparedMarkdown | nul
         const safeBody = mapMarkdownOutsideCode(body, anchorGeneratedCss);
         return { type: "md", styles, mdContent: wrapQuotedDialogue(linkifyBareUrls(stripPaySchemeUrls(safeBody.trim()))) };
     });
-    return { cleaned, payUrls, htmlPreviewOnly: false, segments: preparedSegs, simpleStyles: "", simpleMd: "" };
+    return { cleaned, htmlPreviewOnly: false, segments: preparedSegs, simpleStyles: "", simpleMd: "" };
 }
 
 function MarkdownTextContent({
@@ -673,7 +613,7 @@ function MarkdownTextContent({
 
     const prepared = prepareMarkdownContent(content);
     if (!prepared) return null;
-    const { cleaned, payUrls } = prepared;
+    const { cleaned } = prepared;
 
     if (prepared.htmlPreviewOnly) {
         return <HtmlPreviewCard html={cleaned} onActionSelect={onActionSelect} htmlFrameVariant={htmlFrameVariant} />;
@@ -689,7 +629,6 @@ function MarkdownTextContent({
                         {prepared.simpleMd}
                     </ReactMarkdown>
                 )}
-                {payUrls.map((u, i) => <ScanPayCard key={`pay-${i}`} url={u} />)}
             </div>
         );
     }
@@ -713,7 +652,6 @@ function MarkdownTextContent({
                     </div>
                 );
             })}
-            {payUrls.map((u, i) => <ScanPayCard key={`pay-${i}`} url={u} />)}
         </div>
     );
 }
@@ -800,8 +738,8 @@ function TextBubble({ content, onActionSelect, defaultTranslationExpanded = fals
 
 // ── Red Packet ─────────────────────────────
 
-function RedPacketBubble({ msg, charName, userName, groupSize, onShowDetail }: {
-    msg: ChatMessage; charName?: string; userName?: string; groupSize?: number;
+function RedPacketBubble({ msg, userName, onShowDetail }: {
+    msg: ChatMessage; userName?: string;
     onShowDetail?: (msg: ChatMessage) => void;
 }) {
     const d = msg.mediaData;
@@ -846,8 +784,8 @@ function RedPacketBubble({ msg, charName, userName, groupSize, onShowDetail }: {
 
 // ── Transfer ─────────────────────────────
 
-function TransferBubble({ msg, charName, userName, onShowDetail }: {
-    msg: ChatMessage; charName?: string; userName?: string;
+function TransferBubble({ msg, onShowDetail }: {
+    msg: ChatMessage;
     onShowDetail?: (msg: ChatMessage) => void;
 }) {
     const d = msg.mediaData;
@@ -1160,24 +1098,15 @@ function normalizeAppCardLayout(value: unknown): NormalizedAppCardLayout {
 }
 
 // ── Contact card（推荐联系人名片） ─────────────────────────────
-// 三态：已好友（角标，点击开会话）/ 已建档未添加（点击跳添加页）/
-// 未建档（点击进入现场生成档案流程——AI 幻觉转建档）。
+// 已建档的名片可添加或打开会话，未建档的历史名片仅展示。
 // 名字实时按推荐人同世界解析，建档后所有同名旧名片自动可添加。
 
 function ContactCardBubble({ msg, characterId }: { msg: ChatMessage; characterId?: string }) {
     const contactName = msg.mediaData?.contactCardName || msg.mediaData?.label || "";
-    const [showGenerateFlow, setShowGenerateFlow] = useState(false);
-    const [resolveTick, setResolveTick] = useState(0);
 
     const resolved = useMemo(
         () => (characterId && contactName ? resolveContactCard(characterId, contactName) : { character: null, isContact: false }),
-        // resolveTick：建档完成后强制重新解析
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        [characterId, contactName, resolveTick],
-    );
-    const recommenderName = useMemo(
-        () => loadCharacters().find(c => c.id === characterId)?.name || "对方",
-        [characterId],
+        [characterId, contactName],
     );
 
     function handleClick(e: React.MouseEvent) {
@@ -1194,7 +1123,6 @@ function ContactCardBubble({ msg, characterId }: { msg: ChatMessage; characterId
             dispatchOpenAddContact(resolved.character.id);
             return;
         }
-        if (characterId) setShowGenerateFlow(true);
     }
 
     return (
@@ -1211,25 +1139,13 @@ function ContactCardBubble({ msg, characterId }: { msg: ChatMessage; characterId
                         <div className="chat-contact-card-sub">
                             {resolved.character
                                 ? `微信号: ${resolved.character.wechatID || resolved.character.id.slice(0, 10)}`
-                                : "点击查看"}
+                                : "未建档"}
                         </div>
                     </div>
                     {resolved.isContact && <span className="chat-contact-card-badge">已添加</span>}
                 </div>
                 <div className="chat-contact-card-footer">个人名片</div>
             </div>
-            {showGenerateFlow && characterId && typeof document !== "undefined" && createPortal(
-                <ContactCardGenerateFlow
-                    recommenderCharacterId={characterId}
-                    recommenderName={recommenderName}
-                    contactName={contactName}
-                    sessionId={msg.sessionId}
-                    messageId={msg.id}
-                    onClose={() => setShowGenerateFlow(false)}
-                    onCreated={() => setResolveTick(t => t + 1)}
-                />,
-                document.body,
-            )}
         </>
     );
 }
@@ -1737,18 +1653,16 @@ function QuoteBubble({ msg, displayContent, defaultTranslationExpanded = false }
     );
 }
 
-
 // ── Media Detail Modal (red packet / transfer) ─────────────────────────────
 
 interface MediaDetailModalProps {
     msg: ChatMessage;
     userName: string;
-    groupSize?: number;
     onAccept: (updatedMsg: ChatMessage, sysText: string, actionType: string) => void;
     onClose: () => void;
 }
 
-export function MediaDetailModal({ msg, userName, groupSize, onAccept, onClose }: MediaDetailModalProps) {
+export function MediaDetailModal({ msg, userName, onAccept, onClose }: MediaDetailModalProps) {
     const d = msg.mediaData;
     const isRedPacket = msg.mediaType === "red_packet";
     const isTransfer = msg.mediaType === "transfer";
@@ -1828,26 +1742,7 @@ export function MediaDetailModal({ msg, userName, groupSize, onAccept, onClose }
             setPaymentError("金额无效，无法代付。");
             return;
         }
-        const result = payWithWalletBalance({
-            amount: safeAmount,
-            title: "代付",
-            detail: d?.paymentRequestAmountLabel || `¥${safeAmount}`,
-            category: "代付",
-            relatedOrderId: d?.shoppingOrderId,
-        });
-        if (!result.ok || !result.transaction) {
-            setPaymentError(result.error ?? "余额不足，无法代付。");
-            return;
-        }
-        const updatedData = {
-            ...d,
-            status: "paid" as const,
-            paymentResolvedAt: new Date().toISOString(),
-            paymentPayerName: userName,
-            paymentWalletTransactionId: result.transaction.id,
-        };
-        updateMessageMediaData(msg.id, updatedData);
-        onAccept({ ...msg, mediaData: updatedData }, `${userName}接受了${senderDisplay}的代付请求`, "accept_payment_request");
+        setPaymentError("钱包已移除，无法代付。");
     };
 
     const handlePaymentRequestDecline = () => {
@@ -2391,7 +2286,7 @@ function synthesizeVoiceForMessage(msgId: string, characterId: string, speechTex
     return task;
 }
 
-function VoiceMessageBubble({ msg, characterId, onUpdate, defaultTranslationExpanded = false }: { msg: ChatMessage; characterId?: string; onUpdate?: (m: ChatMessage) => void; defaultTranslationExpanded?: boolean }) {
+function VoiceMessageBubble({ msg, characterId, onUpdate }: { msg: ChatMessage; characterId?: string; onUpdate?: (m: ChatMessage) => void }) {
     const [playing, setPlaying] = useState(false);
     const [synthesizing, setSynthesizing] = useState(false);
     const [synthFailed, setSynthFailed] = useState(false);

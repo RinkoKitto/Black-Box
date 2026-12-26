@@ -151,7 +151,6 @@ type PromptBlock = {
     cacheBreakpoint?: boolean;  // 静态前缀区的最后一格（Anthropic cache_control 断点）
 };
 
-
 function resolveHistoryPromptRole(msg: ChatMessage): Exclude<LLMMessageRole, "tool"> {
     // appHistoryRole：显示身份与记忆身份分离（自定义APP卡片与现实桥文本消息都在用）
     const appHistoryRole = msg.mediaData?.appHistoryRole;
@@ -407,7 +406,6 @@ function isPromptEnabled(prompt: Prompt, promptOrder?: PromptOrderEntry[]): bool
     }
     return prompt.enabled;
 }
-
 
 // ── Helper: sanitize identifier into valid XML tag name ──
 function toXmlTag(identifier: string): string {
@@ -682,6 +680,102 @@ function isWBBeforePosition(entry: WorldBookEntry): boolean {
 
 function isWBAtDepthPosition(entry: WorldBookEntry): boolean {
     return entry.position === 4;
+}
+
+// 私聊与群聊共享排序、正则、图文消息及缓存边界。合并策略只影响第一轮聚合。
+function finalizePromptBlocks(
+    blocks: PromptBlock[], regexes: RegexConfig[], activeTags: string[],
+    mergeScope: "history" | "all",
+): LLMMessage[] {
+    blocks.sort((a, b) => {
+        if (b.depth !== a.depth) return b.depth - a.depth;
+        return a.order - b.order;
+    });
+    const finalPayload: LLMMessage[] = [];
+    blocks.forEach(b => {
+        const inputCtx: RegexContext = b.fromHistory
+            ? { depth: b.depth, activeTags, history: true }
+            : { activeTags };
+        const processedText = b.role === "tool" ? b.text : applyInputRegex(b.text, regexes, inputCtx);
+        const carriesNativeToolData = b.role === "tool" || Boolean(b.toolCalls?.length);
+
+        const previous = finalPayload[finalPayload.length - 1];
+        const canMerge = previous && previous.role === b.role
+            && !carriesNativeToolData && !previous.toolCalls?.length
+            && (mergeScope === "all" || (b.fromHistory && previous._debugMeta?._fromHistory === true));
+
+        if (b.imageUrl) {
+            // Vision message: build multi-part content with image (never merged)
+            const parts: LLMContentPart[] = [];
+            if (processedText) parts.push({ type: "text", text: processedText });
+            parts.push({ type: "image_url", image_url: { url: b.imageUrl, detail: "low" } });
+            finalPayload.push({
+                role: b.role,
+                content: parts,
+                reasoning: b.reasoning,
+                openRouterReasoningDetails: b.openRouterReasoningDetails,
+                toolCalls: b.toolCalls,
+                toolCallId: b.toolCallId,
+                name: b.toolName,
+                _debugMeta: { marker: b.marker, depth: b.depth, order: b.order, _fromHistory: b.fromHistory },
+            });
+        } else if (canMerge && typeof previous.content === "string") {
+            (previous.content as string) += "\n\n" + processedText;
+            previous._debugMeta = {
+                ...previous._debugMeta,
+                marker: mergeMarkerText(previous._debugMeta?.marker, b.marker),
+            };
+        } else {
+            finalPayload.push({
+                role: b.role,
+                content: processedText,
+                reasoning: b.reasoning,
+                openRouterReasoningDetails: b.openRouterReasoningDetails,
+                toolCalls: b.toolCalls,
+                toolCallId: b.toolCallId,
+                name: b.toolName,
+                cacheBreakpoint: b.cacheBreakpoint,
+                _debugMeta: { marker: b.marker, depth: b.depth, order: b.order, _fromHistory: b.fromHistory },
+            });
+        }
+    });
+
+    // --- Post-process: merge any remaining consecutive same-role messages ---
+    // This catches cases where preset entries (non-history) end up adjacent to
+    // history messages with the same role, which can cause API errors.
+    for (let i = finalPayload.length - 1; i > 0; i--) {
+        const cur = finalPayload[i];
+        const prev = finalPayload[i - 1];
+        const canMerge = cur.role === prev.role
+            && cur.role !== "tool"
+            && !cur.toolCalls?.length
+            && !prev.toolCalls?.length
+            && typeof cur.content === "string"
+            && typeof prev.content === "string"
+            // 缓存断点边界不合并：跨过断点合并会让易变内容混进可缓存前缀
+            && !cur.cacheBreakpoint
+            && !prev.cacheBreakpoint;
+        if (canMerge) {
+            prev.content = prev.content + "\n\n" + cur.content;
+            prev._debugMeta = {
+                ...prev._debugMeta,
+                marker: mergeMarkerText(prev._debugMeta?.marker, cur._debugMeta?.marker),
+            };
+            finalPayload.splice(i, 1);
+        }
+    }
+
+    // 滚动断点：最后一条历史消息再打一次 cache_control——下一轮请求里
+    // 它的字节不变（历史不可变），于是整段前缀（静态区+上下文+全部历史）
+    // 命中 Anthropic 缓存；其后的尾部提醒/新消息走原价，不影响前缀匹配。
+    for (let i = finalPayload.length - 1; i >= 0; i -= 1) {
+        const m = finalPayload[i];
+        if (m._debugMeta?._fromHistory === true && (m.role === "user" || m.role === "assistant")) {
+            m.cacheBreakpoint = true;
+            break;
+        }
+    }
+    return finalPayload;
 }
 
 /**
@@ -1167,106 +1261,7 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
         });
     }
 
-    // --- Sort: depth descending, then order ascending ---
-    blocks.sort((a, b) => {
-        if (b.depth !== a.depth) return b.depth - a.depth;
-        return a.order - b.order;
-    });
-
-    // --- Aggregate into final LLM messages ---
-    // 走预设时只合并相邻的历史消息：预设条目本来就靠 role 交替表达结构，不能合。
-    const finalPayload: LLMMessage[] = [];
-    blocks.forEach(b => {
-        const inputCtx: RegexContext = b.fromHistory
-            ? { depth: b.depth, activeTags, history: true }
-            : { activeTags };
-        const processedText = b.role === "tool" ? b.text : applyInputRegex(b.text, regexes, inputCtx);
-        const carriesNativeToolData = b.role === "tool" || Boolean(b.toolCalls?.length);
-
-        const canMerge = preset
-            ? (b.fromHistory && finalPayload.length > 0 &&
-               finalPayload[finalPayload.length - 1].role === b.role &&
-               finalPayload[finalPayload.length - 1]._debugMeta?._fromHistory === true &&
-               !carriesNativeToolData &&
-               !finalPayload[finalPayload.length - 1].toolCalls?.length &&
-               finalPayload[finalPayload.length - 1].role !== "tool")
-            : (finalPayload.length > 0 &&
-               finalPayload[finalPayload.length - 1].role === b.role &&
-               !carriesNativeToolData &&
-               !finalPayload[finalPayload.length - 1].toolCalls?.length &&
-               finalPayload[finalPayload.length - 1].role !== "tool");
-
-        if (b.imageUrl) {
-            // Vision message: build multi-part content with image (never merged)
-            const parts: LLMContentPart[] = [];
-            if (processedText) parts.push({ type: "text", text: processedText });
-            parts.push({ type: "image_url", image_url: { url: b.imageUrl, detail: "low" } });
-            finalPayload.push({
-                role: b.role,
-                content: parts,
-                reasoning: b.reasoning,
-                openRouterReasoningDetails: b.openRouterReasoningDetails,
-                toolCalls: b.toolCalls,
-                toolCallId: b.toolCallId,
-                name: b.toolName,
-                _debugMeta: { marker: b.marker, depth: b.depth, order: b.order, _fromHistory: b.fromHistory },
-            });
-        } else if (canMerge && typeof finalPayload[finalPayload.length - 1].content === "string") {
-            (finalPayload[finalPayload.length - 1].content as string) += "\n\n" + processedText;
-            finalPayload[finalPayload.length - 1]._debugMeta = {
-                ...finalPayload[finalPayload.length - 1]._debugMeta,
-                marker: mergeMarkerText(finalPayload[finalPayload.length - 1]._debugMeta?.marker, b.marker),
-            };
-        } else {
-            finalPayload.push({
-                role: b.role,
-                content: processedText,
-                reasoning: b.reasoning,
-                openRouterReasoningDetails: b.openRouterReasoningDetails,
-                toolCalls: b.toolCalls,
-                toolCallId: b.toolCallId,
-                name: b.toolName,
-                cacheBreakpoint: b.cacheBreakpoint,
-                _debugMeta: { marker: b.marker, depth: b.depth, order: b.order, _fromHistory: b.fromHistory },
-            });
-        }
-    });
-
-    // --- Post-process: merge any remaining consecutive same-role messages ---
-    // This catches cases where preset entries (non-history) end up adjacent to
-    // history messages with the same role, which can cause API errors.
-    for (let i = finalPayload.length - 1; i > 0; i--) {
-        const cur = finalPayload[i];
-        const prev = finalPayload[i - 1];
-        const canMerge = cur.role === prev.role
-            && cur.role !== "tool"
-            && !cur.toolCalls?.length
-            && !prev.toolCalls?.length
-            && typeof cur.content === "string"
-            && typeof prev.content === "string"
-            // 缓存断点边界不合并：跨过断点合并会让易变内容混进可缓存前缀
-            && !cur.cacheBreakpoint
-            && !prev.cacheBreakpoint;
-        if (canMerge) {
-            prev.content = prev.content + "\n\n" + cur.content;
-            prev._debugMeta = {
-                ...prev._debugMeta,
-                marker: mergeMarkerText(prev._debugMeta?.marker, cur._debugMeta?.marker),
-            };
-            finalPayload.splice(i, 1);
-        }
-    }
-
-    // 滚动断点：最后一条历史消息再打一次 cache_control——下一轮请求里
-    // 它的字节不变（历史不可变），于是整段前缀（静态区+上下文+全部历史）
-    // 命中 Anthropic 缓存；其后的尾部提醒/新消息走原价，不影响前缀匹配。
-    for (let i = finalPayload.length - 1; i >= 0; i -= 1) {
-        const m = finalPayload[i];
-        if (m._debugMeta?._fromHistory === true && (m.role === "user" || m.role === "assistant")) {
-            m.cacheBreakpoint = true;
-            break;
-        }
-    }
+    const finalPayload = finalizePromptBlocks(blocks, regexes, activeTags, preset ? "history" : "all");
 
     const contributions = collectPromptContributionsSync({
         sessionId: input.sessionId,
@@ -1283,7 +1278,6 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
 
     return finalPayload;
 }
-
 
 // ── Rich Media History Formatting ──────────────────────────
 
@@ -2371,99 +2365,8 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
         });
     }
 
-    // Sort: depth descending, then order ascending
-    blocks.sort((a, b) => {
-        if (b.depth !== a.depth) return b.depth - a.depth;
-        return a.order - b.order;
-    });
-
-    // Aggregate into final LLM messages
-    const finalPayload: LLMMessage[] = [];
-    blocks.forEach(b => {
-        const inputCtx: RegexContext = b.fromHistory
-            ? { depth: b.depth, activeTags, history: true }
-            : { activeTags };
-        const processedText = b.role === "tool" ? b.text : applyInputRegex(b.text, regexes, inputCtx);
-        const carriesNativeToolData = b.role === "tool" || Boolean(b.toolCalls?.length);
-
-        const canMerge = b.fromHistory && finalPayload.length > 0 &&
-            finalPayload[finalPayload.length - 1].role === b.role &&
-            finalPayload[finalPayload.length - 1]._debugMeta?._fromHistory === true &&
-            !carriesNativeToolData &&
-            !finalPayload[finalPayload.length - 1].toolCalls?.length &&
-            finalPayload[finalPayload.length - 1].role !== "tool";
-
-        if (b.imageUrl) {
-            // Vision message: build multi-part content with image (never merged)
-            const parts: LLMContentPart[] = [];
-            if (processedText) parts.push({ type: "text", text: processedText });
-            parts.push({ type: "image_url", image_url: { url: b.imageUrl, detail: "low" } });
-            finalPayload.push({
-                role: b.role,
-                content: parts,
-                reasoning: b.reasoning,
-                openRouterReasoningDetails: b.openRouterReasoningDetails,
-                toolCalls: b.toolCalls,
-                toolCallId: b.toolCallId,
-                name: b.toolName,
-                _debugMeta: { marker: b.marker, depth: b.depth, order: b.order, _fromHistory: b.fromHistory },
-            });
-        } else if (canMerge && typeof finalPayload[finalPayload.length - 1].content === "string") {
-            (finalPayload[finalPayload.length - 1].content as string) += "\n\n" + processedText;
-            finalPayload[finalPayload.length - 1]._debugMeta = {
-                ...finalPayload[finalPayload.length - 1]._debugMeta,
-                marker: mergeMarkerText(finalPayload[finalPayload.length - 1]._debugMeta?.marker, b.marker),
-            };
-        } else {
-            finalPayload.push({
-                role: b.role,
-                content: processedText,
-                reasoning: b.reasoning,
-                openRouterReasoningDetails: b.openRouterReasoningDetails,
-                toolCalls: b.toolCalls,
-                toolCallId: b.toolCallId,
-                name: b.toolName,
-                cacheBreakpoint: b.cacheBreakpoint,
-                _debugMeta: { marker: b.marker, depth: b.depth, order: b.order, _fromHistory: b.fromHistory },
-            });
-        }
-    });
-
-    // --- Post-process: merge any remaining consecutive same-role messages ---
-    for (let i = finalPayload.length - 1; i > 0; i--) {
-        const cur = finalPayload[i];
-        const prev = finalPayload[i - 1];
-        const canMerge = cur.role === prev.role
-            && cur.role !== "tool"
-            && !cur.toolCalls?.length
-            && !prev.toolCalls?.length
-            && typeof cur.content === "string"
-            && typeof prev.content === "string"
-            // 缓存断点边界不合并：跨过断点合并会让易变内容混进可缓存前缀
-            && !cur.cacheBreakpoint
-            && !prev.cacheBreakpoint;
-        if (canMerge) {
-            prev.content = prev.content + "\n\n" + cur.content;
-            prev._debugMeta = {
-                ...prev._debugMeta,
-                marker: mergeMarkerText(prev._debugMeta?.marker, cur._debugMeta?.marker),
-            };
-            finalPayload.splice(i, 1);
-        }
-    }
-
-    // 滚动断点：最后一条历史消息（群聊同理——历史不可变，下一轮整段前缀命中）
-    for (let i = finalPayload.length - 1; i >= 0; i -= 1) {
-        const m = finalPayload[i];
-        if (m._debugMeta?._fromHistory === true && (m.role === "user" || m.role === "assistant")) {
-            m.cacheBreakpoint = true;
-            break;
-        }
-    }
-
-    return finalPayload;
+    return finalizePromptBlocks(blocks, regexes, activeTags, "history");
 }
-
 
 export function applyOutputRegex(text: string, regexGroups: RegexConfig[], ctx?: RegexContext): string {
     return applyRegex(text, regexGroups, 2, ctx);

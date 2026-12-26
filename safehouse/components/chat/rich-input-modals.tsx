@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback } from "react";
-const CallSttWarningDialog = (_p: any) => null; const hideCallSttWarningPermanently = () => {}; const isCallSttWarningHidden = () => true;
 import { isAndroidBrowser } from "./voice-input-platform";
 import { ensureMicrophonePermission } from "@/lib/media-permissions";
 
@@ -13,7 +12,6 @@ interface PhotoInputModalProps {
 }
 
 export function PhotoInputModal({ onSend, onClose }: PhotoInputModalProps) {
-    const [desc, setDesc] = useState("");
     const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -71,7 +69,7 @@ export function PhotoInputModal({ onSend, onClose }: PhotoInputModalProps) {
                         className="ui-btn ui-btn-ghost ui-btn-bordered-ghost flex-1"
                     >取消</button>
                     <button
-                        onClick={() => { if (canSend) onSend(desc.trim(), imageDataUrl!); }}
+                        onClick={() => { if (canSend) onSend("", imageDataUrl!); }}
                         disabled={!canSend}
                         className="ui-btn ui-btn-success flex-1"
                     >发送</button>
@@ -339,30 +337,11 @@ export function VoiceRecordModal({ characterId, onSend, onClose }: VoiceRecordMo
     const [finalText, setFinalText] = useState("");
     const [manualText, setManualText] = useState("");
     const [audioDataUrl, setAudioDataUrl] = useState<string | null>(null);
-    const [showSttWarning, setShowSttWarning] = useState(false);
     const sttRef = useRef<{ stop: () => void; abort: () => void } | null>(null);
     const recorderRef = useRef<MediaRecorder | null>(null);
     const chunksRef = useRef<Blob[]>([]);
     const streamRef = useRef<MediaStream | null>(null);
     const gotFinalRef = useRef(false);
-
-    const showSttCompatibilityWarning = useCallback(() => {
-        if (androidTextInputOnly) {
-            setInputMode("text");
-            return;
-        }
-        if (isCallSttWarningHidden()) {
-            setInputMode("text");
-            return;
-        }
-        setShowSttWarning(true);
-    }, [androidTextInputOnly]);
-
-    const handleNeverShowSttWarning = useCallback(() => {
-        hideCallSttWarningPermanently();
-        setShowSttWarning(false);
-        setInputMode("text");
-    }, []);
 
     const startRecording = useCallback(async () => {
         if (androidTextInputOnly) {
@@ -382,26 +361,26 @@ export function VoiceRecordModal({ characterId, onSend, onClose }: VoiceRecordMo
         const stt = createSTTSession({
             onInterim: (t) => setInterim(t),
             onFinal: (t) => { gotFinalRef.current = true; setFinalText(t); setState("done"); recorderRef.current?.stop(); },
-            onError: (e) => { setInterim(e); setState("idle"); recorderRef.current?.stop(); showSttCompatibilityWarning(); },
+            onError: (e) => { setInterim(e); setState("idle"); recorderRef.current?.stop(); setInputMode("text"); },
             onEnd: () => { if (!gotFinalRef.current) { setState("idle"); recorderRef.current?.stop(); } },
-            onNoSpeech: () => { setInterim("未检测到语音"); setState("idle"); recorderRef.current?.stop(); showSttCompatibilityWarning(); },
+            onNoSpeech: () => { setInterim("未检测到语音"); setState("idle"); recorderRef.current?.stop(); setInputMode("text"); },
         }, "zh-CN");
 
         if (!stt.isSupported) {
-            showSttCompatibilityWarning();
+            setInputMode("text");
             return;
         }
 
         if (!navigator.mediaDevices?.getUserMedia) {
             setInterim("无法访问麦克风");
-            showSttCompatibilityWarning();
+            setInputMode("text");
             return;
         }
 
         // 原生端先拉起运行时权限（首次使用时才弹窗），授权后 WebView 才放行 getUserMedia
         if (!(await ensureMicrophonePermission())) {
             setInterim("无法访问麦克风");
-            showSttCompatibilityWarning();
+            setInputMode("text");
             return;
         }
 
@@ -410,7 +389,7 @@ export function VoiceRecordModal({ characterId, onSend, onClose }: VoiceRecordMo
             stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         } catch {
             setInterim("无法访问麦克风");
-            showSttCompatibilityWarning();
+            setInputMode("text");
             return;
         }
         streamRef.current = stream;
@@ -434,7 +413,7 @@ export function VoiceRecordModal({ characterId, onSend, onClose }: VoiceRecordMo
         setState("recording");
         setInterim("🎙️ 正在听...");
         stt.start();
-    }, [androidTextInputOnly, characterId, showSttCompatibilityWarning]);
+    }, [androidTextInputOnly, characterId]);
 
     const stopRecording = () => {
         sttRef.current?.stop();
@@ -532,14 +511,6 @@ export function VoiceRecordModal({ characterId, onSend, onClose }: VoiceRecordMo
                         className="ui-btn ui-btn-success flex-1"
                     >发送</button>
                 </div>
-                {!androidTextInputOnly && showSttWarning && (
-                    <CallSttWarningDialog
-                        title="语音消息提示"
-                        message="当前浏览器可能不支持语音识别、系统麦克风权限未开启，或麦克风没有输入。你可以点击右上角 Aa，改用文字输入来发送语音条内容。"
-                        onClose={() => setShowSttWarning(false)}
-                        onNeverShow={handleNeverShowSttWarning}
-                    />
-                )}
             </div>
         </div>
     );

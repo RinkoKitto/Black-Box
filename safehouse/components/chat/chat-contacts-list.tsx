@@ -6,7 +6,6 @@ import { resolveUserIdentity } from "@/lib/settings-storage";
 import { PENDING_REPLY_PREFIX } from "@/lib/friend-request-engine";
 import { loadCharacters } from "@/lib/character-storage";
 import { Character } from "@/lib/character-types";
-const loadMomentPosts = (): any[] => [];
 import {
     getPendingFriendRequests,
     clearRequestsForCharacter,
@@ -35,7 +34,6 @@ type ChatContactsListProps = {
 export function ChatContactsList({ onCloseApp, onSelectSession, onSelectMascot, pendingAddContactId, onPendingAddContactConsumed, onPendingAddContactBack }: ChatContactsListProps) {
     const [contacts, setContacts] = useState<(ChatContact & { char?: Character })[]>([]);
     const [contactFilter, setContactFilter] = useState("");
-    const [latestPost, setLatestPost] = useState<Record<string, string>>({});
     const [pendingRequests, setPendingRequests] = useState<FriendRequest[]>([]);
     const [showRequestList, setShowRequestList] = useState(false);
     const [selectedRequest, setSelectedRequest] = useState<FriendRequest | null>(null);
@@ -55,7 +53,6 @@ export function ChatContactsList({ onCloseApp, onSelectSession, onSelectMascot, 
     const deferredContactFilter = useDeferredValue(contactFilter);
     const bodyRef = useRef<HTMLDivElement>(null);
     const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
-
 
     // 名片点击「添加到通讯录」：phone-chat-app 切到本 tab 后由 prop 传入待添加角色，
     // 打开添加页并预载资料（本组件仅在 tab 激活时挂载，不能直接监听事件）
@@ -94,13 +91,6 @@ export function ChatContactsList({ onCloseApp, onSelectSession, onSelectMascot, 
         })).filter(c => c.char);
         enriched.sort((a, b) => (a.char?.name || "").localeCompare(b.char?.name || ""));
         setContacts(enriched);
-
-        const posts = loadMomentPosts();
-        const map: Record<string, string> = {};
-        for (const p of posts) {
-            if (!map[p.authorId]) map[p.authorId] = p.content;
-        }
-        setLatestPost(map);
 
         setPendingRequests(getPendingFriendRequests());
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -277,7 +267,7 @@ export function ChatContactsList({ onCloseApp, onSelectSession, onSelectMascot, 
                                                     {char.name || "UNNAMED"}
                                                 </div>
                                                 <div className="ts-13 text-[var(--c-text)] opacity-80 truncate font-normal">
-                                                    {latestPost[char.id] || "暂无动态"}
+                                                    暂无动态
                                                 </div>
                                             </div>
                                         </div>

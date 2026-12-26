@@ -218,9 +218,6 @@
 /* ── 共享毛玻璃基础 ── */
 .app-card,
 .g-card,
-.card-card,
-.card-featured,
-.card-hero,
 .ui-collapsible,
 .ui-entry-card,
 .settings-account-card,
@@ -708,20 +705,6 @@
   gap: 12px;
 }
 
-.ui-group-card {
-  background: var(--c-card);
-  backdrop-filter: blur(var(--ui-blur)) saturate(var(--ui-saturate));
-  -webkit-backdrop-filter: blur(var(--ui-blur)) saturate(var(--ui-saturate));
-  border: none;
-  box-shadow: 0 8px 24px rgba(0,0,0,0.025),
-              inset 0 1px 0 rgba(255,255,255,0.2);
-  border-radius: var(--ui-radius-card);
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
 /* 不透明分组卡片 */
 .g-section {
   background: var(--c-panel);
@@ -820,23 +803,6 @@
 .ui-chip:active { transform: scale(0.96); }
 .ui-chip[data-selected] {
   background: var(--c-icon-active);
-  color: #fff;
-}
-.ui-chip-avatar {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  overflow: hidden;
-  background: var(--c-input);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  font-size: calc(9px*var(--app-text-scale,1));
-  color: var(--c-icon);
-}
-.ui-chip[data-selected] .ui-chip-avatar {
-  background: rgba(255,255,255,0.2);
   color: #fff;
 }
 .ui-chip-lg {
@@ -952,24 +918,6 @@
 }
 
 /* ── 图标徽章 ── */
-.ui-icon-badge {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  color: #fff;
-  flex-shrink: 0;
-  background: linear-gradient(135deg, var(--icon-color, transparent), color-mix(in srgb, var(--icon-color, transparent) 87%, transparent));
-  box-shadow:
-    0 4px 12px color-mix(in srgb, var(--icon-color, transparent) 35%, transparent),
-    inset 0 1px 1px rgba(255,255,255,0.25);
-}
-.ui-icon-badge[data-variant="action"]  { --icon-color: var(--c-icon-blue); }
-.ui-icon-badge[data-variant="success"] { --icon-color: var(--c-icon-green); }
-.ui-icon-badge[data-variant="warning"] { --icon-color: var(--c-icon-amber); }
-.ui-icon-badge[data-variant="danger"]  { --icon-color: var(--c-icon-rose); }
-.ui-icon-badge[data-variant="teal"]    { --icon-color: var(--c-icon-teal); }
 
 /* ══════════════════════════════════════════
    Page Shell Framework
@@ -1162,39 +1110,11 @@
   grid-template-columns: 1fr 1fr;
   gap: var(--ui-gap);
 }
-
-.card-card {
-  display: grid;
-  grid-template-areas:
-    "body body"
-    "icon chevron";
-  grid-template-columns: auto 1fr;
-  grid-template-rows: 1fr auto;
-  align-items: start;
-  gap: 10px;
-  aspect-ratio: 3 / 2;
-  min-height: 108px;
-  padding: 14px;
-  border-radius: var(--ui-radius-panel);
-  cursor: pointer;
-  transition: all 200ms cubic-bezier(0.2, 0, 0, 1);
-  text-align: left;
-  opacity: 0;
-  animation: cardSlideUp 450ms cubic-bezier(0.2, 0, 0, 1) both;
-}
-.card-card:active,
-.card-featured:active,
-.card-hero:active {
-  transform: scale(0.92) !important;
-  opacity: 0.8 !important;
-}
 .card-card:nth-child(1) { animation-delay: 60ms; }
 .card-card:nth-child(2) { animation-delay: 120ms; }
 .card-card:nth-child(3) { animation-delay: 180ms; }
 .card-card:nth-child(4) { animation-delay: 240ms; }
 
-.card-card .card-icon,
-.card-featured .card-icon,
 .menu-item .card-icon {
   width: 36px;
   height: 36px;
@@ -1204,35 +1124,9 @@
   box-shadow: none;
 }
 
-.card-card .card-icon {
-  grid-area: icon;
-  align-self: end;
-}
-
-.card-featured .card-icon {
-  flex-shrink: 0;
-}
-
 .menu-item .card-icon {
   flex: 0 0 auto;
   align-self: center;
-}
-
-.card-card-body {
-  grid-area: body;
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-}
-
-.card-card-chevron {
-  grid-area: chevron;
-  justify-self: end;
-  align-self: end;
-  color: var(--c-icon);
-  line-height: 0;
 }
 
 /* 玻璃图标（assets/glass-icons，内联渲染）：自带体积和投影，套淡色圆底会变成"贴纸贴盘子" */
@@ -1281,48 +1175,7 @@
   line-height: 1.3;
 }
 
-.card-desc {
-  font-size: calc(9.9px*var(--app-text-scale,1));
-  font-weight: 500;
-  color: var(--c-text);
-  line-height: 1.3;
-}
-
 /* ── Featured Card (full-width, horizontal) ── */
-.card-featured {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 18px 20px;
-  width: 100%;
-  border-radius: var(--ui-radius-panel);
-  cursor: pointer;
-  transition: all 200ms cubic-bezier(0.2, 0, 0, 1);
-  text-align: left;
-  opacity: 0;
-  animation: cardSlideUp 450ms cubic-bezier(0.2, 0, 0, 1) both;
-  animation-delay: 100ms;
-}
-.card-featured .card-icon {
-  flex-shrink: 0;
-}
-.card-featured-body {
-  flex: 1;
-  min-width: 0;
-}
-.card-featured-label {
-  font-size: calc(14.4px*var(--app-text-scale,1));
-  font-weight: 700;
-  color: var(--c-text-title);
-  line-height: 1.3;
-}
-.card-featured-desc {
-  font-size: calc(10.8px*var(--app-text-scale,1));
-  font-weight: 500;
-  color: var(--c-text);
-  line-height: 1.4;
-  margin-top: 3px;
-}
 .settings-toggle-control {
   flex: 0 0 auto;
 }
@@ -1340,10 +1193,6 @@
 }
 .settings-tools-menu-toggle {
   margin-left: 12px;
-}
-.card-featured-chevron {
-  color: var(--c-icon);
-  flex-shrink: 0;
 }
 
 .prompt-viewer-float-button {
@@ -1948,13 +1797,6 @@
   color: var(--c-icon);
 }
 
-.pv-context-warning {
-  flex: 1 1 100%;
-  color: var(--c-danger);
-  font-size: calc(11px * var(--app-text-scale, 1));
-  line-height: 1.35;
-}
-
 /* Body */
 .pv-body {
   flex: 1;
@@ -2058,48 +1900,6 @@
 }
 
 /* ── Hero Card (large visual card) ── */
-.card-hero {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 16px;
-  padding: 36px 24px 28px;
-  border-radius: 24px;
-  box-shadow:
-    0 8px 32px rgba(0,0,0,0.04),
-    0 1px 3px rgba(0,0,0,0.03),
-    inset 0 1px 0 rgba(255,255,255,0.5);
-  cursor: pointer;
-  transition: all 250ms cubic-bezier(0.2, 0, 0, 1);
-  text-align: center;
-  opacity: 0;
-  animation: cardSlideUp 500ms cubic-bezier(0.2, 0, 0, 1) both;
-  animation-delay: 80ms;
-}
-.card-hero .card-icon {
-  width: 64px;
-  height: 64px;
-  border-radius: 22px;
-}
-.card-hero-title {
-  font-size: calc(13.5px*var(--app-text-scale,1));
-  font-weight: 500;
-  color: var(--c-text-title);
-  line-height: 1.3;
-}
-.card-hero-desc {
-  font-size: calc(11.7px*var(--app-text-scale,1));
-  color: var(--c-text);
-  line-height: 1.5;
-  max-width: 260px;
-}
-.card-hero-action {
-  font-size: calc(11.7px*var(--app-text-scale,1));
-  font-weight: 500;
-  color: var(--c-icon-active);
-  letter-spacing: 0.5px;
-  margin-top: 4px;
-}
 
 /* ══════════════════════════════════════════
    Menu Group System (.menu-*)
@@ -2118,9 +1918,6 @@
   animation-delay: 100ms;
 }
 
-.page-menu .card-card,
-.page-menu .card-featured,
-.page-menu .card-hero,
 .page-menu .menu-group {
   opacity: 1;
   animation: none;
@@ -2735,51 +2532,10 @@
 /* ── 私聊聊天信息 → 角色专属提示音 ── */
 
 /* 三档模式切换（跟随全局 / 专属 / 关闭） */
-.chat-sound-mode {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--c-text-title) 7%, transparent);
-}
-.chat-sound-mode button {
-  border: 0;
-  background: transparent;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: calc(11.5px*var(--app-text-scale,1));
-  line-height: 1.5;
-  color: var(--c-text);
-  opacity: 0.7;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.chat-sound-mode button.is-active {
-  background: var(--c-card-bg);
-  color: var(--c-accent, var(--c-text-title));
-  opacity: 1;
-  font-weight: 600;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
-}
 
 /* 聊天信息页的编辑区左边距对齐 chat-info-icon 圆片（24+36+12） */
-.chat-sound-editor-session {
-  padding: 5px 24px 13px 72px;
-}
 
 /* 子开关“跟随全局”重置链接 */
-.chat-sound-subreset {
-  border: 0;
-  background: transparent;
-  padding: 2px 6px;
-  border-radius: 6px;
-  font-size: calc(11px*var(--app-text-scale,1));
-  color: var(--c-accent, var(--c-text));
-  opacity: 0.85;
-  cursor: pointer;
-  white-space: nowrap;
-}
 
 /* ══════════════════════════════════════════
    UI Primitives (.ui-*)
@@ -3014,19 +2770,6 @@
 .ui-alert[data-variant="info"] { background: color-mix(in srgb, var(--c-icon-active) 10%, transparent); border-color: color-mix(in srgb, var(--c-icon-active) 25%, transparent); color: var(--c-icon-active); }
 
 /* ── Progress Bar ── */
-.ui-progress-track {
-  width: 100%;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--c-page-body-bg);
-  overflow: hidden;
-}
-.ui-progress-fill {
-  height: 100%;
-  border-radius: 3px;
-  background: var(--c-icon-active);
-  transition: width 0.3s ease;
-}
 
 /* ── Collapsible ── */
 .ui-collapsible {
@@ -3107,11 +2850,6 @@
 }
 
 /* ── Slider row ── */
-.ui-slider-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
 .ui-slider-label {
   font-size: calc(11.7px*var(--app-text-scale,1));
   font-weight: 500;
@@ -3195,10 +2933,6 @@
   overflow: hidden;
   padding: 0;
 }
-.ui-avatar-upload-placeholder {
-  font-size: calc(21.6px*var(--app-text-scale,1));
-  color: var(--c-icon);
-}
 .ui-avatar-upload-overlay {
   position: absolute;
   inset: 0;
@@ -3214,23 +2948,6 @@
 .ui-avatar-upload:hover .ui-avatar-upload-overlay { opacity: 1; }
 
 /* ── Color Input ── */
-.ui-color-input {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  font-size: calc(11.7px*var(--app-text-scale,1));
-  color: var(--c-text);
-}
-.ui-color-input input[type="color"] {
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--c-input-border);
-  border-radius: 6px;
-  padding: 2px;
-  cursor: pointer;
-  background: none;
-}
 
 /* ── Row (space-between flex row, used in settings/chat panels) ── */
 .ui-row {
@@ -3406,20 +3123,6 @@ html.phone-shell-mobile .ui-card-delete { opacity: 1; }
 }
 
 /* ── Upload trigger area (80px dashed box) ── */
-.ui-upload-area {
-  width: 80px;
-  height: 80px;
-  border-radius: 4px;
-  border: 1px dashed var(--c-input-border);
-  background: var(--c-input);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  gap: 4px;
-  padding: 0;
-}
 
 /* ══════════════════════════════════════════
    Extracted Chat Utility Classes
@@ -3609,162 +3312,9 @@ html.phone-shell-mobile .ui-card-delete { opacity: 1; }
   padding-top: 6px;
 }
 
-.mem-report-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-bottom: 8px;
-  margin-bottom: 8px;
-  border-bottom: 1px dashed var(--c-panel-border);
-}
-
-.mem-report-actions {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.mem-evidence-chain {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--c-panel-border);
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.mem-evidence-item {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  color: var(--c-text-secondary);
-}
-
-.mem-persona-panel {
-  margin: 0 0 12px;
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: color-mix(in srgb, #7B61FF 6%, var(--c-panel));
-  border: 1px solid color-mix(in srgb, #7B61FF 20%, transparent);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.mem-persona-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--c-text);
-}
-
-.mem-persona-traits {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.mem-persona-trait {
-  font-size: 11px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: color-mix(in srgb, #7B61FF 14%, transparent);
-  color: #7B61FF;
-  white-space: nowrap;
-}
-
-.mem-persona-mood {
-  font-size: 12px;
-  color: var(--c-text-secondary);
-}
-
-.mem-persona-log {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding-top: 8px;
-  border-top: 1px dashed color-mix(in srgb, #7B61FF 25%, transparent);
-}
-
-.mem-persona-log-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--c-text-secondary);
-}
-
-.mem-persona-log-item.reverted {
-  opacity: 0.45;
-  text-decoration: line-through;
-}
-
-.mem-persona-log-change em {
-  font-style: normal;
-  color: #7B61FF;
-  font-size: 11px;
-}
-
-.mem-persona-revert {
-  border: none;
-  background: transparent;
-  color: #7B61FF;
-  font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 6px;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.mem-persona-revert:hover {
-  background: color-mix(in srgb, #7B61FF 12%, transparent);
-}
-
 /* ── Online Dot (头像在线状态) ── */
-.ui-online-dot {
-  position: absolute;
-  bottom: 2px;
-  right: 2px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--c-success);
-  border: 2px solid var(--c-card);
-}
 
 /* ── List Card (通用列表卡片) ── */
-.ui-list-card {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 26px 14px 22px;
-  cursor: pointer;
-  transition: background 0.12s ease, box-shadow 0.12s ease;
-  border-radius: var(--ui-radius-session);
-  background: var(--c-card);
-  backdrop-filter: blur(var(--ui-blur)) saturate(var(--ui-saturate));
-  -webkit-backdrop-filter: blur(var(--ui-blur)) saturate(var(--ui-saturate));
-  border: none;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.5);
-}
-
-.ui-list-card-expandable {
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-  overflow: hidden;
-  cursor: pointer;
-  border-radius: var(--ui-radius-session);
-  background: var(--c-card);
-  backdrop-filter: blur(var(--ui-blur)) saturate(var(--ui-saturate));
-  -webkit-backdrop-filter: blur(var(--ui-blur)) saturate(var(--ui-saturate));
-  border: none;
-  box-shadow: 0 4px 20px rgba(0,0,0,0.04), 0 1px 3px rgba(0,0,0,0.03),
-              inset 0 1px 0 rgba(255,255,255,0.5);
-}
 
 .ui-loading-toast-content {
   display: inline-flex;

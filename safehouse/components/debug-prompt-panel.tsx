@@ -5,25 +5,13 @@ import { getDebugChatState, getDebugPromptSnapshot, subscribeDebugChatState, sub
 import { previewPromptRequestSnapshot, ChatEngineError } from "@/lib/chat-engine";
 import { previewGroupPromptRequestSnapshot } from "@/lib/group-chat-engine";
 import { FileText, X } from "lucide-react";
-type MomentsPreviewResult = { messages: any[]; totalChars: number; estimatedTokens: number; characterName?: string; model?: string; presetName?: string }; const previewMomentsPromptPayload = async (..._a: any[]): Promise<MomentsPreviewResult> => ({ messages: [], totalChars: 0, estimatedTokens: 0 }); const previewMomentsPostPrompt = previewMomentsPromptPayload; const previewMomentsCommentPrompt = previewMomentsPromptPayload; const previewMomentsNPCPrompt = previewMomentsPromptPayload; const previewMomentsReplyPrompt = previewMomentsPromptPayload;
 import { previewCalendarPromptPayload } from "@/lib/calendar-engine";
 import { loadChatContacts, loadChatMessages, loadChatSessions, type ChatSession } from "@/lib/chat-storage";
 import { loadCharacters } from "@/lib/character-storage";
-const getAllPosts = (): any[] => [];
 import type { LLMMessage } from "@/lib/llm-prompt-assembler";
 import { getWeekStartIso } from "@/lib/calendar-utils";
-const loadChatOfflineTurns = (_id: string): any[] => [];
-const buildOfflinePromptHistory = (..._a: any[]): any[] => [];
-import { EXTRA_PROMPT_APPS, type ExtraPromptAppId } from "@/components/debug-prompt-registry";
-const hydrateReadingStorage = async () => {}; const loadBooks = (): any[] => []; const loadChapters = async (_id: string): Promise<any[]> => []; const loadAnnotations = async (_b: string, _c: number): Promise<any[]> => [];
-const previewReadingAnnotationPrompt = async (..._args: any[]): Promise<any> => ({ messages: [], totalChars: 0, estimatedTokens: 0 }); const previewReadingDiscussPrompt = previewReadingAnnotationPrompt;
-const loadDiaryEntries = (): any[] => [];
-const previewDiaryEntryPromptPayload = async (..._args: any[]): Promise<any> => ({ messages: [], totalChars: 0, estimatedTokens: 0 });
-type BookChapter = { id: string; index: number; title: string; content?: string };
 
-
-type CoreDebugMode = "chat" | "moments" | "calendar" | "story" | "vn";
-type DebugMode = CoreDebugMode | ExtraPromptAppId;
+type DebugMode = "chat" | "calendar";
 
 type UnifiedMessage = {
     role: string;
@@ -31,13 +19,6 @@ type UnifiedMessage = {
     marker?: string;
     depth?: number;
     order?: number;
-};
-
-type PromptPreviewResult = {
-    messages: LLMMessage[];
-    characterName: string;
-    model: string;
-    presetName: string;
 };
 
 type FloatingPosition = {
@@ -64,10 +45,6 @@ function splitMarkerBadges(marker?: string): string[] {
     return marker.split(" + ").map(part => part.trim()).filter(Boolean);
 }
 
-function isExtraPromptMode(mode: DebugMode): mode is ExtraPromptAppId {
-    return EXTRA_PROMPT_APPS.some(app => app.id === mode);
-}
-
 export function DebugPromptPanel() {
     const chatState = useSyncExternalStore(subscribeDebugChatState, getDebugChatState, () => null);
     const promptSnapshot = useSyncExternalStore(subscribeDebugPromptSnapshot, getDebugPromptSnapshot, () => null);
@@ -80,13 +57,6 @@ export function DebugPromptPanel() {
     const [selectedChatSessionId, setSelectedChatSessionId] = useState("");
     const [followUpMode, setFollowUpMode] = useState(false);
     const [offlinePreviewMode, setOfflinePreviewMode] = useState(false);
-    const [offlinePendingText, setOfflinePendingText] = useState("");
-
-    // Moments state
-    const [momentsResult, setMomentsResult] = useState<MomentsPreviewResult | null>(null);
-    const [momentsType, setMomentsType] = useState<"post" | "comment" | "npc" | "reply">("post");
-    const [selectedCharId, setSelectedCharId] = useState<string>("");
-    const [selectedPostId, setSelectedPostId] = useState<string>("");
 
     // Calendar state
     const [calendarResult, setCalendarResult] = useState<{
@@ -97,38 +67,6 @@ export function DebugPromptPanel() {
     } | null>(null);
     const [calendarOwnerId, setCalendarOwnerId] = useState<string>("");
     const [calendarWeekStart, setCalendarWeekStart] = useState<string>(() => getWeekStartIso(new Date()));
-
-    // Story state
-    const [storyResult, setStoryResult] = useState<{
-        messages: LLMMessage[];
-        characterName: string;
-        model: string;
-        presetName: string;
-    } | null>(null);
-    const [storyCharacterId, setStoryCharacterId] = useState<string>("");
-
-    // VN state
-    const [vnResult, setVnResult] = useState<{
-        messages: LLMMessage[];
-        characterName: string;
-        model: string;
-        presetName: string;
-    } | null>(null);
-    const [vnCharacterId, setVnCharacterId] = useState<string>("");
-
-    // Extra app state
-    const [extraResult, setExtraResult] = useState<PromptPreviewResult | null>(null);
-    const [extraAppId, setExtraAppId] = useState<string>("");
-    const [extraCharacterId, setExtraCharacterId] = useState<string>("");
-    const [readingBookId, setReadingBookId] = useState<string>("");
-    const [readingChapterIndex, setReadingChapterIndex] = useState<string>("");
-    const [readingChapters, setReadingChapters] = useState<BookChapter[]>([]);
-    const [readingStorageVersion, setReadingStorageVersion] = useState(0);
-    const [readingMode, setReadingMode] = useState<"annotate" | "discuss">("annotate");
-    const [xiaohongshuMode, setXiaohongshuMode] = useState<"activity" | "reaction" | "comment" | "mention">("activity");
-    const [coCreateMode, setCoCreateMode] = useState<"write" | "discuss">("write");
-    const [shoppingMode, setShoppingMode] = useState<"catalog" | "search">("catalog");
-    const [shoppingQuery, setShoppingQuery] = useState("礼物");
 
     // Shared
     const [error, setError] = useState<string | null>(null);
@@ -175,14 +113,10 @@ export function DebugPromptPanel() {
 
     // Clear on mode/session change
     useEffect(() => {
-        setMomentsResult(null);
         setCalendarResult(null);
-        setStoryResult(null);
-        setVnResult(null);
-        setExtraResult(null);
         setError(null);
         setExpandedIdx(new Set());
-    }, [activeChatSession?.id, mode, extraAppId, readingMode]);
+    }, [activeChatSession?.id, mode]);
 
     useEffect(() => {
         if (selectedChatSessionId && chatSessionOptions.some(option => option.session.id === selectedChatSessionId)) return;
@@ -208,44 +142,8 @@ export function DebugPromptPanel() {
                 marker: m.marker,
             }));
         }
-        if (mode === "moments" && momentsResult) {
-            return momentsResult.messages.map(m => ({
-                role: m.role,
-                content: m.content,
-                marker: m._debugMeta?.marker,
-                depth: m._debugMeta?.depth,
-                order: m._debugMeta?.order,
-            }));
-        }
         if (mode === "calendar" && calendarResult) {
             return calendarResult.messages.map(m => ({
-                role: m.role,
-                content: m.content,
-                marker: m._debugMeta?.marker,
-                depth: m._debugMeta?.depth,
-                order: m._debugMeta?.order,
-            }));
-        }
-        if (mode === "story" && storyResult) {
-            return storyResult.messages.map(m => ({
-                role: m.role,
-                content: m.content,
-                marker: m._debugMeta?.marker,
-                depth: m._debugMeta?.depth,
-                order: m._debugMeta?.order,
-            }));
-        }
-        if (mode === "vn" && vnResult) {
-            return vnResult.messages.map(m => ({
-                role: m.role,
-                content: m.content,
-                marker: m._debugMeta?.marker,
-                depth: m._debugMeta?.depth,
-                order: m._debugMeta?.order,
-            }));
-        }
-        if (isExtraPromptMode(mode) && extraResult) {
-            return extraResult.messages.map(m => ({
                 role: m.role,
                 content: m.content,
                 marker: m._debugMeta?.marker,
@@ -256,17 +154,7 @@ export function DebugPromptPanel() {
         return [];
     })();
 
-    const resultMeta = mode === "chat"
-        ? activeChatSnapshot
-        : mode === "moments"
-            ? momentsResult
-            : mode === "calendar"
-                ? calendarResult
-                : mode === "story"
-                    ? storyResult
-                    : mode === "vn"
-                        ? vnResult
-                        : extraResult;
+    const resultMeta = mode === "chat" ? activeChatSnapshot : calendarResult;
 
     // ── Chat Preview ──
     async function handleChatPreview() {
@@ -275,19 +163,15 @@ export function DebugPromptPanel() {
         setLoading(true);
         try {
             if (offlinePreviewMode) {
-                // 线下模式：历史来自「线下轮次」，assistant 内容为 <content>+摘要 XML，
-                // 与 chat-room 真实线下生成完全一致（appTags 带 offline）。
-                // 空历史也允许预览：看的就是首条线下消息发出前的完整提示词
-                const offlineTurns = loadChatOfflineTurns(activeChatSession.id);
-                const offlineHistory = buildOfflinePromptHistory(activeChatSession, offlineTurns, offlinePendingText);
+                // 线下历史模块已移除，仅预览空历史时的提示词。
                 if (activeChatSession.isGroup) {
-                    await previewGroupPromptRequestSnapshot(activeChatSession, offlineHistory, {
+                    await previewGroupPromptRequestSnapshot(activeChatSession, [], {
                         appTags: ["group_chat", "offline"],
                         excludeOfflineSessionId: activeChatSession.id,
                         disableTools: true,
                     });
                 } else {
-                    await previewPromptRequestSnapshot(activeChatSession, offlineHistory, {
+                    await previewPromptRequestSnapshot(activeChatSession, [], {
                         appTags: ["chat", "offline"],
                         excludeOfflineSessionId: activeChatSession.id,
                     });
@@ -330,61 +214,6 @@ export function DebugPromptPanel() {
         } finally {
             setLoading(false);
         }
-    }
-
-    async function handleStoryPreview() {
-        setError("剧情模块已移除");
-        setStoryResult(null);
-    }
-
-    // ── VN Preview ──
-    async function handleVnPreview() {
-        setError("漫卷模块已移除");
-        setVnResult(null);
-    }
-
-    // ── Moments Preview ──
-    async function handleMomentsPreview() {
-        if (!selectedCharId) return;
-        setError(null);
-        setLoading(true);
-        try {
-            let result: MomentsPreviewResult | null;
-            if (momentsType === "post") {
-                result = await previewMomentsPostPrompt(selectedCharId);
-            } else {
-                if (!selectedPostId) {
-                    setError("请先选择一条帖子");
-                    setLoading(false);
-                    return;
-                }
-                if (momentsType === "comment") {
-                    result = await previewMomentsCommentPrompt(selectedCharId, selectedPostId);
-                } else if (momentsType === "npc") {
-                    result = await previewMomentsNPCPrompt(selectedCharId, selectedPostId);
-                } else {
-                    result = await previewMomentsReplyPrompt(selectedCharId, selectedPostId);
-                }
-            }
-            if (!result) {
-                setError("无法生成预览，请检查角色是否绑定了API和预设");
-                setLoading(false);
-                return;
-            }
-            setMomentsResult(result);
-            setExpandedIdx(new Set());
-            requestAnimationFrame(() => { scrollRef.current?.scrollTo(0, 0); });
-        } catch (e) {
-            setError(String(e));
-            setMomentsResult(null);
-        } finally {
-            setLoading(false);
-        }
-    }
-
-    async function handleExtraPreview() {
-        setError("该应用的提示词预览已移除");
-        setExtraResult(null);
     }
 
     // ── Expand/Collapse ──
@@ -474,26 +303,14 @@ export function DebugPromptPanel() {
         setCollapsed(false);
     }
 
-    function handleModeChange(nextMode: DebugMode) {
-        if (isExtraPromptMode(nextMode)) {
-            setExtraAppId(nextMode);
-        }
-        setMode(nextMode);
-    }
-
     const totalChars = displayMessages.reduce((sum, m) => sum + stringifyContent(m.content).length, 0);
     const estimatedTokens = Math.round(totalChars / 2);
 
     const debugTabs: [DebugMode, string][] = [
         ["chat", activeChatSession?.isGroup ? "群聊" : "聊天"],
-        ["moments", "朋友圈"],
         ["calendar", "日历"],
-        ["story", "剧情"],
-        ["vn", "漫卷"],
-        ...EXTRA_PROMPT_APPS.map(app => [app.id, app.label] as [DebugMode, string]),
     ];
 
-    // ── Character/Post options for moments (memoized) ──
     const charOptions = useMemo(() => {
         if (typeof window === "undefined") return [];
         const contacts = loadChatContacts();
@@ -506,65 +323,10 @@ export function DebugPromptPanel() {
         return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
     }, []);
 
-    const readingBookOptions = useMemo(() => {
-        if (typeof window === "undefined") return [];
-        return loadBooks().map(book => ({ id: book.id, title: book.title }));
-    }, [extraAppId, readingStorageVersion]);
-
-    const postOptions = useMemo(() => {
-        if (typeof window === "undefined") return [];
-        const posts = getAllPosts();
-        const chars = loadCharacters();
-        return posts.slice(0, 30).map(p => {
-            const authorName = p.authorType === "user" ? "我" : (chars.find(c => c.id === p.authorId)?.name ?? "?");
-            return { id: p.id, label: `${authorName}: ${p.content.slice(0, 30)}...` };
-        });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [momentsType]);
-
     useEffect(() => {
         if (calendarOwnerId || charOptions.length === 0) return;
         setCalendarOwnerId(charOptions[0].id);
     }, [calendarOwnerId, charOptions]);
-
-    useEffect(() => {
-        if (extraCharacterId || charOptions.length === 0) return;
-        setExtraCharacterId(charOptions[0].id);
-    }, [extraCharacterId, charOptions]);
-
-    useEffect(() => {
-        if (extraAppId !== "reading") return;
-        let cancelled = false;
-        hydrateReadingStorage().then(() => {
-            if (!cancelled) setReadingStorageVersion(version => version + 1);
-        }).catch(() => undefined);
-        return () => { cancelled = true; };
-    }, [extraAppId]);
-
-    useEffect(() => {
-        if (readingBookId || readingBookOptions.length === 0) return;
-        setReadingBookId(readingBookOptions[0].id);
-    }, [readingBookId, readingBookOptions]);
-
-    useEffect(() => {
-        let cancelled = false;
-        if (!readingBookId) {
-            setReadingChapters([]);
-            setReadingChapterIndex("");
-            return;
-        }
-        loadChapters(readingBookId).then(chapters => {
-            if (cancelled) return;
-            setReadingChapters(chapters);
-            const currentExists = readingChapterIndex && chapters.some(chapter => String(chapter.index) === readingChapterIndex);
-            if (!currentExists) setReadingChapterIndex(chapters[0] ? String(chapters[0].index) : "");
-        }).catch(() => {
-            if (cancelled) return;
-            setReadingChapters([]);
-            setReadingChapterIndex("");
-        });
-        return () => { cancelled = true; };
-    }, [readingBookId, readingChapterIndex]);
 
     if (collapsed) {
         return (
@@ -599,44 +361,6 @@ export function DebugPromptPanel() {
         </button>
     );
 
-    const getExtraPreviewWarning = () => {
-        if (false) {
-            return "实际上下文以阅读实际场景注入，不按章节注入，此处仅为模拟";
-        }
-        return null;
-    };
-
-    const renderExtraPreviewWarning = () => {
-        const warning = getExtraPreviewWarning();
-        return warning ? <span className="pv-context-warning">{warning}</span> : null;
-    };
-
-    const renderExtraControls = () => (
-        <>
-            {renderCharSelect(extraCharacterId, setExtraCharacterId)}
-            {false && (
-                <>
-                    <select value={readingMode} onChange={e => setReadingMode(e.target.value as "annotate" | "discuss")} className="pv-select">
-                        <option value="annotate">批注</option>
-                        <option value="discuss">对话</option>
-                    </select>
-                    <select value={readingBookId} onChange={e => setReadingBookId(e.target.value)} className="pv-select">
-                        <option value="">选择书籍...</option>
-                        {readingBookOptions.map(book => <option key={book.id} value={book.id}>{book.title}</option>)}
-                    </select>
-                    <select value={readingChapterIndex} onChange={e => setReadingChapterIndex(e.target.value)} className="pv-select">
-                        <option value="">选择章节...</option>
-                        {readingChapters.map(chapter => (
-                            <option key={chapter.id} value={String(chapter.index)}>{chapter.title}</option>
-                        ))}
-                    </select>
-                </>
-            )}
-            {renderPreviewBtn(handleExtraPreview, loading || !extraCharacterId)}
-            {renderExtraPreviewWarning()}
-        </>
-    );
-
     return (
         <div className="pv-panel" onPointerDown={e => e.stopPropagation()}>
             {/* Header */}
@@ -652,7 +376,7 @@ export function DebugPromptPanel() {
             {/* Tabs */}
             <div className="pv-tabs">
                 {debugTabs.map(([key, label]) => (
-                    <button key={key} className="pv-tab" onClick={() => handleModeChange(key)} {...(mode === key ? { "data-active": "" } : {})}>
+                    <button key={key} className="pv-tab" onClick={() => setMode(key)} {...(mode === key ? { "data-active": "" } : {})}>
                         {label}
                     </button>
                 ))}
@@ -686,34 +410,8 @@ export function DebugPromptPanel() {
                                 <button onClick={() => { setOfflinePreviewMode(v => !v); }} className="pv-toggle" {...(offlinePreviewMode ? { "data-active": "" } : {})}>
                                     {offlinePreviewMode ? "线下 ON" : "线下 OFF"}
                                 </button>
-                                {offlinePreviewMode && (
-                                    <input
-                                        value={offlinePendingText}
-                                        onChange={e => setOfflinePendingText(e.target.value)}
-                                        className="pv-select"
-                                        placeholder="输入下一条线下消息（可选）"
-                                    />
-                                )}
                             </>
                         )}
-                    </>
-                )}
-                {mode === "moments" && (
-                    <>
-                        <select value={momentsType} onChange={e => setMomentsType(e.target.value as "post" | "comment" | "npc" | "reply")} className="pv-select">
-                            <option value="post">发帖</option>
-                            <option value="comment">评论</option>
-                            <option value="npc">NPC互动</option>
-                            <option value="reply">回复</option>
-                        </select>
-                        {renderCharSelect(selectedCharId, setSelectedCharId)}
-                        {(momentsType !== "post") && (
-                            <select value={selectedPostId} onChange={e => setSelectedPostId(e.target.value)} className="pv-select">
-                                <option value="">选择帖子...</option>
-                                {postOptions.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
-                            </select>
-                        )}
-                        {renderPreviewBtn(handleMomentsPreview, !selectedCharId || loading)}
                     </>
                 )}
                 {mode === "calendar" && (
@@ -723,19 +421,6 @@ export function DebugPromptPanel() {
                         {renderPreviewBtn(handleCalendarPreview, loading || !calendarOwnerId)}
                     </>
                 )}
-                {mode === "story" && (
-                    <>
-                        {renderCharSelect(storyCharacterId, setStoryCharacterId)}
-                        {renderPreviewBtn(handleStoryPreview, loading || !storyCharacterId)}
-                    </>
-                )}
-                {mode === "vn" && (
-                    <>
-                        {renderCharSelect(vnCharacterId, setVnCharacterId)}
-                        {renderPreviewBtn(handleVnPreview, loading || !vnCharacterId)}
-                    </>
-                )}
-                {isExtraPromptMode(mode) && renderExtraControls()}
                 {displayMessages.length > 0 && (
                     <button onClick={allMessagesExpanded ? collapseAll : expandAll} className="pv-btn pv-btn-ghost">
                         {allMessagesExpanded ? "全部折叠" : "全部展开"}
@@ -787,15 +472,9 @@ export function DebugPromptPanel() {
                     <div className="pv-empty">
                         {mode === "chat"
                             ? (activeChatSession
-                                ? (offlinePreviewMode ? "点击「预览 Prompt」查看线下模式的真实提示词（含 <content> 与摘要 XML）" : "点击「预览 Prompt」查看下一轮会发送的真实提示词")
+                                ? "点击「预览 Prompt」查看提示词"
                                 : "选择聊天对象后点击「预览 Prompt」")
-                            : mode === "moments" ? "选择角色后点击「预览」查看朋友圈 Prompt"
-                            : mode === "calendar" ? "选择角色与日期后点击「预览」"
-                            : mode === "vn" ? "选择角色后点击「预览」查看漫卷 Prompt"
-                            : mode === "story" ? "选择角色后点击「预览」查看剧情 Prompt"
-                            : isExtraPromptMode(mode)
-                                ? EXTRA_PROMPT_APPS.find(app => app.id === mode)?.emptyText ?? "选择 APP 后点击「预览」"
-                                : "选择 APP 后点击「预览」"
+                            : "选择角色与日期后点击「预览」"
                         }
                     </div>
                 )}

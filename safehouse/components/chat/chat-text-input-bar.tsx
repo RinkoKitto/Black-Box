@@ -320,11 +320,6 @@ export const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
             {showEmojiPanel && (
                 <EmojiPanel
                     onSelect={(emoji) => appendText(emoji, { focus: false })}
-                    onEffectSend={(text) => {
-                        if (inputLocked || isGenerating) return;
-                        onSendText(text);
-                        onClosePanels();
-                    }}
                 />
             )}
 

@@ -1,20 +1,7 @@
-// lib/action-parser.ts
-// Global action tag parser + dispatcher.
-// Extracts structured action tags from LLM output and dispatches them
-// to the appropriate subsystem (moments, chat, etc.).
-
-const addMomentPost = (..._a: any[]): any => null; const addMomentComment = (..._a: any[]) => {}; const addMomentLike = (..._a: any[]) => {}; const findRecentDuplicateMomentPost = (..._a: any[]) => null; const getAllPosts = (): any[] => []; const loadMomentsConfig = (): any => ({}); const canCharacterSeeMomentPost = (..._a: any[]) => false; const addPendingReaction = (..._a: any[]) => {}; const loadFollowUp = (..._a: any[]): any => null; const getVisiblePosts = (..._a: any[]): any[] => []; const getVisibleComments = (..._a: any[]): any[] => [];
-import { loadChatContacts, loadChatSessions, loadChatMessages, createOrGetSession, addChatContact } from "./chat-storage";
+import { loadChatContacts, createOrGetSession, addChatContact } from "./chat-storage";
 import { loadCharacters } from "./character-storage";
 import { clearRequestsForCharacter, dispatchFriendRequestUpdated } from "./friend-request-storage";
-import { sendBrowserNotification } from "./browser-notification";
-type MomentPost = Record<string, any>; type MomentComment = Record<string, any>;
 import { isAbortError, throwIfAborted } from "./abort-utils";
-
-// 这两个模块分别拉进 chat-engine / tool-executor / 生图服务，合计几百 KB。
-// 派发动作本身是低频异步路径，用懒加载把它们挡在启动包之外。
-let followUpModule: Promise<typeof import("./follow-up-service")> | null = null;
-const loadMomentsEngine = async (): Promise<any> => ({ parseMomentPostResponse: () => null, attachMomentPhotoInBackground: () => {}, triggerNpcReactions: async () => {} });
 
 // ── Types ──
 
@@ -164,7 +151,6 @@ export function parseActionTags(text: string): {
     return { cleanText, actions };
 }
 
-
 // ── Empty shell filter ──
 
 /**
@@ -210,7 +196,7 @@ function stripEmptyActionShells(text: string): string {
 // ── Dispatcher ──
 
 /**
- * Dispatch parsed action tags to the appropriate subsystem.
+ * 兼容旧消息与私信标签的联系人、会话准备。已停用的跨应用派发不写入消息。
  * Fire-and-forget — errors are logged but don't propagate.
  */
 export async function dispatchActions(
@@ -220,29 +206,11 @@ export async function dispatchActions(
     for (const action of actions) {
         try {
             throwIfAborted(context.signal);
-            const effectiveCtx = resolveActorContext(action, context);
-            if (!effectiveCtx) { console.log("[ActionParser]", `SKIP: actor "${action.actor}" not found`); continue; }
-            console.log("[ActionParser]", `dispatching: type=${action.type} charId=${effectiveCtx.characterId}`);
-            switch (action.type) {
-                case "朋友圈":
-                    await dispatchMomentsPost(action, effectiveCtx);
-                    break;
-                case "评论":
-                    dispatchMomentsComment(action, effectiveCtx);
-                    break;
-                case "回复":
-                    dispatchMomentsReply(action, effectiveCtx);
-                    break;
-                case "消息":
-                    await dispatchChatMessage(action, effectiveCtx);
-                    break;
-                case "私信":
-                    await dispatchPrivateMessage(action, effectiveCtx);
-                    break;
-                case "群消息":
-                    await dispatchGroupChatMessage(action, effectiveCtx);
-                    break;
-            }
+            if (!action.content || (action.type !== "消息" && action.type !== "私信")) continue;
+            const actor = resolveActorContext(action, context);
+            if (!actor) continue;
+            ensureCharacterChatContact(actor.characterId);
+            createOrGetSession(actor.characterId);
         } catch (err) {
             if (isAbortError(err)) return;
             console.warn(`[ActionParser] Failed to dispatch action "${action.type}":`, err);
@@ -275,221 +243,4 @@ function ensureCharacterChatContact(characterId: string): void {
     addChatContact(characterId);
     clearRequestsForCharacter(characterId);
     dispatchFriendRequestUpdated();
-}
-
-function resolveActionCharacterName(action: ActionTag, context: ActionContext): string {
-    return loadCharacters().find(c => c.id === context.characterId)?.name || action.actor || "角色";
-}
-
-async function dispatchMomentsPost(action: ActionTag, context: ActionContext): Promise<void> {
-    // Re-wrap content in [朋友圈]...[/朋友圈] so parseMomentPostResponse can parse it
-    const wrapped = `[朋友圈]${action.content}[/朋友圈]`;
-    const { parseMomentPostResponse } = await loadMomentsEngine();
-    const parsed = parseMomentPostResponse(wrapped);
-    if (!parsed) {
-        console.warn("[ActionParser] Failed to parse moments post content");
-        return;
-    }
-
-    // 内容去重：生图前先判重，命中直接丢弃（同一 [朋友圈] 块被多路径重复派发时兜底）
-    if (findRecentDuplicateMomentPost({
-        authorType: "character",
-        authorId: context.characterId,
-        content: parsed.content,
-        photoDescription: parsed.photoDescription,
-    })) {
-        console.warn(`[ActionParser] SKIP duplicate moments post from ${context.sourceEngine} engine`);
-        return;
-    }
-
-    const contacts = loadChatContacts();
-    const visibility = contacts.map(c => c.characterId);
-
-    // 先入库再生图：帖子立即可见，生图慢/超时/页面被杀都不会丢帖
-    const post = addMomentPost({
-        authorType: "character",
-        authorId: context.characterId,
-        content: parsed.content,
-        photoDescription: parsed.photoDescription,
-        photoUseReferenceImage: parsed.photoUseReferenceImage === true,
-        photoGenerationStatus: parsed.photoDescription ? "pending" : undefined,
-        visibility,
-    });
-    if (!post) {
-        console.warn(`[ActionParser] SKIP duplicate moments post from ${context.sourceEngine} engine`);
-        return;
-    }
-
-    if (parsed.photoDescription) {
-        const { attachMomentPhotoInBackground } = await loadMomentsEngine();
-        attachMomentPhotoInBackground(post.id, parsed.photoDescription, context.characterId, parsed.photoUseReferenceImage === true, context.signal);
-    }
-
-    console.log(`[ActionParser] Created moments post from ${context.sourceEngine} engine`);
-    dispatchMomentsUpdated();
-
-    // Trigger NPC reactions (same as moments-engine flow)
-    const cfg = loadMomentsConfig();
-    const delay = (cfg.npcReactionDelayMin + Math.random() * cfg.npcReactionDelayMin) * 60 * 1000;
-    addPendingReaction({
-        type: "npc_reaction",
-        postId: post.id,
-        characterId: context.characterId,
-        fireAt: Date.now() + delay,
-    });
-}
-
-function dispatchMomentsComment(action: ActionTag, context: ActionContext): void {
-    if (!action.target) {
-        console.warn("[ActionParser] 评论 action missing target keyword");
-        return;
-    }
-
-    const post = findPostByContent(action.target, context.characterId);
-    if (!post) {
-        console.warn(`[ActionParser] No post found matching keyword: "${action.target}"`);
-        return;
-    }
-
-    addMomentComment({
-        postId: post.id,
-        authorType: "character",
-        authorId: context.characterId,
-        content: action.content,
-    });
-
-    console.log(`[ActionParser] Created comment on post "${post.content.slice(0, 20)}..." from ${context.sourceEngine}`);
-    dispatchMomentsUpdated();
-    if (post.authorType === "user") {
-        sendBrowserNotification("朋友圈", { body: `${resolveActionCharacterName(action, context)} 评论了你的动态` });
-    }
-}
-
-function dispatchMomentsReply(action: ActionTag, context: ActionContext): void {
-    if (!action.target) {
-        console.warn("[ActionParser] 回复 action missing target keyword");
-        return;
-    }
-
-    const found = findCommentByContent(action.target, context.characterId);
-    if (!found) {
-        console.warn(`[ActionParser] No comment found matching keyword: "${action.target}"`);
-        return;
-    }
-
-    const { post, comment } = found;
-
-    addMomentComment({
-        postId: post.id,
-        authorType: "character",
-        authorId: context.characterId,
-        content: action.content,
-        replyToCommentId: comment.id,
-        replyToAuthorId: comment.authorId,
-        replyToAuthorType: comment.authorType,
-        replyToAuthorName: comment.authorName,
-    });
-
-    console.log(`[ActionParser] Created reply to comment "${comment.content.slice(0, 20)}..." from ${context.sourceEngine}`);
-    dispatchMomentsUpdated();
-    if (comment.authorType === "user") {
-        sendBrowserNotification("朋友圈", { body: `${resolveActionCharacterName(action, context)} 回复了你的评论` });
-    }
-}
-
-async function dispatchChatMessage(action: ActionTag, context: ActionContext): Promise<void> {
-    if (!action.content) return;
-
-    ensureCharacterChatContact(context.characterId);
-    const session = createOrGetSession(context.characterId);
-    // 统一后台保存流程：分条、拍一拍、状态栏、生图、横幅+系统弹窗全与聊天一致
-    const { parseAndSaveResponse } = await loadFollowUp();
-    await parseAndSaveResponse(action.content, session.id, 0, undefined, loadChatMessages(session.id));
-
-    console.log(`[ActionParser] Sent chat message from ${context.sourceEngine} engine`);
-    if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("followup-fired", { detail: { sessionId: session.id } }));
-    }
-}
-
-async function dispatchPrivateMessage(action: ActionTag, context: ActionContext): Promise<void> {
-    if (!action.content) return;
-
-    ensureCharacterChatContact(context.characterId);
-    const session = createOrGetSession(context.characterId);
-    const { parseAndSaveResponse } = await loadFollowUp();
-    await parseAndSaveResponse(action.content, session.id, 0, undefined, loadChatMessages(session.id));
-
-    console.log(`[ActionParser] Sent private message from "${action.actor}" via ${context.sourceEngine} engine`);
-    if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("followup-fired", { detail: { sessionId: session.id } }));
-    }
-}
-
-async function dispatchGroupChatMessage(action: ActionTag, context: ActionContext): Promise<void> {
-    console.log("[ActionParser]", `群消息: target="${action.target}" content="${action.content.slice(0, 60)}"`);
-    if (!action.content) { console.log("[ActionParser]", "SKIP: empty content"); return; }
-    if (!action.target) { console.log("[ActionParser]", "SKIP: no target group name"); return; }
-
-    const sessions = loadChatSessions();
-    const allGroups = sessions.filter(s => s.isGroup);
-    console.log("[ActionParser]", `groups found: ${allGroups.map(s => s.groupName || "unnamed").join(", ")}`);
-    // Exact match first, then fallback to contains
-    const groupSession = allGroups.find(s => s.groupName === action.target)
-        || allGroups.find(s => s.groupName && s.groupName.includes(action.target!));
-    if (!groupSession) {
-        console.log("[ActionParser]", `FAIL: no group matching "${action.target}"`);
-        return;
-    }
-
-    console.log("[ActionParser]", `MATCH: "${groupSession.groupName}" id=${groupSession.id}`);
-    const { parseAndSaveResponse } = await loadFollowUp();
-    await parseAndSaveResponse(action.content, groupSession.id, 0, undefined, loadChatMessages(groupSession.id), {
-        senderCharacterId: context.characterId,
-        senderName: loadCharacters().find(c => c.id === context.characterId)?.name,
-    });
-
-    console.log("[ActionParser]", `OK: message saved to "${groupSession.groupName}"`);
-    if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("followup-fired", { detail: { sessionId: groupSession.id } }));
-    }
-}
-
-// ── Content Matching Helpers ──
-
-function findPostByContent(keyword: string, viewerCharacterId: string): MomentPost | null {
-    const posts = getVisiblePosts(viewerCharacterId);
-    // Search most recent posts first (already sorted newest-first)
-    for (const post of posts.slice(0, 50)) {
-        if (contentMatchesActionKeyword(post.content, keyword)) return post;
-    }
-    return null;
-}
-
-function contentMatchesActionKeyword(content: string, keyword: string): boolean {
-    return content.includes(keyword) || normalizeActionQuotes(content).includes(normalizeActionQuotes(keyword));
-}
-
-function findCommentByContent(keyword: string, viewerCharacterId: string): { post: MomentPost; comment: MomentComment } | null {
-    const posts = getVisiblePosts(viewerCharacterId);
-    const postById = new Map(posts.map(post => [post.id, post]));
-    const comments = posts.flatMap(post => getVisibleComments(post.id, viewerCharacterId));
-
-    // Search newest comments first
-    const sorted = [...comments].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    for (const comment of sorted.slice(0, 100)) {
-        if (contentMatchesActionKeyword(comment.content, keyword)) {
-            const post = postById.get(comment.postId);
-            if (post) return { post, comment };
-        }
-    }
-    return null;
-}
-
-// ── Helpers ──
-
-function dispatchMomentsUpdated(): void {
-    if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("moments-updated"));
-    }
 }

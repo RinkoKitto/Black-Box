@@ -1,6 +1,8 @@
 // components/music/music-app.tsx — Music App main page (immersive, no PageShell)
 "use client";
 
+import { useMusicToast } from "./use-music-toast";
+
 import { useState, useEffect, useRef, useCallback, type ReactNode } from "react";
 import {
     loadAllTracks, saveTrack, deleteTrack,
@@ -48,11 +50,8 @@ export default function MusicApp({ onClose }: Props) {
     const [dailyView, setDailyView] = useState<NeteaseSearchResult[] | null>(null);
     const [playlists, setPlaylists] = useState<NeteasePlaylist[]>([]);
     const [playlistsLoading, setPlaylistsLoading] = useState(true);
-    const [musicToast, setMusicToast] = useState<string | null>(null);
-    const [pendingPlayTrackId, setPendingPlayTrackId] = useState<string | null>(null);
+
     const fileInputRef = useRef<HTMLInputElement>(null);
-    const musicToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const musicLoadingFallbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [bgCfg, setBgCfg] = useState<MusicBgConfig>(() => loadMusicBg());
     const player = useMusicControls();
 
@@ -103,52 +102,7 @@ export default function MusicApp({ onClose }: Props) {
         return () => window.removeEventListener("music-library-updated", handleLibraryUpdated);
     }, []);
 
-    const clearMusicToast = useCallback(() => {
-        if (musicToastTimerRef.current) clearTimeout(musicToastTimerRef.current);
-        if (musicLoadingFallbackRef.current) clearTimeout(musicLoadingFallbackRef.current);
-        musicToastTimerRef.current = null;
-        musicLoadingFallbackRef.current = null;
-        setMusicToast(null);
-        setPendingPlayTrackId(null);
-    }, []);
-
-    const showMusicToast = useCallback((text: string, duration = 2000) => {
-        if (musicToastTimerRef.current) clearTimeout(musicToastTimerRef.current);
-        if (musicLoadingFallbackRef.current) clearTimeout(musicLoadingFallbackRef.current);
-        musicToastTimerRef.current = null;
-        musicLoadingFallbackRef.current = null;
-        setPendingPlayTrackId(null);
-        setMusicToast(text);
-        if (duration > 0) {
-            musicToastTimerRef.current = setTimeout(() => {
-                setMusicToast(null);
-                musicToastTimerRef.current = null;
-            }, duration);
-        }
-    }, []);
-
-    const beginMusicLoadingToast = useCallback((trackId: string) => {
-        if (musicToastTimerRef.current) clearTimeout(musicToastTimerRef.current);
-        if (musicLoadingFallbackRef.current) clearTimeout(musicLoadingFallbackRef.current);
-        musicToastTimerRef.current = null;
-        setPendingPlayTrackId(trackId);
-        setMusicToast("加载音乐中...");
-        musicLoadingFallbackRef.current = setTimeout(() => {
-            setMusicToast(null);
-            setPendingPlayTrackId(null);
-            musicLoadingFallbackRef.current = null;
-        }, 8000);
-    }, []);
-
-    useEffect(() => {
-        if (!pendingPlayTrackId || player.currentTrack?.id !== pendingPlayTrackId) return;
-        clearMusicToast();
-    }, [clearMusicToast, pendingPlayTrackId, player.currentTrack?.id]);
-
-    useEffect(() => () => {
-        if (musicToastTimerRef.current) clearTimeout(musicToastTimerRef.current);
-        if (musicLoadingFallbackRef.current) clearTimeout(musicLoadingFallbackRef.current);
-    }, []);
+    const { musicToast, showMusicToast, beginMusicLoadingToast } = useMusicToast(player.currentTrack?.id);
 
     // ── Upload handler ──
     const handleUpload = async (files: FileList | null) => {

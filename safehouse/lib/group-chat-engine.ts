@@ -359,7 +359,7 @@ async function buildGroupChatPromptMessages(
     const userName = userIdentity?.name ?? "用户";
     const baseAppTags = options?.appTags ?? ["group_chat", "text"];
     // 围观群：追加 spectator tag 激活围观语境条目（tags 子集过滤，老条目不受影响）。
-    // 只在宿主群聊链路追加——自定义 APP 的纯 appTags 生成（generateGroupRawCompletion）不掺宿主场景 tag。
+    // 仅在宿主群聊链路追加场景标签。
     const activeAppTags = session.isSpectator && baseAppTags.includes("group_chat") && !baseAppTags.includes("spectator")
         ? [...baseAppTags, "spectator"]
         : baseAppTags;
@@ -1110,43 +1110,6 @@ export async function generateGroupChatCompletion(
     }
 
     return finalResults;
-}
-
-/**
- * 自定义 APP 的多角色"通用条目"补全：共用群聊的多人资料包组装（<member> 人设块、
- * 用户身份、记忆等结构化内容），但内容条目只按调用方给的 appTags 命中——不强塞
- * "text"/"offline" 等宿主内置场景 tag，APP 拿不到内置 APP 的格式条目。
- * 输出格式由 APP 自己的预设条目约定，返回原始文本，不经过群聊线上解析器
- * （parseGroupChatResponse）与动作标签剥离，由 APP 自行解析。
- */
-export async function generateGroupRawCompletion(
-    session: ChatSession,
-    history: ChatMessage[],
-    options?: GroupChatPromptBuildOptions & { signal?: AbortSignal; appId?: string },
-): Promise<{ text: string; model: string; presetName: string }> {
-    const { llmMessages, config, preset, regexes } = await buildGroupChatPromptMessages(
-        session,
-        history,
-        {
-            appTags: options?.appTags ?? [],
-            disableTools: true,
-            promptProfile: options?.promptProfile,
-            apiConfigId: options?.apiConfigId,
-        },
-    );
-    const rawOutput = await sendLLMRequest(config, preset, llmMessages, regexes, {
-        characterName: `群聊:${session.groupName || "群聊"}`,
-    }, {
-        appId: options?.appId ?? "group_chat",
-        appTags: options?.appTags ?? [],
-        debugSessionId: session.id,
-        signal: options?.signal,
-    });
-    return {
-        text: rawOutput,
-        model: config.defaultModel,
-        presetName: preset?.name || "默认预设",
-    };
 }
 
 export async function previewGroupPromptRequestSnapshot(

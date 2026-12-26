@@ -22,26 +22,3 @@ export function Alert({
     </div>
   );
 }
-
-/* ── Progress Bar ── */
-export function ProgressBar({
-  value,
-  max = 100,
-  className,
-  color,
-}: {
-  value: number;
-  max?: number;
-  className?: string;
-  color?: string;
-}) {
-  const pct = Math.min(100, Math.max(0, (value / max) * 100));
-  return (
-    <div className={`ui-progress-track ${className ?? ""}`} data-ui="progress">
-      <div
-        className="ui-progress-fill"
-        style={{ width: `${pct}%`, background: color }}
-      />
-    </div>
-  );
-}

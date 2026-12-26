@@ -3,11 +3,13 @@
 // A vinyl mode is kept as a switchable style for nostalgia.
 "use client";
 
+import { useMusicToast } from "./use-music-toast";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Heart, MessageCircle, Send, UserPlus, X } from "lucide-react";
 import { useMusicPlayer, type PlayMode } from "@/lib/music-context";
 import { scrollElementWithinContainer } from "@/lib/dom-scroll";
-import { kvGet, kvSet } from "@/lib/kv-db";
+import { kvGet } from "@/lib/kv-db";
 import { extractCoverPalette, DEFAULT_COVER_PALETTE, type CoverPalette } from "@/lib/cover-color";
 import {
     getUserPlaylists, addTracksToPlaylist, removeTracksFromPlaylist, getNeteasePlayInfo,
@@ -46,20 +48,6 @@ const PLAY_MODE_ICONS: Record<PlayMode, { svg: string; label: string }> = {
         label: "单曲循环",
     },
 };
-
-const WAVE_BAR_COUNT = 44;
-
-/** Deterministic waveform heights per track so the bar shape is stable. */
-function waveHeights(seedText: string): number[] {
-    let seed = 0;
-    for (let i = 0; i < seedText.length; i++) seed = (seed * 31 + seedText.charCodeAt(i)) % 100000;
-    const heights: number[] = [];
-    for (let i = 0; i < WAVE_BAR_COUNT; i++) {
-        const v = Math.abs(Math.sin(seed * 0.37 + i * 0.9) * 0.6 + Math.sin(seed * 0.11 + i * 2.3) * 0.4);
-        heights.push(6 + Math.round(v * 16));
-    }
-    return heights;
-}
 
 function formatCount(value: number): string {
     if (!Number.isFinite(value) || value <= 0) return "";
@@ -111,10 +99,6 @@ export default function MusicPlayer() {
         }, ms));
         return () => timers.forEach(clearTimeout);
     }, []);
-    const [musicToast, setMusicToast] = useState<string | null>(null);
-    const [pendingPlayTrackId, setPendingPlayTrackId] = useState<string | null>(null);
-    const musicToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const musicLoadingFallbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const currentTime = isDragging ? dragTime : player.currentTime;
     const progress = player.duration > 0 ? currentTime / player.duration : 0;
@@ -126,52 +110,7 @@ export default function MusicPlayer() {
         return `${m}:${sec.toString().padStart(2, "0")}`;
     };
 
-    const clearMusicToast = useCallback(() => {
-        if (musicToastTimerRef.current) clearTimeout(musicToastTimerRef.current);
-        if (musicLoadingFallbackRef.current) clearTimeout(musicLoadingFallbackRef.current);
-        musicToastTimerRef.current = null;
-        musicLoadingFallbackRef.current = null;
-        setMusicToast(null);
-        setPendingPlayTrackId(null);
-    }, []);
-
-    const showMusicToast = useCallback((text: string, duration = 2000) => {
-        if (musicToastTimerRef.current) clearTimeout(musicToastTimerRef.current);
-        if (musicLoadingFallbackRef.current) clearTimeout(musicLoadingFallbackRef.current);
-        musicToastTimerRef.current = null;
-        musicLoadingFallbackRef.current = null;
-        setPendingPlayTrackId(null);
-        setMusicToast(text);
-        if (duration > 0) {
-            musicToastTimerRef.current = setTimeout(() => {
-                setMusicToast(null);
-                musicToastTimerRef.current = null;
-            }, duration);
-        }
-    }, []);
-
-    const beginMusicLoadingToast = useCallback((trackId: string) => {
-        if (musicToastTimerRef.current) clearTimeout(musicToastTimerRef.current);
-        if (musicLoadingFallbackRef.current) clearTimeout(musicLoadingFallbackRef.current);
-        musicToastTimerRef.current = null;
-        setPendingPlayTrackId(trackId);
-        setMusicToast("加载音乐中...");
-        musicLoadingFallbackRef.current = setTimeout(() => {
-            setMusicToast(null);
-            setPendingPlayTrackId(null);
-            musicLoadingFallbackRef.current = null;
-        }, 8000);
-    }, []);
-
-    useEffect(() => {
-        if (!pendingPlayTrackId || player.currentTrack?.id !== pendingPlayTrackId) return;
-        clearMusicToast();
-    }, [clearMusicToast, pendingPlayTrackId, player.currentTrack?.id]);
-
-    useEffect(() => () => {
-        if (musicToastTimerRef.current) clearTimeout(musicToastTimerRef.current);
-        if (musicLoadingFallbackRef.current) clearTimeout(musicLoadingFallbackRef.current);
-    }, []);
+    const { musicToast, showMusicToast, beginMusicLoadingToast } = useMusicToast(player.currentTrack?.id);
 
     // ── Ambient palette from cover art ──
     const coverUrl = player.currentTrack?.coverUrl;
@@ -231,15 +170,6 @@ export default function MusicPlayer() {
         const idx = modes.indexOf(player.playMode);
         player.setPlayMode(modes[(idx + 1) % modes.length]);
     }, [player]);
-
-    const togglePlayerStyle = useCallback(() => {
-        setPlayerStyle(prev => {
-            const next: PlayerStyle = prev === "modern" ? "vinyl" : "modern";
-            try { kvSet("music-player-style", next); } catch { /* ignore */ }
-            showMusicToast(next === "vinyl" ? "已切换为黑胶唱片样式" : "已切换为现代封面样式");
-            return next;
-        });
-    }, [showMusicToast]);
 
     // ── Parse LRC lyrics ──
     const parsedLyrics = useRef<{ time: number; text: string }[]>([]);
@@ -370,7 +300,6 @@ export default function MusicPlayer() {
     }, [player.currentTrack, isNeteaseTrack, neteaseId, showMusicToast]);
 
     const track = player.currentTrack;
-    const waveBars = useMemo(() => waveHeights(track?.id || "lumen"), [track?.id]);
 
     const getAdjacentTrack = (direction: "prev" | "next") => {
         if (player.queue.length === 0 || !player.currentTrack) return null;

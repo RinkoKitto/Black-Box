@@ -87,18 +87,5 @@ export function customAppGlyphPath(seed: string): string {
   return CUSTOM_APP_FALLBACK_PATHS[hash % CUSTOM_APP_FALLBACK_PATHS.length];
 }
 
-function CustomAppGlyphImpl({ seed, className }: { seed: string; className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden>
-      <path
-        d={customAppGlyphPath(seed)}
-        fill="var(--c-desktop-icon, #ffffff)"
-        filter="drop-shadow(0 2px 4px rgba(0,0,0,0.1))"
-      />
-    </svg>
-  );
-}
-
 // 桌面上每个图标都会渲染一次，父组件频繁重渲染时没必要跟着重画。
 export const IconGlyph = memo(IconGlyphImpl);
-export const CustomAppGlyph = memo(CustomAppGlyphImpl);

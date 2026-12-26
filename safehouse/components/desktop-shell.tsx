@@ -886,7 +886,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     };
   }, [draftTheme, themeAssetKey]);
 
-
   useEffect(() => {
     const styleId = "ai-phone-theme-font-face";
     let node = document.getElementById(styleId) as HTMLStyleElement | null;
@@ -1024,8 +1023,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     };
   }, [desktopReady]);
 
-
-
   // Enforce layout rules when icon layout changes (keeps old bad data from breaking grid).
   useEffect(() => {
     setWidgets((prev) => {
@@ -1033,7 +1030,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       return sameWidgetOrder(prev, next) ? prev : next;
     });
   }, [layout]);
-
 
   useEffect(() => {
     if (!notice) {
@@ -2353,20 +2349,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     return () => window.removeEventListener("message", handleDiyLongPress);
   }, []);
 
-  // Build a map of icon skins (icon ID -> data URL) for the theme app preview
-  const iconSkinUrls = useMemo(() => {
-    const map: Record<string, string | null> = {};
-    for (const iconPos of getDesktopIconLayoutItems(layout)) {
-      const skinId = activeIconSkins[iconPos.id];
-      map[iconPos.id] = skinId ? themeAssets[skinId] ?? null : null;
-    }
-    for (const iconId of dock) {
-      const skinId = activeIconSkins[iconId];
-      map[iconId] = skinId ? themeAssets[skinId] ?? null : null;
-    }
-    return map;
-  }, [activeIconSkins, layout, dock, themeAssets]);
-
   useEffect(() => {
     if (activeApp) {
       return;
@@ -2661,10 +2643,8 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
           onClose={() => setActiveApp(null)}
           onNotice={setNotice}
           widgets={widgets}
-          onWidgetsChange={handleWidgetsChange}
           onDesktopThemeChange={handleThemeDesktopChange}
           pageIcons={layout}
-          iconSkins={iconSkinUrls}
           wallpaperStyle={wallpaperStyle}
         />
       );
@@ -2925,7 +2905,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                     </button>
                   </>
                 )}
-
 
                 {/* 桌面常驻挂载：App 打开时只 display:none 隐藏，不卸载。
                     若按 {!activeApp} 卸载重挂，整套图标/小组件/头像图在回桌面瞬间

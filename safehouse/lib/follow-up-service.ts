@@ -55,60 +55,7 @@ import {
 } from "./timed-wake-storage";
 import { clockForCalendarOwner, loadCalendarWeekPlan } from "./calendar-storage";
 import { timeToMinutes } from "./calendar-utils";
-import { getSystemTimeZone, getZonedClock, normalizeTimeZone, zonedDateTimeToEpoch } from "./character-time";
-import { loadDailyWorldPlan, saveDailyWorldPlan } from "./daily-world-storage";
-const triggerImmediatePost = async (..._a: any[]) => false;
-
-const INTERACTION_PROPAGATION_INTERVAL_MS = 60_000;
-const INTERACTION_PROPAGATION_GRACE_MS = 5 * 60_000;
-let lastPropagationPollAt = 0;
-
-/** 传播第二步：互动事件结束后，参与者角色"有感而发"发条朋友圈。
- *  发帖管线本身已注入今日世界 marker（含该互动+结果），内容自然围绕事件发散。
- *  每个互动最多触发一次（generatedContentRefs 记录），安静时段照常受门控。 */
-function zoneOfParticipant(characterId: string, chars: ReturnType<typeof loadCharacters>): string {
-    if (characterId === "__user__") return getSystemTimeZone();
-    return normalizeTimeZone(chars.find(character => character.id === characterId)?.timeZone) || getSystemTimeZone();
-}
-
-function pollInteractionPropagation(now: number) {
-    if (now - lastPropagationPollAt < INTERACTION_PROPAGATION_INTERVAL_MS) return;
-    lastPropagationPollAt = now;
-
-    const at = new Date(now);
-    const chars = loadCharacters();
-    const dates = new Set<string>([getZonedClock(null, at).dateIso]);
-    for (const character of chars) dates.add(getZonedClock(character.timeZone, at).dateIso);
-
-    for (const today of dates) {
-        const plan = loadDailyWorldPlan(today);
-        if (!plan) continue;
-
-        let dirty = false;
-        for (const it of plan.interactions) {
-            if (!it.endTime || !/^\d{1,2}:\d{2}$/.test(it.endTime)) continue;
-            const target = it.participantIds.find(id => id !== "__user__");
-            if (!target) continue;
-            const zones = new Set(it.participantIds.map(id => zoneOfParticipant(id, chars)));
-            // One shared HH:MM cannot be two zones at once. Same-zone events still fire.
-            if (zones.size > 1) continue;
-            const targetZone = zoneOfParticipant(target, chars);
-            if (plan.date !== getZonedClock(targetZone, at).dateIso) continue;
-            const [eh, em] = it.endTime.split(":").map(Number);
-            if (Number.isNaN(eh) || Number.isNaN(em)) continue;
-            const endAt = zonedDateTimeToEpoch(plan.date, eh * 60 + em, targetZone);
-            if (!Number.isFinite(endAt) || now < endAt + INTERACTION_PROPAGATION_GRACE_MS) continue;
-            if (it.generatedContentRefs?.length) continue;
-            if (isWithinQuietHours(now, target)) continue;
-
-            it.generatedContentRefs = [`moment:${target}`];
-            dirty = true;
-            console.log(`[DailyWorld] interaction ended → moment post for ${target}: ${it.what}`);
-            triggerImmediatePost(target);
-        }
-        if (dirty) saveDailyWorldPlan(plan);
-    }
-}
+import { zonedDateTimeToEpoch } from "./character-time";
 
 /** 日程忙碌门控：角色当前日程 busyLevel>=2（上课/开会/深度专注）时，
  *  主动消息（追问/定时唤醒）推迟到该日程结束后 1 分钟——"在上课所以下课才回"。
@@ -429,7 +376,6 @@ function pollSchedules() {
         }
         pollTimedWakeSchedules(now);
         pollMenstrualPeriodCare(now);
-        pollInteractionPropagation(now);
         pollIdleReconnect(now);
         pollGroupAutoChat(now);
     } catch (e) {
