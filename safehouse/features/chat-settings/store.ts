@@ -1,6 +1,7 @@
 // features/chat-settings/store.ts — 基于 lib/core/kv-store 与 event-bus 的聊天设定持久化接口
 
 import { createKvStore } from "@/lib/core/kv-store";
+import { DEFAULT_SHIP_THRESHOLD } from "@/features/chat-history/model";
 import { emitAppEvent } from "@/lib/core/event-bus";
 import {
     DEFAULT_SECTION_ORDER,
@@ -107,8 +108,7 @@ export function createDefaultChatSettings(): SafehouseChatSettingsData {
         socialSimEnabled: false,
 
         streakEnabled: true,
-        streakDays: 1,
-        lastChatDate: "",
+        shipThreshold: DEFAULT_SHIP_THRESHOLD,
         streakIcon: "🔥",
 
         stickersEnabled: true,
@@ -182,6 +182,8 @@ export function createDefaultChatSettings(): SafehouseChatSettingsData {
 function currentSettings<T extends Partial<SafehouseChatSettingsData>>(input: T): T {
     const result = { ...input };
     delete (result as Record<string, unknown>).autoTranslateMyMsg;
+    delete (result as Record<string, unknown>).streakDays;
+    delete (result as Record<string, unknown>).lastChatDate;
     return result;
 }
 

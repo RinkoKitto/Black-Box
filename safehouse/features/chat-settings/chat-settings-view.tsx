@@ -9,13 +9,15 @@ import {
     type ChatMessage,
     type ChatSession,
     clearChatSessionMessages,
+    deleteChatMessagesByIds,
     loadChatContacts,
     loadChatMessages,
     loadChatSessions,
     pushChatMessage,
     saveChatSessions,
 } from "@/lib/chat-storage";
-import { dbDeleteMessagesByIds } from "@/lib/chat-db";
+import { HistorySearch } from "@/features/chat-history/search";
+import type { JumpToHistory } from "@/features/chat-history/use-history";
 import { loadCharacters, saveCharacters } from "@/lib/character-storage";
 import { getUserCharRelationPair, setRosterRelationOrClear } from "@/lib/roster-relations-store";
 import { resolveUserIdentity } from "@/lib/settings-storage";
@@ -60,7 +62,7 @@ import {
 export type SafehouseChatSettingsProps = {
     session: ChatSession;
     onClose: () => void;
-    onJumpToMessage?: (messageId: string) => void;
+    onJumpToMessage: JumpToHistory;
     onDeleteFriend?: () => void;
     onSessionDeleted?: () => void;
     onToolHistoryCleared?: () => void;
@@ -100,7 +102,7 @@ const SECTION_METAS: Record<ChatSettingsSectionId, SectionMeta> = {
         id: "streak",
         title: "互动标识（续火花）",
         keywords: "火花 续火花 连续 天数",
-        getSubtitle: (d) => (d.streakEnabled ? `${d.streakIcon} 已连续 ${d.streakDays} 天` : "已关闭"),
+        getSubtitle: (d) => (d.streakEnabled ? `${d.streakIcon} 已开启` : "已关闭"),
         getQuickToggle: (d) => d.streakEnabled,
         setQuickToggle: (_, v) => ({ streakEnabled: v }),
     },
@@ -208,7 +210,8 @@ export function SafehouseChatSettings({
     const [showPresetsModal, setShowPresetsModal] = useState(false);
     const [presetNameInput, setPresetNameInput] = useState("");
     const [showSearchModal, setShowSearchModal] = useState(false);
-    const [msgSearchQuery, setMsgSearchQuery] = useState("");
+    const [repairFile, setRepairFile] = useState<Blob>();
+    const [importSummary, setImportSummary] = useState("");
     const [showBatchDeleteModal, setShowBatchDeleteModal] = useState(false);
     const [batchSelectedIds, setBatchSelectedIds] = useState<Set<string>>(new Set());
     const [confirmClearChat, setConfirmClearChat] = useState(false);
@@ -328,16 +331,10 @@ export function SafehouseChatSettings({
     // 底部操作
     const [sessionMessages, setSessionMessages] = useState<ChatMessage[]>([]);
     useEffect(() => {
-        if (showSearchModal || showBatchDeleteModal) {
-            setSessionMessages(loadChatMessages(session.id));
+        if (showBatchDeleteModal) {
+            setSessionMessages(loadChatMessages(session.id, 80));
         }
-    }, [showSearchModal, showBatchDeleteModal, session.id]);
-
-    const searchResults = useMemo(() => {
-        const q = msgSearchQuery.trim().toLowerCase();
-        if (!q) return [];
-        return sessionMessages.filter((m) => (m.content || "").toLowerCase().includes(q)).slice(-60).reverse();
-    }, [sessionMessages, msgSearchQuery]);
+    }, [showBatchDeleteModal, session.id]);
 
     const handleExportChat = async () => {
         try {
@@ -355,7 +352,9 @@ export function SafehouseChatSettings({
         if (!file) return;
         try {
             const res = await importChatRecordFile(file, session);
-            showNotice(`已导入 ${res.inserted} 条记录${res.skipped ? `（跳过 ${res.skipped} 条重复）` : ""}`);
+            setRepairFile(res.repairFile);
+            setImportSummary(`已导入 ${res.inserted} 条，跳过 ${res.skipped} 条。缺少时间 ${res.missingTime} 条，时间无效 ${res.invalidTime} 条。`);
+            showNotice(`已导入 ${res.inserted} 条记录`);
         } catch (err) {
             showNotice(err instanceof Error ? err.message : "导入失败");
         } finally {
@@ -366,7 +365,7 @@ export function SafehouseChatSettings({
     const handleBatchDelete = async () => {
         const ids = Array.from(batchSelectedIds);
         if (ids.length === 0) return;
-        await dbDeleteMessagesByIds(ids);
+        deleteChatMessagesByIds(session.id, ids);
         setSessionMessages((prev) => prev.filter((m) => !batchSelectedIds.has(m.id)));
         setBatchSelectedIds(new Set());
         setShowBatchDeleteModal(false);
@@ -432,7 +431,7 @@ export function SafehouseChatSettings({
             case "vision": return <VisionSection {...coreProps} />;
             case "scenario": return <ScenarioSection {...playProps} />;
             case "autonomy": return <AutonomySection {...playProps} />;
-            case "streak": return <StreakSection {...playProps} />;
+            case "streak": return <StreakSection {...playProps} sessionId={session.id} />;
             case "stickers": return <StickersSection {...playProps} />;
             case "listen": return <ListenSection {...playProps} />;
             case "translation": return <TranslationSection {...playProps} />;
@@ -518,6 +517,7 @@ export function SafehouseChatSettings({
                                 })}
                             </div>
                         </div>
+                        {renderSectionBody("streak")}
                         {renderSectionBody("translation")}
                         <SettingSwitchRow label="置顶群聊" checked={isPinned} onChange={(v) => { setIsPinned(v); patchSession((s) => ({ ...s, isPinned: v })); }} />
                         <SettingSwitchRow label="消息免打扰" checked={isMuted} onChange={(v) => { setIsMuted(v); patchSession((s) => ({ ...s, isMuted: v })); }} />
@@ -713,6 +713,15 @@ export function SafehouseChatSettings({
                         <button type="button" onClick={() => importInputRef.current?.click()} className="w-full py-3.5 text-[14px] font-medium text-emerald-600 hover:bg-slate-50 flex items-center justify-center gap-1.5">
                             <Upload className="w-4 h-4" /> 导入聊天记录
                         </button>
+                        {importSummary && <div role="status" className="p-3 text-xs text-slate-700">
+                            {importSummary}
+                            {repairFile && <div className="mt-2">修正文件内的 createdAt（带时区的 ISO 时间）后，重新导入。
+                                <button type="button" className="underline text-blue-700 p-2" onClick={() =>
+                                    downloadFile(repairFile, "safehouse-repair-times.json").catch(() => showNotice("下载失败，请重试"))}>
+                                    导出待修复记录
+                                </button>
+                            </div>}
+                        </div>}
                         <input ref={importInputRef} type="file" accept=".json" className="hidden" onChange={handleImportChat} />
                         <button type="button" onClick={() => { setBatchSelectedIds(new Set()); setShowBatchDeleteModal(true); }} className="w-full py-3.5 text-[14px] font-medium text-rose-500 hover:bg-rose-50/50">批量删除聊天记录</button>
                         <button type="button" onClick={() => setConfirmClearChat(true)} className="w-full py-3.5 text-[14px] font-medium text-rose-500 hover:bg-rose-50/50">清除聊天记录</button>
@@ -771,30 +780,8 @@ export function SafehouseChatSettings({
                 </div>
             )}
 
-            {/* 搜索对话弹窗 */}
-            {showSearchModal && (
-                <div className="fixed inset-0 z-[100] bg-black/40 flex items-end sm:items-center justify-center p-3">
-                    <div className="w-full max-w-md bg-white rounded-2xl p-4 space-y-3 shadow-xl max-h-[80vh] flex flex-col">
-                        <div className="flex items-center justify-between">
-                            <div className="text-[15px] font-semibold text-slate-800">搜索对话</div>
-                            <button type="button" onClick={() => setShowSearchModal(false)} className="text-slate-400"><X className="w-4 h-4" /></button>
-                        </div>
-                        <input type="text" autoFocus value={msgSearchQuery} onChange={(e) => setMsgSearchQuery(e.target.value)} placeholder="输入关键词搜索聊天记录..." className="w-full text-[13px] bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
-                        <div className="flex-1 overflow-y-auto space-y-1.5">
-                            {msgSearchQuery.trim() && searchResults.length === 0 && <div className="text-center text-[12.5px] text-slate-400 py-6">没有找到匹配的对话</div>}
-                            {searchResults.map((m) => (
-                                <button key={m.id} type="button" onClick={() => { setShowSearchModal(false); onJumpToMessage?.(m.id); }} className="w-full text-left bg-slate-50 hover:bg-slate-100 rounded-xl p-2.5 space-y-0.5">
-                                    <div className="flex justify-between text-[11px] text-slate-400">
-                                        <span>{m.role === "user" ? "我" : charDisplayName}</span>
-                                        <span>{new Date(m.createdAt).toLocaleString()}</span>
-                                    </div>
-                                    <div className="text-[12.5px] text-slate-700 line-clamp-2">{m.content}</div>
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                </div>
-            )}
+            {showSearchModal && <HistorySearch sessionId={session.id} name={session.alias || charDisplayName}
+                onJump={onJumpToMessage} onClose={() => setShowSearchModal(false)} />}
 
             {/* 批量删除弹窗 */}
             {showBatchDeleteModal && (

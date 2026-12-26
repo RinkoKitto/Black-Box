@@ -26,6 +26,7 @@ import { useChatBottomReserve } from "./use-chat-bottom-reserve";
 import { createPortal } from "react-dom";
 import { CHARACTERS_UPDATED_EVENT, loadCharacters } from "@/lib/character-storage";
 import { Character } from "@/lib/character-types";
+import { HistoryHeader } from "@/features/chat-history/interaction";
 import { SafehouseChatSettings } from "@/features/chat-settings/chat-settings-view";
 import { loadChatSettings } from "@/features/chat-settings/store";
 import { CallHost, useCallHost } from "@/features/phone-call/call-host";
@@ -705,7 +706,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     } : undefined;
 
     return (
-        <div ref={wrapperRef} className={`session-${session.id} chat-room-wrapper im-chat-room page-shell inset-0 flex flex-col z-20`} style={chatRoomBackgroundStyle} {...(!session.isGroup ? { "data-imessage-private": "" } : {})} {...(bgLoading ? { "data-loading": "" } : {})} {...(bgImageResolved ? { "data-has-bg-image": "" } : {})} {...(showSettings ? { "data-settings-open": "" } : {})}>
+        <div ref={wrapperRef} className={`session-${session.id} chat-room-wrapper im-chat-room page-shell inset-0 flex flex-col z-20`} style={chatRoomBackgroundStyle} {...(!session.isGroup ? { "data-imessage-private": "" } : {})} {...(bgLoading ? { "data-loading": "" } : {})} {...(bgImageResolved ? { "data-has-bg-image": "" } : {})} {...(timeline.historyDay ? { "data-history-open": "" } : {})} {...(showSettings && !timeline.historyDay ? { "data-settings-open": "" } : {})}>
             {/* CSS priority: session > global chat info > homepage appearance CSS. */}
             {globalChatCSS && (
                 <SessionCustomCSS css={globalChatCSS} scope={`.session-${session.id}`} />
@@ -714,13 +715,18 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 <SessionCustomCSS css={liveCSS} scope={`.session-${session.id}`} />
             )}
 
-            <ChatRoomHeader
+            {timeline.historyDay ? <HistoryHeader day={timeline.historyDay} sessionId={session.id} error={timeline.historyError}
+                characterId={session.isGroup ? "group:" + session.id : character?.id || session.contactId}
+                onBack={showSettings ? timeline.leaveHistory : undefined}
+                onLatest={() => { setShowSettings(false); timeline.leaveHistory(); }}/>
+              : <ChatRoomHeader
+                onJump={jumpToStoredMessage}
                 session={session} character={character} isGenerating={isGenerating}
                 showCallMenu={showCallMenu} setShowCallMenu={setShowCallMenu}
                 setActiveCall={setActiveCall} confirmDial={calls.confirmDial} toggleConfirm={calls.toggleConfirm} onBack={onBack}
                 onSettings={() => setShowSettings(true)}
                 onHistory={() => calls.openHistory()}
-            />
+            />}
 
             <ChatStage
                 expandTranslation={expandTranslation}
@@ -801,7 +807,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
             {/* Settings Panel — portaled outside session-scoped CSS, preserves chat room mount */}
             {showSettings && wrapperRef.current?.parentElement && createPortal(
-                <div className="chat-settings-layer absolute inset-0 z-50">
+                <div className="chat-settings-layer absolute inset-0 z-50" style={{display: timeline.historyDay ? "none" : undefined}}>
                     <SafehouseChatSettings
                         session={session}
                         onClose={() => {
@@ -809,10 +815,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             // Reload messages in case history was cleared
                             syncMessagesFromStorage();
                         }}
-                        onJumpToMessage={(messageId) => {
-                            setShowSettings(false);
-                            jumpToStoredMessage(messageId);
-                        }}
+                        onJumpToMessage={jumpToStoredMessage}
                         onToolHistoryCleared={syncMessagesFromStorage}
                         onDeleteFriend={() => onBack()}
                         onSessionDeleted={() => {

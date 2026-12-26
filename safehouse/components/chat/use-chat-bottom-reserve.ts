@@ -33,7 +33,7 @@ export function useChatBottomReserve<TWrapper extends HTMLElement, TScroll exten
             bottomScrollFrame = window.requestAnimationFrame(() => {
                 bottomScrollFrame = 0;
                 const el = scrollRef.current;
-                if (el) el.scrollTop = el.scrollHeight;
+                if (el && !wrapper.hasAttribute("data-history-open")) el.scrollTop = el.scrollHeight;
             });
         };
 

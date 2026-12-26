@@ -370,6 +370,14 @@
   background: transparent;
 }
 
+.chat-room-wrapper[data-history-open] .chat-scroll-anchored {
+  overflow-anchor: none;
+}
+
+.chat-room-wrapper[data-history-open] .chat-input-bar {
+  display: none;
+}
+
 .chat-room-wrapper[data-settings-open] .chat-room-main-pane {
   visibility: hidden;
   pointer-events: none;

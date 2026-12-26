@@ -182,8 +182,7 @@ export type SafehouseChatSettingsData = {
 
     // 10. 互动标识（续火花）
     streakEnabled: boolean;
-    streakDays: number;
-    lastChatDate: string;
+    shipThreshold: number;
     streakIcon: string;
 
     // 11. 表情包库

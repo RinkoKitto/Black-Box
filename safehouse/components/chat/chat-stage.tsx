@@ -69,7 +69,7 @@ type StageProps = {
     display: Pick<ReturnType<typeof useChatDisplay>, "groupCharMap" | "renderDisplayText">;
     projection: ReturnType<typeof useChatProjection>;
     timeline: Pick<ReturnType<typeof useChatTimeline>,
-        "scrollRef" | "hasMore" | "loadMoreSentinelRef" | "loadMore" | "highlightMessageId" | "removeMessages">;
+        "scrollRef" | "hasMore" | "hasNewer" | "newerSentinelRef" | "loadNewer" | "loadMoreSentinelRef" | "loadMore" | "highlightMessageId" | "removeMessages">;
     menu: ReturnType<typeof useChatMessageMenu>;
     activeMessageId: string | null;
     editingMessageId: string | null;
@@ -826,6 +826,8 @@ export function ChatStage({
                     </div>
                 );
             })}
+            {timeline.hasNewer && <button ref={timeline.newerSentinelRef} type="button"
+                className="chat-sys-msg chat-load-more-button" onClick={timeline.loadNewer}>查看更晚的消息</button>}
             {/* Scroll anchor: browser keeps this in view when content above changes height */}
             <div style={{ overflowAnchor: 'auto', height: 1 }} />
         </div>

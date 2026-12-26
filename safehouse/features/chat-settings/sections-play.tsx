@@ -9,6 +9,8 @@ import { loadChatSessions, loadChatContacts } from "@/lib/chat-storage";
 import { loadCharacters } from "@/lib/character-storage";
 import { translationLanguages } from "@/lib/chat-language";
 import { CssCodeEditor } from "@/components/ui/css-code-editor";
+import { StreakCount } from "@/features/chat-history/interaction";
+import { shipThreshold } from "@/features/chat-history/model";
 import { SettingSliderRow, SettingSwitchRow } from "./shared-ui";
 
 type PlaySectionProps = {
@@ -92,7 +94,7 @@ export function AutonomySection({ data, onChange }: PlaySectionProps) {
     );
 }
 
-export function StreakSection({ data, onChange }: PlaySectionProps) {
+export function StreakSection({ data, onChange, sessionId }: PlaySectionProps & { sessionId: string }) {
     const icons = ["🔥", "❤️‍🔥", "✨", "⛵", "🚢", "💫"];
     return (
         <>
@@ -101,8 +103,18 @@ export function StreakSection({ data, onChange }: PlaySectionProps) {
                 <div className="px-4 py-3 space-y-2.5 bg-slate-50/70">
                     <div className="flex items-center justify-between text-[13px]">
                         <span className="text-slate-700">当前已连续互动</span>
-                        <span className="font-semibold text-amber-600">{data.streakIcon} {data.streakDays} 天</span>
+                        <span className="font-semibold text-amber-600">{data.streakIcon} <StreakCount sessionId={sessionId} /></span>
                     </div>
+                    <label className="flex items-center justify-between gap-2 text-[13px] text-slate-700">
+                        双方互动且当日超过此条数点亮巨轮
+                        <input type="number" min="1" inputMode="numeric" className="w-20 bg-white rounded-lg px-2 py-2"
+                            key={data.shipThreshold} defaultValue={shipThreshold(data.shipThreshold)}
+                            onBlur={e => {
+                                const n = shipThreshold(e.currentTarget.valueAsNumber);
+                                e.currentTarget.value = String(n);
+                                onChange({ shipThreshold: n });
+                            }}/>
+                    </label>
                     <div className="flex gap-2">
                         {icons.map((ic) => (
                             <button
