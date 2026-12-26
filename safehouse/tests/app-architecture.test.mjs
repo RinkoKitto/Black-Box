@@ -258,3 +258,95 @@ test("Stage 5: tool replay protection prevents duplicate write/delete side effec
   tr.clearToolReplayCache();
   tr.unregisterFeatureTools("replay_test");
 });
+
+test("Stage 6: unified App permissions gate Context and Tool effects independently per App and character", async () => {
+  const core = await loadVirtualModule(`
+    export * from "@/lib/core/app-permissions";
+    export * from "@/lib/core/app-chat-context";
+    export * from "@/lib/core/tool-registry";
+  `);
+  core.resetAppPermissionsForTests();
+  core.clearToolReplayCache();
+
+  core.registerAppChatContext({
+    appId: "calendar",
+    label: "日历",
+    getSnapshot: () => ({ summary: "今天 19:00 晚饭", promptBlock: "日程提示" }),
+  });
+
+  core.registerToolHandler({
+    name: "perm_cal_read",
+    ownerFeature: "calendar",
+    effect: "read",
+    maxCallsPerRequest: 2,
+    handler: async (call) => ({ name: call.name, success: true, data: "ok" }),
+  });
+  core.registerToolHandler({
+    name: "perm_cal_delete",
+    ownerFeature: "calendar",
+    effect: "delete",
+    handler: async (call) => ({ name: call.name, success: true, data: "deleted" }),
+  });
+
+  // Allow Simon to read Calendar context & read tools, but block delete
+  core.setAppPermissionRule("calendar", { allowContext: true, allowedEffects: ["read", "write"] }, "simon");
+  // Block context entirely for "guest"
+  core.setAppPermissionRule("calendar", { allowContext: false, allowedEffects: ["read"] }, "guest");
+
+  assert.equal(core.collectAppChatSnapshots({ characterId: "simon" }).length, 1);
+  assert.equal(core.collectAppChatSnapshots({ characterId: "guest" }).length, 0);
+
+  const readOk = await core.executeRegisteredTool(
+    { id: "1", name: "perm_cal_read", arguments: {} },
+    { characterId: "simon", requestId: "req_perm" },
+  );
+  assert.equal(readOk?.success, true);
+
+  const delBlocked = await core.executeRegisteredTool(
+    { id: "2", name: "perm_cal_delete", arguments: {} },
+    { characterId: "simon", requestId: "req_perm" },
+  );
+  assert.equal(delBlocked?.success, false);
+  assert.match(delBlocked?.error ?? "", /未授权/);
+
+  // Per-request call count limit (maxCallsPerRequest: 2)
+  const read2 = await core.executeRegisteredTool(
+    { id: "3", name: "perm_cal_read", arguments: {} },
+    { characterId: "simon", requestId: "req_perm" },
+  );
+  assert.equal(read2?.success, true);
+  const read3Blocked = await core.executeRegisteredTool(
+    { id: "4", name: "perm_cal_read", arguments: {} },
+    { characterId: "simon", requestId: "req_perm" },
+  );
+  assert.equal(read3Blocked?.success, false);
+  assert.match(read3Blocked?.error ?? "", /上限/);
+
+  core.unregisterAppChatContext("calendar");
+  core.unregisterFeatureTools("calendar");
+  core.resetAppPermissionsForTests();
+  core.clearToolReplayCache();
+});
+
+test("Stage 6: tool-executor is a pure orchestrator and chat engines forward requestId", async () => {
+  const executorSrc = fs.readFileSync(path.join(safehouseDir, "lib/tool-executor.ts"), "utf8");
+  assert.equal(
+    /calendar-storage|calendar-utils|life-hub\/storage|music-storage|music-service|memory-storage|memory-service|local-data-fs|timed-wake-storage|agent-computer|toolbox-manager/.test(
+      executorSrc,
+    ),
+    false,
+    "tool-executor.ts must not directly import feature-specific storage or services",
+  );
+
+  const chatEngineSrc = fs.readFileSync(path.join(safehouseDir, "lib/chat-engine.ts"), "utf8");
+  const groupEngineSrc = fs.readFileSync(path.join(safehouseDir, "lib/group-chat-engine.ts"), "utf8");
+  assert.match(chatEngineSrc, /requestId:\s*turnRequestId/);
+  assert.match(groupEngineSrc, /requestId:\s*turnRequestId/);
+
+  const memTools = await loadVirtualModule(`export { MEMORY_TOOLS } from "@/features/memory/tools";`);
+  const memMap = new Map(memTools.MEMORY_TOOLS.map((t) => [t.name, t]));
+  assert.equal(memMap.get("写入记忆")?.writesMainlineMemory, true);
+  assert.equal(memMap.get("写入记忆")?.effect, "write");
+  assert.equal(memMap.get("检索记忆")?.effect, "read");
+  assert.equal(memMap.get("整理记忆")?.writesMainlineMemory, true);
+});

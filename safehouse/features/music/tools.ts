@@ -3,7 +3,7 @@
 // Owned by features/music/ and registered via lib/core/tool-registry so
 // lib/tool-executor.ts has zero imports from music-*.
 
-import { registerToolHandler } from "@/lib/core/tool-registry";
+import { registerToolHandler, type RegisteredToolEntry, type ToolEffectKind } from "@/lib/core/tool-registry";
 import { MUSIC_CONTROL_CAPABILITY_ID, getInternalCapability } from "@/lib/internal-capability-storage";
 import { getMusicControlBridge } from "@/lib/music-control-bridge";
 import { loadAllTracks, type MusicTrack } from "@/lib/music-storage";
@@ -28,15 +28,15 @@ import {
     type ToolResult,
 } from "@/lib/tools/tool-shared";
 
-const MUSIC_REGISTERED_TOOL_NAMES = [
-    "查看音乐状态",
-    "查看音乐库概览",
-    "查看歌单歌曲",
-    "搜索音乐",
-    "播放音乐",
-    "加入播放列表",
-    "切换音乐",
-] as const;
+const MUSIC_REGISTERED_TOOLS_META: ReadonlyArray<{ name: string; effect: ToolEffectKind }> = [
+    { name: "查看音乐状态", effect: "read" },
+    { name: "查看音乐库概览", effect: "read" },
+    { name: "查看歌单歌曲", effect: "read" },
+    { name: "搜索音乐", effect: "read" },
+    { name: "播放音乐", effect: "write" },
+    { name: "加入播放列表", effect: "write" },
+    { name: "切换音乐", effect: "write" },
+];
 
 function musicToolSuccess(
     name: string,
@@ -386,35 +386,41 @@ async function executeMusicControlTool(call: ToolCall, context?: ToolExecutionCo
     };
 }
 
+export const MUSIC_TOOLS: RegisteredToolEntry[] = MUSIC_REGISTERED_TOOLS_META.map(
+    ({ name, effect }) => ({
+        name,
+        ownerFeature: "music",
+        effect,
+        handler: async (call, ctx) => {
+            const res = await executeMusicControlTool(
+                { name: call.name, args: call.arguments },
+                {
+                    appId: ctx.isGroup ? "group_chat" : "chat",
+                    characterId: ctx.characterId,
+                    sessionId: ctx.sessionId,
+                    requestId: ctx.requestId,
+                    sourceEngine: ctx.isGroup ? "group_chat" : "chat",
+                },
+            );
+            return {
+                name: res.name,
+                success: res.success,
+                data: res.data,
+                error: res.error,
+                continueConversation: res.continueConversation,
+                persistToHistory: res.persistToHistory,
+                userNotice: res.userNotice,
+            };
+        },
+    }),
+);
+
 let musicToolsRegistered = false;
 
 export function registerMusicTools(): void {
     if (musicToolsRegistered) return;
     musicToolsRegistered = true;
-    for (const toolName of MUSIC_REGISTERED_TOOL_NAMES) {
-        registerToolHandler({
-            name: toolName,
-            ownerFeature: "music",
-            handler: async (call, ctx) => {
-                const res = await executeMusicControlTool(
-                    { name: call.name, args: call.arguments },
-                    {
-                        appId: ctx.isGroup ? "group_chat" : "chat",
-                        characterId: ctx.characterId,
-                        sessionId: ctx.sessionId,
-                        sourceEngine: ctx.isGroup ? "group_chat" : "chat",
-                    },
-                );
-                return {
-                    name: res.name,
-                    success: res.success,
-                    data: res.data,
-                    error: res.error,
-                    continueConversation: res.continueConversation,
-                    persistToHistory: res.persistToHistory,
-                    userNotice: res.userNotice,
-                };
-            },
-        });
+    for (const entry of MUSIC_TOOLS) {
+        registerToolHandler(entry);
     }
 }

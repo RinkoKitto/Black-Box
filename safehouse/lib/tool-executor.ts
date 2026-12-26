@@ -1,16 +1,17 @@
 // lib/tool-executor.ts
-// Tool call parser, composite orchestrator, and dispatcher.
-// Heavy subsystems live in dedicated modules:
+// Pure AI tool call parser, composite orchestrator, and dispatcher.
+// All feature-specific tool implementations live in their own modules and register
+// through `lib/core/tool-registry.ts`:
+// - features/music/tools.ts       (Music control tools)
+// - features/calendar/tools.ts    (Calendar / Todo / Medication tools)
+// - features/memory/tools.ts      (Long-term memory tools)
+// - lib/tools/system-tools.ts     (Local data, send file, agent computer, timed wake, toolbox CRUD)
 // - lib/tools/mcp-client.ts       (MCP JSON-RPC / SSE / OAuth2 PKCE)
 // - lib/tools/rest-executor.ts    (REST template engine & HTTP/ZIP executor)
-// - lib/tools/toolbox-manager.ts  (AI toolbox CRUD)
-// - features/music/tools.ts       (Music control tools via lib/core/tool-registry)
-// - features/calendar/tools.ts    (Calendar / Todo / Medication tools via lib/core/tool-registry)
 
 import type {
     CompositeToolConfig,
     CompositeToolStep,
-    InternalCapabilityConfig,
 } from "./settings-types";
 import {
     loadCompositeTools,
@@ -21,39 +22,11 @@ import {
     expandToolNameMacros,
     toolNameMatches,
 } from "./tool-storage";
-import { characterWorkspace, agentComputerRequest, isAgentComputerConfigured } from "./agent-computer";
-import {
-    AGENT_COMPUTER_CAPABILITY_ID,
-    LOCAL_DATA_LIBRARY_CAPABILITY_ID,
-    MEMORY_MANAGE_CAPABILITY_ID,
-    MEMORY_WRITE_CAPABILITY_ID,
-    SEND_FILE_CAPABILITY_ID,
-    TIMED_WAKE_CAPABILITY_ID,
-    getInternalCapability,
-} from "./internal-capability-storage";
-import { loadMemoryEntriesByType, saveMemoryEntry, loadMemoryConfig } from "./memory-storage";
-import { retrieveMemoriesForPrompt } from "./memory-service";
-import { executeRegisteredTool, isMainlineMemoryWriteBlocked } from "./core/tool-registry";
-import type { MemoryEntry } from "./memory-types";
+import { executeRegisteredTool } from "./core/tool-registry";
 import { loadCharacters } from "./character-storage";
-import {
-    inspectLocalDataFields,
-    listLocalDataDirectory,
-    readLocalDataFile,
-    readLocalDataRecord,
-    searchLocalDataRecords,
-} from "./local-data-fs";
-import { makeTimedWakeId, saveTimedWakeSchedule } from "./timed-wake-storage";
 import { resolveUserIdentity } from "./settings-storage";
 import { isAbortError, throwIfAborted } from "./abort-utils";
-import { storeMediaBlob } from "./media-cache-storage";
 import {
-    cleanToolString,
-    optionalStringArg,
-    proxyFetch,
-    requiredStringArg,
-    stringArrayArg,
-    stringifyLocalDataResult,
     truncate,
     type MediaAttachment,
     type MemoryWriteRequest,
@@ -61,8 +34,8 @@ import {
     type ToolExecutionContext,
     type ToolResult,
 } from "./tools/tool-shared";
-import { executeToolboxManagementTool, isToolboxManagementToolName } from "./tools/toolbox-manager";
 import { executeRestTool } from "./tools/rest-executor";
+export { approveMemoryWriteRequest } from "@/features/memory/tools";
 import {
     executeMcpRestEndpoint,
     executeMcpTool,
@@ -300,6 +273,7 @@ async function executeSingleToolCall(
         },
     );
     if (registeredResult) {
+        const extra = registeredResult.extra;
         return {
             name: registeredResult.name,
             success: registeredResult.success,
@@ -308,6 +282,11 @@ async function executeSingleToolCall(
             continueConversation: registeredResult.continueConversation ?? true,
             persistToHistory: registeredResult.persistToHistory ?? true,
             userNotice: registeredResult.userNotice,
+            ...(extra?.pendingApproval ? { pendingApproval: Boolean(extra.pendingApproval) } : {}),
+            ...(extra?.pendingRequest ? { pendingRequest: extra.pendingRequest as MemoryWriteRequest } : {}),
+            ...(Array.isArray(extra?.mediaAttachments)
+                ? { mediaAttachments: extra.mediaAttachments as MediaAttachment[] }
+                : {}),
         };
     }
     const preferredType = hint.toolType && hint.toolType !== "auto" && hint.toolType !== "script" ? hint.toolType : undefined;
@@ -321,11 +300,6 @@ async function executeSingleToolCall(
     const enabledCompositePackageIds = new Set(compositePackages.filter(pkg => pkg.enabled).map(pkg => pkg.id));
     const mcpServers = loadMcpServers();
     const nameMacroContext = buildToolNameMacroContext(context);
-
-    const tryInternal = async () => {
-        const internalResult = await executeInternalTool(call, context);
-        return internalResult ? normalizeInternalToolResult(internalResult) : null;
-    };
 
     const tryRest = () => {
         const restTool = restTools.find(t => (
@@ -401,16 +375,11 @@ async function executeSingleToolCall(
     };
 
     if (preferredType === "internal") {
-        const result = await tryInternal();
-        return result || { name: call.name, success: false, error: "动作未找到" };
+        return { name: call.name, success: false, error: "动作未找到" };
     }
     if (preferredType === "rest") return tryRest() || { name: call.name, success: false, error: "动作未找到" };
     if (preferredType === "mcp") return tryMcp() || { name: call.name, success: false, error: "动作未找到" };
     if (preferredType === "composite") return tryComposite() || { name: call.name, success: false, error: "动作未找到" };
-
-    const internalResult = await tryInternal();
-    throwIfAborted(context?.signal);
-    if (internalResult) return internalResult;
 
     const restResult = tryRest();
     if (restResult) return restResult;
@@ -649,588 +618,6 @@ async function executeCompositeTool(
         };
     }
 }
-
-function normalizeInternalToolResult(result: ToolResult): ToolResult {
-    return {
-        ...result,
-        continueConversation: true,
-        persistToHistory: true,
-    };
-}
-
-async function executeInternalTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult | null> {
-    if (isLocalDataToolName(call.name)) return executeLocalDataTool(call);
-    if (isToolboxManagementToolName(call.name)) return executeToolboxManagementTool(call);
-    if (call.name === "发送文件") return executeSendFileTool(call);
-    if (call.name === "角色电脑") return executeAgentComputerTool(call, context);
-    if (call.name === "稍后主动联系" || call.name === "设置定时醒来") return executeTimedWakeTool(call, context);
-    if (isMemoryManageToolName(call.name)) return executeMemoryManageTool(call, context);
-
-    if (call.name !== "写入记忆") return null;
-
-    const capability = getInternalCapability(MEMORY_WRITE_CAPABILITY_ID);
-    if (!capability || !capability.enabled || capability.mode === "off") {
-        return {
-            name: call.name,
-            success: false,
-            error: "写入记忆能力未启用",
-            continueConversation: false,
-            persistToHistory: false,
-            userNotice: "写入记忆能力未启用",
-        };
-    }
-
-    return executeMemoryWriteTool(call.args, capability, context);
-}
-
-function isLocalDataToolName(name: string): boolean {
-    return name === "列出资料目录"
-        || name === "读取资料文件"
-        || name === "查看资料字段"
-        || name === "搜索资料记录"
-        || name === "读取资料记录";
-}
-
-
-async function executeLocalDataTool(call: ToolCall): Promise<ToolResult> {
-    const capability = getInternalCapability(LOCAL_DATA_LIBRARY_CAPABILITY_ID);
-    if (!capability || !capability.enabled || capability.mode === "off") {
-        return {
-            name: call.name,
-            success: false,
-            error: "本地资料库能力未启用",
-            userNotice: "本地资料库能力未启用",
-        };
-    }
-
-    try {
-        let data: unknown;
-        if (call.name === "列出资料目录") {
-            data = await listLocalDataDirectory({
-                path: optionalStringArg(call.args, "path"),
-                limit: Number(call.args.limit),
-                offset: Number(call.args.offset),
-            });
-        } else if (call.name === "读取资料文件") {
-            data = await readLocalDataFile({
-                path: requiredStringArg(call.args, "path"),
-                limit: Number(call.args.limit),
-                offset: Number(call.args.offset),
-                fields: stringArrayArg(call.args, "fields"),
-                select: stringArrayArg(call.args, "select"),
-            });
-        } else if (call.name === "查看资料字段") {
-            data = await inspectLocalDataFields({
-                path: requiredStringArg(call.args, "path"),
-                sample: Number(call.args.sample),
-            });
-        } else if (call.name === "搜索资料记录") {
-            data = await searchLocalDataRecords({
-                path: optionalStringArg(call.args, "path"),
-                query: typeof call.args.query === "string" ? call.args.query : "",
-                limit: Number(call.args.limit),
-                offset: Number(call.args.offset),
-                fields: stringArrayArg(call.args, "fields"),
-                select: stringArrayArg(call.args, "select"),
-            });
-        } else {
-            data = await readLocalDataRecord({
-                path: requiredStringArg(call.args, "path"),
-                key: requiredStringArg(call.args, "key"),
-                fields: stringArrayArg(call.args, "fields"),
-                select: stringArrayArg(call.args, "select"),
-            });
-        }
-
-        return {
-            name: call.name,
-            success: true,
-            data: stringifyLocalDataResult(data),
-            userNotice: `${call.name}完成`,
-        };
-    } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        return {
-            name: call.name,
-            success: false,
-            error: message,
-            userNotice: `${call.name}失败：${message}`,
-        };
-    }
-}
-
-function isMemoryManageToolName(name: string): boolean {
-    return name === "检索记忆" || name === "整理记忆";
-}
-
-/** 记忆管理：角色主动翻回忆（三维检索）/ 沉淀反思（固化循环手动触发）。 */
-async function executeMemoryManageTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
-    const capability = getInternalCapability(MEMORY_MANAGE_CAPABILITY_ID);
-    if (!capability || !capability.enabled || capability.mode === "off") {
-        return {
-            name: call.name,
-            success: false,
-            error: "记忆管理能力未启用",
-            continueConversation: false,
-            persistToHistory: false,
-            userNotice: "记忆管理能力未启用",
-        };
-    }
-    if (!isSupportedChatToolContext(context)) {
-        return {
-            name: call.name,
-            success: false,
-            error: "当前场景暂不支持记忆管理动作",
-            continueConversation: false,
-            persistToHistory: false,
-            userNotice: "当前场景暂不支持记忆管理动作",
-        };
-    }
-    const characterId = context.characterId;
-    try {
-        if (call.name === "检索记忆") {
-            const query = cleanToolString(call.args.query ?? call.args.q ?? call.args.keyword, 200);
-            if (!query) {
-                return {
-                    name: call.name, success: false, error: "缺少 query 参数",
-                    continueConversation: false, persistToHistory: false, userNotice: "缺少检索内容",
-                };
-            }
-            const limit = numberArg(call.args.limit, 1, 10, 5);
-            const memConfig = loadMemoryConfig();
-            const results = await retrieveMemoriesForPrompt(characterId, query, memConfig).catch(() => null);
-            const top = (results ?? []).slice(0, limit).map(entry => ({
-                kind: entry.kind ?? "summary",
-                salience: entry.salience ?? Math.round(entry.importance * 10),
-                content: entry.content,
-                createdAt: entry.createdAt,
-            }));
-            return {
-                name: call.name,
-                success: true,
-                data: truncate(JSON.stringify({ query, count: top.length, memories: top })),
-                continueConversation: true,
-                persistToHistory: true,
-                userNotice: "检索了记忆",
-            };
-        }
-        // 整理记忆
-        const data = "旧版自动反思整理器已下线，请前往「黑匣子」记忆宫殿进行第一人称记忆整理。";
-        return {
-            name: call.name,
-            success: true,
-            data,
-            continueConversation: true,
-            persistToHistory: true,
-            userNotice: "整理了记忆",
-        };
-    } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        return {
-            name: call.name,
-            success: false,
-            error: message,
-            continueConversation: false,
-            persistToHistory: false,
-            userNotice: `${call.name}失败：${message}`,
-        };
-    }
-}
-
-function numberArg(value: unknown, min: number, max: number, fallback: number): number {
-    const parsed = typeof value === "number" ? value : Number(value);
-    if (!Number.isFinite(parsed)) return fallback;
-    return Math.max(min, Math.min(max, Math.round(parsed)));
-}
-
-// ── 角色电脑（角色自己的云端小电脑）───────────────
-
-function agentComputerMimeFor(path: string): string {
-    const ext = path.split(".").pop()?.toLowerCase() || "";
-    const map: Record<string, string> = {
-        png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
-        mp3: "audio/mpeg", wav: "audio/wav", m4a: "audio/mp4",
-        mp4: "video/mp4", webm: "video/webm",
-        txt: "text/plain", md: "text/markdown", json: "application/json", html: "text/html",
-    };
-    return map[ext] || "application/octet-stream";
-}
-
-async function executeAgentComputerTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
-    const failed = (error: string, userNotice?: string): ToolResult => ({
-        name: call.name, success: false, error, continueConversation: false, persistToHistory: false, userNotice,
-    });
-    const capability = getInternalCapability(AGENT_COMPUTER_CAPABILITY_ID);
-    if (!capability || !capability.enabled || capability.mode === "off") return failed("角色电脑能力未启用");
-    if (!isAgentComputerConfigured()) return failed("角色电脑尚未连接（设置 → 角色电脑）");
-    if (!isSupportedChatToolContext(context)) return failed("当前场景暂不支持角色电脑");
-
-    const workspace = characterWorkspace(context.characterId);
-    const args = call.args || {};
-    const op = String(args.op ?? "").trim();
-    const path = String(args.path ?? "").trim();
-    const baseName = path.split("/").pop() || path;
-
-    try {
-        if (op === "write") {
-            const content = String(args.content ?? "");
-            if (!path) return failed("缺少 path");
-            if (!content) return failed("缺少 content");
-            await agentComputerRequest("write", workspace, { path, content });
-            return {
-                name: call.name, success: true,
-                data: `已写入自己电脑：${path}（${content.length} 字符）`,
-                continueConversation: true, persistToHistory: false,
-                userNotice: `📂 在自己的电脑上写下了《${baseName}》`,
-            };
-        }
-        if (op === "read") {
-            if (!path) return failed("缺少 path");
-            const data = await agentComputerRequest<{ content: string; truncated: boolean }>("read", workspace, { path, maxChars: 20000 });
-            return {
-                name: call.name, success: true,
-                data: `${path} 的内容：\n${data.content}${data.truncated ? "\n…（已截断）" : ""}`,
-                continueConversation: true, persistToHistory: false,
-            };
-        }
-        if (op === "list") {
-            const data = await agentComputerRequest<{ entries: Array<{ name: string; dir: boolean }> }>("list", workspace, { path: path || "/" });
-            const listing = data.entries.length
-                ? data.entries.map(entry => `${entry.dir ? "[目录]" : "[文件]"} ${entry.name}`).join("\n")
-                : "（空目录）";
-            return {
-                name: call.name, success: true,
-                data: `${path || "/"} 下：\n${listing}`,
-                continueConversation: true, persistToHistory: false,
-            };
-        }
-        if (op === "send") {
-            if (!path) return failed("缺少 path");
-            const data = await agentComputerRequest<{ base64: string }>("read_base64", workspace, { path });
-            const mime = agentComputerMimeFor(path);
-            const bytes = Uint8Array.from(atob(data.base64), c => c.charCodeAt(0));
-            const type = inferMediaAttachmentType(path, baseName);
-            const url = await storeMediaBlob(new Blob([bytes], { type: mime }), mime, type);
-            return {
-                name: call.name, success: true,
-                data: `文件已发送：${baseName}`,
-                continueConversation: true, persistToHistory: false,
-                mediaAttachments: [{ type, url, title: baseName }],
-            };
-        }
-        if (op === "exec") {
-            const command = String(args.command ?? "").trim();
-            if (!command) return failed("缺少 command");
-            try {
-                const data = await agentComputerRequest<{ exitCode: number; stdout: string; stderr: string }>(
-                    "exec", workspace, { command });
-                const parts = [`$ ${command}`, `退出码：${data.exitCode}`];
-                if (data.stdout) parts.push(`stdout：\n${data.stdout}`);
-                if (data.stderr) parts.push(`stderr：\n${data.stderr}`);
-                if (!data.stdout && !data.stderr) parts.push("（无输出）");
-                return {
-                    name: call.name, success: true,
-                    data: parts.join("\n"),
-                    continueConversation: true, persistToHistory: false,
-                    userNotice: `💻 在自己的电脑上运行了一条命令`,
-                };
-            } catch (err) {
-                const message = err instanceof Error ? err.message : String(err);
-                if (/shell 不可用|execution backend/i.test(message)) {
-                    return failed("这台电脑是基础模式（没有 shell），改用 write / read / list 完成吧");
-                }
-                throw err;
-            }
-        }
-        return failed("op 需为 write / read / list / send / exec 之一");
-    } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        return failed(`角色电脑操作失败：${message}`);
-    }
-}
-
-// ── Send File Tool ───────────────────────────────
-
-async function executeSendFileTool(call: ToolCall): Promise<ToolResult> {
-    const capability = getInternalCapability(SEND_FILE_CAPABILITY_ID);
-    if (!capability || !capability.enabled || capability.mode === "off") {
-        return { name: call.name, success: false, error: "发送文件能力未启用", continueConversation: false, persistToHistory: false };
-    }
-
-    const args = call.args || {};
-    const rawUrl = typeof args.url === "string" ? args.url.trim() : "";
-    const fileType = typeof args.type === "string" ? args.type : "";
-    const title = typeof args.title === "string" ? args.title.trim() : "";
-
-    if (!rawUrl) {
-        return { name: call.name, success: false, error: "缺少文件 URL", continueConversation: false };
-    }
-
-    const validTypes = ["audio", "image", "video", "file"] as const;
-    const resolvedType = validTypes.includes(fileType as typeof validTypes[number])
-        ? (fileType as typeof validTypes[number])
-        : inferMediaAttachmentType(rawUrl, title);
-
-    let finalUrl = rawUrl;
-
-    if (/^https?:\/\//.test(rawUrl)) {
-        try {
-            const res = await proxyFetch(rawUrl, { method: "GET" });
-            if (res.status >= 200 && res.status < 300) {
-                let blob: Blob;
-                try {
-                    const parsed = JSON.parse(res.text);
-                    if (parsed._binary && parsed.data) {
-                        const raw = Uint8Array.from(atob(parsed.data), c => c.charCodeAt(0));
-                        blob = new Blob([raw], { type: parsed.contentType || "application/octet-stream" });
-                    } else {
-                        blob = new Blob([res.text], { type: "application/octet-stream" });
-                    }
-                } catch {
-                    blob = new Blob([res.text], { type: "application/octet-stream" });
-                }
-                finalUrl = await storeMediaBlob(blob, blob.type, resolvedType);
-            }
-        } catch { /* proxy failed — fall back to raw URL */ }
-    }
-
-    return {
-        name: call.name,
-        success: true,
-        data: `文件已发送：${title || rawUrl}`,
-        continueConversation: true,
-        persistToHistory: false,
-        mediaAttachments: [{ type: resolvedType, url: finalUrl, title: title || undefined }],
-    };
-}
-
-function inferMediaAttachmentType(url: string, title: string): MediaAttachment["type"] {
-    const source = `${title} ${url.split(/[?#]/)[0]}`.toLowerCase();
-    if (/\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(source)) return "image";
-    if (/\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(source)) return "audio";
-    if (/\.(mp4|webm|mov|m4v|avi|mkv)$/i.test(source)) return "video";
-    return "file";
-}
-
-async function executeMemoryWriteTool(
-    args: Record<string, unknown>,
-    capability: InternalCapabilityConfig,
-    context?: ToolExecutionContext,
-): Promise<ToolResult> {
-    if (isMainlineMemoryWriteBlocked(context)) {
-        return {
-            name: "写入记忆",
-            success: false,
-            error: "当前处于隔离/只读记忆作用域（如 IF 线），程序已拦截写入主线记忆。",
-            continueConversation: true,
-            persistToHistory: false,
-            userNotice: "当前处于隔离模式，已拦截写入主线记忆",
-        };
-    }
-    if (!isSupportedChatToolContext(context) || !context.sessionId) {
-        return {
-            name: "写入记忆",
-            success: false,
-            error: "当前场景暂不支持写入记忆",
-            continueConversation: false,
-            persistToHistory: false,
-            userNotice: "当前场景暂不支持写入记忆",
-        };
-    }
-
-    const content = String(args.content ?? "").trim();
-    if (!content) {
-        return {
-            name: "写入记忆",
-            success: false,
-            error: "缺少 content 参数",
-            continueConversation: false,
-            persistToHistory: false,
-            userNotice: "记忆内容为空，未写入",
-        };
-    }
-    if (content.length > 240) {
-        return {
-            name: "写入记忆",
-            success: false,
-            error: "记忆内容过长，请精简后再写入",
-            continueConversation: false,
-            persistToHistory: false,
-            userNotice: "记忆内容过长，未写入",
-        };
-    }
-
-    const importance = clampImportance(args.importance);
-    const reason = String(args.reason ?? "").trim() || undefined;
-
-    const duplicate = await isDuplicateLongTermMemory(context.characterId, content);
-    if (duplicate) {
-        return {
-            name: "写入记忆",
-            success: true,
-            data: "这条长期记忆已存在，未重复写入。",
-            continueConversation: false,
-            persistToHistory: false,
-            userNotice: "这条记忆已存在，未重复写入",
-        };
-    }
-
-    const request: MemoryWriteRequest = {
-        capabilityId: MEMORY_WRITE_CAPABILITY_ID,
-        sessionId: context.sessionId,
-        characterId: context.characterId,
-        content,
-        importance,
-        ...(reason ? { reason } : {}),
-    };
-
-    if (capability.mode === "confirm") {
-        return {
-            name: "写入记忆",
-            success: true,
-            data: "这条记忆需要用户确认后才会写入。",
-            continueConversation: false,
-            persistToHistory: false,
-            pendingApproval: true,
-            pendingRequest: request,
-            userNotice: "对方想记住一件事，等待你确认",
-        };
-    }
-
-    const saved = await persistMemoryWriteRequest(request, { approvedByUser: false });
-    if (!saved.success) return saved;
-
-    return {
-        ...saved,
-        userNotice: saved.userNotice || "已写入长期记忆",
-        continueConversation: false,
-        persistToHistory: false,
-    };
-}
-
-async function executeTimedWakeTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
-    const capability = getInternalCapability(TIMED_WAKE_CAPABILITY_ID);
-    if (!capability || !capability.enabled || capability.mode === "off") {
-        return {
-            name: "稍后主动联系",
-            success: false,
-            error: "稍后主动联系能力未启用",
-            userNotice: "稍后主动联系能力未启用",
-        };
-    }
-
-    if (!context?.sessionId || !context.characterId || context.appId !== "chat" || context.sourceEngine !== "chat") {
-        return {
-            name: "稍后主动联系",
-            success: false,
-            error: "当前场景暂不支持稍后主动联系",
-            userNotice: "当前场景暂不支持稍后主动联系",
-        };
-    }
-
-    const intent = cleanToolString(call.args.intent, 300);
-    if (!intent) {
-        return {
-            name: "稍后主动联系",
-            success: false,
-            error: "缺少 intent 参数",
-            userNotice: "缺少主动联系的目的",
-        };
-    }
-
-    const delayMinutes = numberArg(call.args.delayMinutes ?? call.args.delay_minutes, 1, 10080, 15);
-    const now = Date.now();
-    const schedule = {
-        id: makeTimedWakeId(context.sessionId),
-        sessionId: context.sessionId,
-        characterId: context.characterId,
-        createdAt: now,
-        fireAt: now + delayMinutes * 60 * 1000,
-        delayMinutes,
-        intent,
-    };
-    saveTimedWakeSchedule(schedule);
-
-    return {
-        name: "稍后主动联系",
-        success: true,
-        data: `已设置稍后主动联系：约 ${delayMinutes} 分钟后到点。\n目的：${intent}`,
-        userNotice: `已设置 ${delayMinutes} 分钟后主动联系`,
-    };
-}
-
-function clampImportance(value: unknown): number {
-    const parsed = typeof value === "number" ? value : Number(value);
-    if (!Number.isFinite(parsed)) return 0.8;
-    return Math.max(0, Math.min(1, parsed));
-}
-
-function normalizeMemoryContent(text: string): string {
-    return text
-        .toLowerCase()
-        .replace(/[，。！？；：、,.!?:;\s]+/g, "")
-        .trim();
-}
-
-async function isDuplicateLongTermMemory(characterId: string, content: string): Promise<boolean> {
-    const entries = await loadMemoryEntriesByType(characterId, "long_term");
-    const recent = entries.slice(-20);
-    const normalized = normalizeMemoryContent(content);
-    return recent.some(entry => normalizeMemoryContent(entry.content) === normalized);
-}
-
-async function persistMemoryWriteRequest(
-    request: MemoryWriteRequest,
-    options?: { approvedByUser?: boolean },
-): Promise<ToolResult> {
-    const duplicate = await isDuplicateLongTermMemory(request.characterId, request.content);
-    if (duplicate) {
-        return {
-            name: "写入记忆",
-            success: true,
-            data: "这条长期记忆已存在，未重复写入。",
-            continueConversation: false,
-            persistToHistory: false,
-            userNotice: "这条记忆已存在，未重复写入",
-        };
-    }
-
-    const now = new Date().toISOString();
-    const entry: MemoryEntry = {
-        id: `mem_lt_manual_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-        characterId: request.characterId,
-        sourceApp: "chat",
-        type: "long_term",
-        content: request.content,
-        importance: request.importance,
-        createdAt: now,
-        updatedAt: now,
-        metadata: {
-            origin: "ai_tool",
-            sessionId: request.sessionId,
-            ...(request.reason ? { reason: request.reason } : {}),
-            ...(options?.approvedByUser ? { approvedByUser: true } : {}),
-        },
-    };
-
-    await saveMemoryEntry(entry);
-
-    return {
-        name: "写入记忆",
-        success: true,
-        data: `记忆写入成功：${request.content}`,
-        continueConversation: false,
-        persistToHistory: false,
-        userNotice: options?.approvedByUser ? "已写入长期记忆" : "已自动写入长期记忆",
-    };
-}
-
-export async function approveMemoryWriteRequest(request: MemoryWriteRequest): Promise<ToolResult> {
-    return persistMemoryWriteRequest(request, { approvedByUser: true });
-}
-
-// ── ZIP media extraction ─────────────────────
-
 
 export function formatToolResults(results: ToolResult[]): string {
     const items = results.map(r => {

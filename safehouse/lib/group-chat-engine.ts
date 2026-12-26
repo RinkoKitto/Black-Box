@@ -684,6 +684,7 @@ async function runNativeGroupToolLoop(params: {
     const requestMessages: LlmRequestMessage[] = toLlmRequestMessages(llmMessages);
     const meta = { characterName: `群聊:${session.groupName || "群聊"}`, userName: params.userName };
     const expandableSourceKeys = new Set(enabledTools.filter(tool => !isNativeSingleTool(tool)).map(nativeToolSourceKey));
+    const turnRequestId = `group_${session.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     let finalRawOutput = "";
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
@@ -750,6 +751,7 @@ async function runNativeGroupToolLoop(params: {
                     appId: "group_chat",
                     sessionId: session.id,
                     characterId: actor.characterId,
+                    requestId: turnRequestId,
                     sourceEngine: "group_chat",
                     memoryWriteScope: "main",
                     signal,
@@ -885,6 +887,7 @@ export async function generateGroupChatCompletion(
 
     const MAX_TOOL_ROUNDS = 5;
     const meta = { characterName: `群聊:${session.groupName || "群聊"}` };
+    const turnRequestId = `group_${session.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     let finalRawOutput = "";
 
     if (nativeToolProtocolForConfig(config) && enabledTools.length > 0) {
@@ -1025,6 +1028,7 @@ export async function generateGroupChatCompletion(
                         appId: "group_chat",
                         sessionId: session.id,
                         characterId: actor.characterId,
+                        requestId: `group_text_${session.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
                         sourceEngine: "group_chat",
                         memoryWriteScope: "main",
                         signal: options?.signal,

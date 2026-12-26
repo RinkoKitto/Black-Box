@@ -14,6 +14,7 @@ import {
   unregisterFeaturePromptContributors,
   type PromptContributionContext,
 } from "./prompt-pipeline";
+import { isAppContextAllowed } from "./app-permissions";
 
 export interface AppChatReadContext {
   characterId: string;
@@ -54,6 +55,7 @@ export function registerAppChatContext(provider: AppChatContextProvider): void {
     ownerFeature: provider.appId,
     priority: provider.priority ?? 100,
     build: (ctx: PromptContributionContext) => {
+      if (!isAppContextAllowed(provider.appId, ctx.characterId)) return null;
       const snap = provider.getSnapshot({
         characterId: ctx.characterId,
         sessionId: ctx.sessionId,
@@ -90,6 +92,7 @@ export function collectAppChatSnapshots(
 ): Array<{ appId: string; label: string; snapshot: AppChatSnapshot }> {
   const results: Array<{ appId: string; label: string; snapshot: AppChatSnapshot }> = [];
   for (const provider of listAppChatContextProviders()) {
+    if (!isAppContextAllowed(provider.appId, ctx.characterId)) continue;
     try {
       const snapshot = provider.getSnapshot(ctx);
       if (snapshot) {

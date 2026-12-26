@@ -2023,6 +2023,7 @@ async function generateNativeChatCompletion(
     const actionContext = { characterId: session.contactId, sessionId: session.id, sourceEngine: "chat" as const, signal: options?.signal };
     const expandableSourceKeys = new Set(enabledTools.filter(tool => !isNativeSingleTool(tool)).map(nativeToolSourceKey));
 
+    const turnRequestId = `chat_${session.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const maxToolRounds = getMaxToolRounds();
     for (let round = 0; round < maxToolRounds; round += 1) {
         let result: LLMToolRequestResult;
@@ -2104,6 +2105,7 @@ async function generateNativeChatCompletion(
                     appId: options?.appId ?? "chat",
                     sessionId: session.id,
                     characterId: session.contactId,
+                    requestId: turnRequestId,
                     sourceEngine: "chat",
                     memoryWriteScope: "main",
                     signal: options?.signal,
@@ -2280,6 +2282,7 @@ async function generateChatCompletionCore(
     const meta = { characterName: character.name, userName: userIdentity?.name };
     const actionContext = { characterId: session.contactId, sessionId: session.id, sourceEngine: "chat" as const, signal: options?.signal };
 
+    const turnRequestId = `chat_${session.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const maxToolRounds = getMaxToolRounds();
     for (let round = 0; round < maxToolRounds; round++) {
         let filteredOutput: string;
@@ -2392,6 +2395,7 @@ async function generateChatCompletionCore(
                     appId: options?.appId ?? "chat",
                     sessionId: session.id,
                     characterId: session.contactId,
+                    requestId: `chat_text_${session.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
                     sourceEngine: "chat",
                     memoryWriteScope: "main",
                     signal: options?.signal,
