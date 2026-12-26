@@ -62,6 +62,7 @@ const STANDALONE_CARD_BUBBLE_STYLE = {
 } as const;
 
 type StageProps = {
+    expandTranslation: boolean;
     session: ChatSession;
     character: Character | null;
     userIdentity: UserIdentity | null;
@@ -104,6 +105,7 @@ type StageProps = {
 };
 
 export function ChatStage({
+    expandTranslation,
     session, character, userIdentity, display, projection, timeline, menu, actions,
     activeMessageId, editingMessageId, isGenerating, showThinkingChain, onlineActionDesc = false, effectiveUserAvatar,
     statusRegionCfg, rerollSlot, handleSwitchRerollVersion, isMultiSelectMode, selectedMessageIds,
@@ -305,7 +307,7 @@ export function ChatStage({
                                                         <BilingualTextBlock
                                                             text={gMsg.displayProjected ? gMsg.content : renderDisplayText(gMsg.content, gMsg.role === "user" ? 1 : 2, false)}
                                                             mode="markdown"
-                                                            defaultExpanded={session.collapseBilingualTranslation !== false ? false : true}
+                                                            defaultExpanded={expandTranslation}
                                                         />
                                                         {activeMessageId === gMsg.id && renderBubbleContextMenu(gMsg, { allowMultiSelect: false })}
                                                     </div>
@@ -670,7 +672,7 @@ export function ChatStage({
                                             onActionSelect={handleBubbleActionSelect}
                                             onMeetingInviteAction={handleMeetingInviteAction}
                                             onFriendRequestAction={handleFriendRequestAction}
-                                            defaultTranslationExpanded={session.collapseBilingualTranslation !== false ? false : true}
+                                            defaultTranslationExpanded={expandTranslation}
                                         />
                                     </div>}
                                         {parsedAction.actionsAfter.map((act, idx) => (
@@ -758,7 +760,7 @@ export function ChatStage({
                                     msg.statusRegionMode === "custom" && statusRegionCfg.renderHtml.trim() ? (
                                         <CustomStatusFrame html={statusRegionCfg.renderHtml} raw={renderMsg.statusPanel} />
                                     ) : (
-                                        <BilingualTextBlock text={msg.displayProjected ? renderMsg.statusPanel : renderDisplayText(renderMsg.statusPanel, 6, false)} mode="markdown" defaultExpanded={session.collapseBilingualTranslation !== false ? false : true} />
+                                        <BilingualTextBlock text={msg.displayProjected ? renderMsg.statusPanel : renderDisplayText(renderMsg.statusPanel, 6, false)} mode="markdown" defaultExpanded={expandTranslation} />
                                     )
                                 )}
                             </div>
@@ -778,7 +780,7 @@ export function ChatStage({
                                     <StateValuesPanel stateValues={cardStateValues} />
                                 )}
                                 <div className="chat-thought-body">
-                                    <BilingualTextBlock text={msg.displayProjected ? renderMsg.innerMonologue : renderDisplayText(renderMsg.innerMonologue, 6, false)} mode="markdown" defaultExpanded={session.collapseBilingualTranslation !== false ? false : true} />
+                                    <BilingualTextBlock text={msg.displayProjected ? renderMsg.innerMonologue : renderDisplayText(renderMsg.innerMonologue, 6, false)} mode="markdown" defaultExpanded={expandTranslation} />
                                 </div>
                                 {/* Signature */}
                                 <div className="chat-thought-sig">

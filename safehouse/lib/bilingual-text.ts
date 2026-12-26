@@ -67,7 +67,11 @@ export function splitBilingualText(text: string): { original: string; translated
         const original = trimmed.slice(0, firstPipe).trim();
         const translated = trimmed.slice(firstPipe + 1).trim();
         if (!original || !translated) return null;
-        if (!containsChinese(translated)) return null;
+        // 兼容中文原文和外语译文，保留表格、代码和普通竖线的原样展示。
+        const differentScripts = /[a-zA-Z]/.test(original) && /[぀-ヿ]/.test(translated)
+            || /[぀-ヿ㐀-鿿]/.test(original) && /[a-zA-Z]/.test(translated)
+            || containsChinese(original) && /[぀-ヿ]/.test(translated);
+        if (!containsChinese(translated) && !differentScripts) return null;
         return { original, translated };
     }
     if (trimmed.includes("\n")) {

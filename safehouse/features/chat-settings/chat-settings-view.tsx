@@ -3,6 +3,7 @@
 // features/chat-settings/chat-settings-view.tsx — 唯一聊天设定页（私聊双视图分类/原生 + 群聊精简设置，彻底替代旧 chat-settings-panel.tsx）
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { chatLanguageSettings } from "@/lib/chat-language";
 import { ChevronLeft, Search, X, Download, Upload, Trash2, Sparkles, User, Users } from "lucide-react";
 import {
     type ChatMessage,
@@ -160,7 +161,7 @@ export function SafehouseChatSettings({
     const userIdentity = useMemo(() => resolveUserIdentity(characterId), [characterId]);
 
     const [data, setData] = useState<SafehouseChatSettingsData>(() => {
-        const loaded = loadChatSettings(characterId);
+        const loaded = loadChatSettings(session.isGroup ? "group:" + session.id : characterId);
         const rel = characterId ? getUserCharRelationPair(characterId, userIdentity?.id) : null;
         // 一次性兼容旧数据：若聊天设置曾存过旧关系且档案墙为空，迁入档案墙并清空旧字段，避免删边后复活
         let userRel = rel?.userToChar || "";
@@ -188,7 +189,7 @@ export function SafehouseChatSettings({
             userPerceivedRelation: userRel,
             charPerceivedRelation: charRel,
             voiceId: loaded.voiceId || character?.voiceId || "",
-            autoTranslate: loaded.autoTranslate || Boolean(session.bilingualTranslationEnabled),
+            ...chatLanguageSettings(loadChatSessions().find(s => s.id === session.id) ?? session),
         };
     });
 
@@ -252,6 +253,7 @@ export function SafehouseChatSettings({
             saveChatSettings(characterId, { ...next, userPerceivedRelation: "", charPerceivedRelation: "" });
         }
 
+        if (session.isGroup) saveChatSettings(`group:${session.id}`, next);
         patchSession((s) => ({
             ...s,
             ...(patch.charNickname !== undefined ? { alias: patch.charNickname || undefined } : {}),
@@ -516,6 +518,7 @@ export function SafehouseChatSettings({
                                 })}
                             </div>
                         </div>
+                        {renderSectionBody("translation")}
                         <SettingSwitchRow label="置顶群聊" checked={isPinned} onChange={(v) => { setIsPinned(v); patchSession((s) => ({ ...s, isPinned: v })); }} />
                         <SettingSwitchRow label="消息免打扰" checked={isMuted} onChange={(v) => { setIsMuted(v); patchSession((s) => ({ ...s, isMuted: v })); }} />
                     </SettingCard>

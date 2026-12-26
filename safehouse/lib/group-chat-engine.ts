@@ -1,3 +1,4 @@
+import { chatLanguageSettings, getChatLanguagePrompt } from "./chat-language";
 import { forModel } from "@/lib/ai-history";
 // lib/group-chat-engine.ts
 // Group chat engine: single API call for all characters.
@@ -503,13 +504,15 @@ async function buildGroupChatPromptMessages(
     // 状态区（自定义状态栏）：群聊与单聊同一套配置，按会话存；群聊变体的 native 原文
     // 与单聊不同，custom 挡还会补一条"每个发言角色各出一份"的群规则。
     const statusRegionCfg = getStatusRegionConfig(session.id, false);
+    const languageSettings = chatLanguageSettings(session);
+    const inlineChinese = languageSettings.autoTranslate && languageSettings.translateTo === "中文";
     const chatBilingualInstruction = buildChatBilingualInstruction(
-        session.bilingualTranslationEnabled !== false,
+        inlineChinese,
         "group",
         session.bilingualTranslationPrompt,
     );
     const offlineBilingualInstruction = buildOfflineBilingualInstruction(
-        session.bilingualTranslationEnabled !== false,
+        inlineChinese,
         "group",
         session.offlineBilingualTranslationPrompt,
     );
@@ -555,6 +558,8 @@ async function buildGroupChatPromptMessages(
         offlineSummaryTag: preset?.story_summary_tag?.trim() || "summary",
         nativeToolHistory: usesNativeActions,
     });
+    const languagePrompt = getChatLanguagePrompt(session.id);
+    if (languagePrompt) llmMessages.push({ role: "system", content: languagePrompt });
     if (promptProfile?.output === "plain_text") {
         llmMessages.push({
             role: "system",

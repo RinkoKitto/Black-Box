@@ -203,7 +203,6 @@ export type SafehouseChatSettingsData = {
     outputLanguage: string;
     secondLanguage: string;
     translateTo: string;
-    autoTranslateMyMsg: boolean;
 
     // 14. 世界与感知
     timeMode: "real" | "off" | "custom";

@@ -2020,7 +2020,7 @@
 .chat-bilingual-block {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 3px;
   padding: 0;
   border-radius: 0;
   background: transparent;
@@ -2037,30 +2037,16 @@
   word-break: break-word;
 }
 
-.chat-bilingual-divider {
-  height: 1px;
-  border-top: 1px dashed rgba(127, 144, 164, 0.28);
-}
-
 .chat-bilingual-section-translation {
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.chat-bilingual-section-translation .chat-markdown,
-.chat-bilingual-section-translation {
-  color: var(--c-icon);
+  color: inherit;
   font-size: 0.92em;
-  font-style: italic;
-  opacity: 0.92;
+  opacity: 0.86;
+  overflow-wrap: anywhere;
 }
 
-.chat-bilingual-section-translation .chat-markdown p,
-.chat-bilingual-section-translation .chat-markdown-paragraph,
-.chat-bilingual-section-translation .chat-markdown li,
-.chat-bilingual-section-translation .chat-markdown blockquote {
-  font-style: italic;
+.chat-bilingual-section-translation .chat-markdown {
+  color: inherit;
+  font-size: inherit;
 }
 
 .reading-app-surface {

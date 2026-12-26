@@ -1,4 +1,6 @@
 "use client";
+import { autoTranslateMessages } from "@/lib/chat-auto-translate";
+import { chatLanguageSettings } from "@/lib/chat-language";
 import { isTransientMessage } from "./chat-message-window";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -106,6 +108,15 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [imageGenerationFailure, setImageGenerationFailure] = useState<string | null>(null);
     const [showPlusMenu, setShowPlusMenu] = useState(false);
     const [showSettings, setShowSettings] = useState(false);
+    const openedForTranslation = useRef("");
+    useEffect(() => {
+        if (openedForTranslation.current === session.id || messages.at(-1)?.sessionId !== session.id) return;
+        openedForTranslation.current = session.id;
+        autoTranslateMessages(session.id, messages.slice(-12));
+    }, [messages, session.id]);
+    const expandTranslation = useMemo(() => chatLanguageSettings(
+        loadChatSessions().find(s => s.id === session.id) ?? session
+    ).autoExpandTranslate, [session, showSettings]);
     const [userIdentity, setUserIdentity] = useState<UserIdentity | null>(null);
 
     const [chatAppSettingsRevision, setChatAppSettingsRevision] = useState(0);
@@ -712,6 +723,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             />
 
             <ChatStage
+                expandTranslation={expandTranslation}
                 session={session} character={character} userIdentity={userIdentity}
                 display={display} projection={projection} timeline={timeline} menu={menu}
                 activeMessageId={activeMessageId} editingMessageId={editor.editingMessageId}

@@ -50,6 +50,7 @@ import {
     loadRegexes,
     resolveUserIdentity,
 } from "./settings-storage";
+import { chatLanguageSettings, getChatLanguagePrompt } from "./chat-language";
 import { assemblePromptPayload, applyOutputRegex, type LLMMessage, type LLMContentPart } from "./llm-prompt-assembler";
 import { collapseRepeatedAssistantMessages } from "./prompt-dedupe";
 import { MacroEngine, postProcessTrim } from "./macro-engine";
@@ -1783,14 +1784,17 @@ export async function buildChatPromptMessages(
     const currentSchedule = getCurrentCalendarScheduleForPrompt("character", character.id, now);
     const customAppRichMediaDirectives = "";
     const toolsPrompt = toolsEnabled && !usesNativeActions ? formatToolsForPrompt(enabledTools) : "";
+    const languageSettings = chatLanguageSettings(session);
+    // 旧双语宏专用于简体中文，其他方向由收到消息后的翻译请求处理。
+    const inlineChinese = languageSettings.autoTranslate && languageSettings.translateTo === "中文";
     const chatBilingualInstruction = !session.isGroup
-        ? buildChatBilingualInstruction(session.bilingualTranslationEnabled !== false, "single", session.bilingualTranslationPrompt)
+        ? buildChatBilingualInstruction(inlineChinese, "single", session.bilingualTranslationPrompt)
         : "";
     // 状态区宏：按会话配置解析（native=原文/off=空/custom=契约）；群聊条目不含宏，不受影响
     const statusRegionCfg = getStatusRegionConfig(session.id);
     const offlineBilingualInstruction = !session.isGroup
         ? buildOfflineBilingualInstruction(
-            session.bilingualTranslationEnabled !== false,
+            inlineChinese,
             "single",
             session.offlineBilingualTranslationPrompt,
         )
@@ -1840,6 +1844,8 @@ export async function buildChatPromptMessages(
         offlineSummaryTag: preset?.story_summary_tag?.trim() || "summary",
         nativeToolHistory: usesNativeActions,
     });
+    const languagePrompt = getChatLanguagePrompt(session.id);
+    if (languagePrompt) llmMessages.push({ role: "system", content: languagePrompt });
     const avatarChangeIntent = !session.isGroup
         ? findUserAvatarChangeIntent(historyForPrompt, session.id, character.id)
         : null;

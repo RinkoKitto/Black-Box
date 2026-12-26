@@ -6,6 +6,8 @@ import { createPortal } from "react-dom";
 
 import { Character } from "@/lib/character-types";
 
+import { translateStoredMessage } from "@/lib/chat-auto-translate";
+import { splitBilingualText } from "@/lib/bilingual-text";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { toggleUserFavorite, isMessageFavorited, loadAllReactions, toggleMessageReaction } from "@/features/message-actions/store";
 import { MessageActionSheet } from "@/features/message-actions/message-action-sheet";
@@ -178,6 +180,13 @@ export function useChatMessageMenu({
                     toggleMessageReaction(storedMessageId, emoji);
                     setReactionsMap(loadAllReactions());
                 }}
+                onTranslate={m.content && (!m.mediaType || m.mediaType === "quote")
+                    && !splitBilingualText(m.content) ? () => {
+                        showChatToast("正在翻译…");
+                        void translateStoredMessage(session.id, storedMessageId)
+                            .then(error => showChatToast(error || "已翻译"))
+                            .catch(() => showChatToast("翻译失败，长按消息重试"));
+                    } : undefined}
                 onCopy={() => {
                     void copyTextToClipboard(m.content || previewText).then(ok => showChatToast(ok ? "已复制" : "复制失败"));
                 }}

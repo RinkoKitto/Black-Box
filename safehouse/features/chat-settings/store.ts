@@ -125,7 +125,6 @@ export function createDefaultChatSettings(): SafehouseChatSettingsData {
         outputLanguage: "跟随人设",
         secondLanguage: "无",
         translateTo: "中文",
-        autoTranslateMyMsg: false,
 
         timeMode: "real",
         customTimeText: "",
@@ -179,6 +178,13 @@ export function createDefaultChatSettings(): SafehouseChatSettingsData {
     };
 }
 
+// 旧备份和预设可能含有已下线的开关，读入时一并丢弃。
+function currentSettings<T extends Partial<SafehouseChatSettingsData>>(input: T): T {
+    const result = { ...input };
+    delete (result as Record<string, unknown>).autoTranslateMyMsg;
+    return result;
+}
+
 export function loadChatSettings(characterId: string): SafehouseChatSettingsData {
     const def = createDefaultChatSettings();
     if (!characterId) return def;
@@ -187,7 +193,7 @@ export function loadChatSettings(characterId: string): SafehouseChatSettingsData
     if (!raw || typeof raw !== "object") return def;
     return {
         ...def,
-        ...raw,
+        ...currentSettings(raw),
         mood: {
             ...def.mood,
             ...(raw.mood || {}),
@@ -216,7 +222,7 @@ export function saveChatSettings(characterId: string, data: SafehouseChatSetting
     if (!characterId) return;
     perCharacterStore.update((all) => ({
         ...all,
-        [characterId]: data,
+        [characterId]: currentSettings(data),
     }));
     queueMicrotask(() => {
         emitAppEvent("chat-settings-updated", { characterId });
@@ -236,10 +242,10 @@ export function loadChatSettingsUiState(): ChatSettingsUiState {
         viewMode: raw.viewMode === "native" ? "native" : "category",
         sectionOrder: savedOrder,
         voiceLibrary: Array.isArray(raw.voiceLibrary) ? raw.voiceLibrary : [],
-        presets: Array.isArray(raw.presets) ? raw.presets : [],
+        presets: Array.isArray(raw.presets) ? raw.presets.map(p => ({ ...p, data: currentSettings(p.data) })) : [],
     };
 }
 
 export function saveChatSettingsUiState(state: ChatSettingsUiState): void {
-    globalUiStore.save(state);
+    globalUiStore.save({ ...state, presets: state.presets.map(p => ({ ...p, data: currentSettings(p.data) })) });
 }

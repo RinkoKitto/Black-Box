@@ -396,10 +396,11 @@
   margin: 1px 0 0;
   border: none;
   background: transparent;
-  color: var(--c-icon);
-  font-size: calc(9.9px*var(--app-text-scale,1));
-  line-height: 1.1;
-  opacity: 0.78;
+  color: inherit;
+  font-size: 0.8em;
+  min-height: 24px;
+  line-height: 1.3;
+  opacity: 0.86;
   cursor: pointer;
   text-decoration: underline;
   text-decoration-color: rgba(127, 144, 164, 0.28);

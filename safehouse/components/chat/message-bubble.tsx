@@ -42,7 +42,7 @@ interface MessageBubbleProps {
  * Renders a message bubble based on its mediaType.
  * Falls back to ReactMarkdown for plain text messages.
  */
-export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charName, userName, onShowDetail, characterId, onMusicPlay, onActionSelect, onMeetingInviteAction, onFriendRequestAction, displayContent, defaultTranslationExpanded = false }: MessageBubbleProps) {
+export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charName, userName, onShowDetail, characterId, onMusicPlay, onActionSelect, onMeetingInviteAction, onFriendRequestAction, displayContent, defaultTranslationExpanded = true }: MessageBubbleProps) {
     switch (msg.mediaType) {
         case "red_packet":
             return <RedPacketBubble msg={msg} userName={userName} onShowDetail={onShowDetail} />;
@@ -673,7 +673,7 @@ export const BilingualTextBlock = memo(function BilingualTextBlock({
     onActionSelect,
     mode = "markdown",
     className,
-    defaultExpanded = false,
+    defaultExpanded = true,
     htmlFrameVariant,
     manualTranslation,
 }: {
@@ -687,9 +687,9 @@ export const BilingualTextBlock = memo(function BilingualTextBlock({
     manualTranslation?: string;
 }) {
     const bilingual = splitBilingualText(text);
-    const [expanded, setExpanded] = useState(defaultExpanded || Boolean(manualTranslation));
+    const [expanded, setExpanded] = useState(defaultExpanded);
     useEffect(() => {
-        setExpanded(defaultExpanded || Boolean(manualTranslation));
+        setExpanded(defaultExpanded);
     }, [text, defaultExpanded, manualTranslation]);
     const renderContent = (content: string, extraClass?: string) => {
         if (mode === "plain") return <PlainTextContent content={content} className={extraClass} />;
@@ -710,6 +710,11 @@ export const BilingualTextBlock = memo(function BilingualTextBlock({
             <div className="chat-bilingual-section">
                 {renderContent(pair.original, "chat-bilingual-content")}
             </div>
+            {expanded && (
+                <div className="chat-bilingual-section chat-bilingual-section-translation">
+                    {renderContent(pair.translated, "chat-bilingual-content")}
+                </div>
+            )}
             <button
                 type="button"
                 className="chat-bilingual-toggle"
@@ -719,21 +724,13 @@ export const BilingualTextBlock = memo(function BilingualTextBlock({
                 }}
                 aria-expanded={expanded}
             >
-                {expanded ? "收起中文" : "中文"}
+                {expanded ? "收起译文" : "展开译文"}
             </button>
-            {expanded && (
-                <>
-                    <div className="chat-bilingual-divider" />
-                    <div className="chat-bilingual-section chat-bilingual-section-translation">
-                        {renderContent(pair.translated, "chat-bilingual-content")}
-                    </div>
-                </>
-            )}
         </div>
     );
 });
 
-function TextBubble({ content, onActionSelect, defaultTranslationExpanded = false, manualTranslation }: { content: string; onActionSelect?: (text: string) => void; defaultTranslationExpanded?: boolean; manualTranslation?: string }) {
+function TextBubble({ content, onActionSelect, defaultTranslationExpanded = true, manualTranslation }: { content: string; onActionSelect?: (text: string) => void; defaultTranslationExpanded?: boolean; manualTranslation?: string }) {
     return <BilingualTextBlock text={content} onActionSelect={onActionSelect} mode="markdown" defaultExpanded={defaultTranslationExpanded} manualTranslation={manualTranslation} />;
 }
 
@@ -1627,7 +1624,7 @@ function StickerBubble({ msg, characterId }: { msg: ChatMessage; characterId?: s
 
 // ── Quote ─────────────────────────────
 
-function QuoteBubble({ msg, displayContent, defaultTranslationExpanded = false }: { msg: ChatMessage; displayContent?: string; defaultTranslationExpanded?: boolean }) {
+function QuoteBubble({ msg, displayContent, defaultTranslationExpanded = true }: { msg: ChatMessage; displayContent?: string; defaultTranslationExpanded?: boolean }) {
     const d = msg.mediaData;
     return (
         <div className="chat-quote-message max-w-full">

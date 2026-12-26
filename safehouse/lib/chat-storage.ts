@@ -1371,7 +1371,7 @@ export function createOrGetSession(contactId: string): ChatSession {
         updatedAt: new Date().toISOString(),
         isPinned: false,
         bilingualTranslationEnabled: true,
-        collapseBilingualTranslation: true,
+        collapseBilingualTranslation: false,
     };
     saveChatSessions([newSession, ...sessions]); // Prepend new session
     return newSession;
@@ -1387,7 +1387,7 @@ export function createGroupSession(groupName: string, participantIds: string[], 
         updatedAt: new Date().toISOString(),
         isPinned: false,
         bilingualTranslationEnabled: true,
-        collapseBilingualTranslation: true,
+        collapseBilingualTranslation: false,
         visionImagePromptLimit: DEFAULT_VISION_IMAGE_PROMPT_LIMIT,
         isGroup: true,
         groupName,
@@ -2278,6 +2278,25 @@ export function updateMessageMediaStatus(messageId: string, newStatus: "pending"
     touchMessages();
         dbPutMessage(_messagesCache[idx]);
     }
+}
+
+// 翻译期间用户可能改文、撤回或切换到历史窗口。
+export async function persistChatTranslation(source: ChatMessage, translated: string): Promise<boolean> {
+    const unchanged = (row?: ChatMessage) => row?.sessionId === source.sessionId && !row.isRetracted
+        && row.content === source.content && row.mediaType === source.mediaType
+        && row.mediaData?.manualTranslation === source.mediaData?.manualTranslation;
+    const current = _messagesCache.find(m => m.id === source.id);
+    if (current) {
+        if (!unchanged(current)) return false;
+        updateMessageMediaData(current.id, { ...current.mediaData, manualTranslation: translated });
+        return true;
+    }
+    return chatDb.transaction("rw", chatDb.messages, async () => {
+        const row = await chatDb.messages.get(source.id);
+        if (!row || !unchanged(row)) return false;
+        await chatDb.messages.update(row.id, { mediaData: { ...row.mediaData, manualTranslation: translated } });
+        return true;
+    });
 }
 
 /** Update the full mediaData of a message (for group red packet claims, etc.). */

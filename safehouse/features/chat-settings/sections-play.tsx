@@ -7,6 +7,7 @@ import { Bookmark, Trash2, Upload, Lock } from "lucide-react";
 import type { ChatSettingsUiState, SafehouseChatSettingsData, VoiceLibraryItem } from "./types";
 import { loadChatSessions, loadChatContacts } from "@/lib/chat-storage";
 import { loadCharacters } from "@/lib/character-storage";
+import { translationLanguages } from "@/lib/chat-language";
 import { CssCodeEditor } from "@/components/ui/css-code-editor";
 import { SettingSliderRow, SettingSwitchRow } from "./shared-ui";
 
@@ -165,25 +166,15 @@ export function TranslationSection({ data, onChange }: PlaySectionProps) {
         <>
             <SettingSwitchRow label="自动翻译" checked={data.autoTranslate} onChange={(v) => onChange({ autoTranslate: v })} />
             <SettingSwitchRow label="自动展开翻译" checked={data.autoExpandTranslate} onChange={(v) => onChange({ autoExpandTranslate: v })} />
-            <div className="px-4 py-3 flex items-center justify-between">
-                <span className="text-[13.5px] font-medium text-slate-800">角色输出语言</span>
-                <select value={data.outputLanguage} onChange={(e) => onChange({ outputLanguage: e.target.value })} className="text-[12.5px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
-                    <option value="跟随人设">跟随人设</option>
-                    <option value="中文">中文</option>
-                    <option value="English">English</option>
-                    <option value="日本語">日本語</option>
-                </select>
-            </div>
-            <div className="px-4 py-3 flex items-center justify-between">
-                <span className="text-[13.5px] font-medium text-slate-800">夹杂第二语言</span>
-                <select value={data.secondLanguage} onChange={(e) => onChange({ secondLanguage: e.target.value })} className="text-[12.5px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
-                    <option value="无">无</option>
-                    <option value="English">English</option>
-                    <option value="中文">中文</option>
-                    <option value="日本語">日本語</option>
-                </select>
-            </div>
-            <SettingSwitchRow label="自动译出我的消息" checked={data.autoTranslateMyMsg} onChange={(v) => onChange({ autoTranslateMyMsg: v })} />
+            {([["outputLanguage", "角色输出语言", "跟随人设"], ["secondLanguage", "夹杂第二语言", "无"], ["translateTo", "译文语言", ""]] as const).map(([key, label, fallback]) => (
+                <label key={key} className="px-4 py-3 flex items-center justify-between text-[13.5px] font-medium text-slate-800">
+                    {label}
+                    <select value={data[key]} onChange={e => onChange({ [key]: e.target.value })} className="text-[12.5px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
+                        {fallback && <option>{fallback}</option>}
+                        {translationLanguages.map(language => <option key={language}>{language}</option>)}
+                    </select>
+                </label>
+            ))}
         </>
     );
 }
