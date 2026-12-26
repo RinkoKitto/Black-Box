@@ -1,16 +1,6 @@
 "use client";
 
-import {
-    forwardRef,
-    memo,
-    useCallback,
-    useEffect,
-    useImperativeHandle,
-    useLayoutEffect,
-    useMemo,
-    useRef,
-    useState,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
     ChatSession,
     ChatMessage,
@@ -47,11 +37,23 @@ import { isKnownStickerLabel } from "@/lib/sticker-data";
 import { useLoadMoreOnScroll } from "./use-load-more-on-scroll";
 import { translateReasoningText } from "@/lib/reasoning-translate";
 import { autoTranslateUnbilingualReplies } from "@/lib/chat-auto-translate";
-import { MessageBubble, MediaDetailModal, prewarmStickerCache, BilingualTextBlock, isStandaloneHtmlPreviewContent, normalizeTextBubbleContent } from "./message-bubble";
+import {
+    MessageBubble,
+    MediaDetailModal,
+    prewarmStickerCache,
+    BilingualTextBlock,
+    isStandaloneHtmlPreviewContent,
+    normalizeTextBubbleContent,
+} from "./message-bubble";
 import { GeneratedImageErrorDialog } from "./generated-image-error-dialog";
-import { PhotoInputModal, TextPhotoModal, VoiceRecordModal, RedPacketModal, LocationInputModal, SystemInstructionModal } from "./rich-input-modals";
-import { EmojiPanel, StickerPanel } from "./emoji-panel";
-import { StickerSearchSuggest } from "./sticker-search-suggest";
+import {
+    PhotoInputModal,
+    TextPhotoModal,
+    VoiceRecordModal,
+    RedPacketModal,
+    LocationInputModal,
+    SystemInstructionModal,
+} from "./rich-input-modals";
 import { StateValuesPanel } from "./state-values-panel";
 import { generateChatCompletion, flattenCompletionResult } from "@/lib/chat-engine";
 import { getStatusRegionConfig, isCustomStatusRegionActive, STATUS_REGION_UPDATED_EVENT } from "@/lib/chat-status-region";
@@ -65,7 +67,6 @@ import { CHARACTERS_UPDATED_EVENT, loadCharacters } from "@/lib/character-storag
 import { Character } from "@/lib/character-types";
 
 import { SafehouseChatSettings } from "@/features/chat-settings/chat-settings-view";
-import { ChatConsoleDrawer } from "@/features/chat-settings/chat-console-drawer";
 import { loadChatSettings } from "@/features/chat-settings/store";
 import { computeTypingDelayMs } from "@/features/chat-settings/chat-settings-bridge";
 import { PhoneCallOverlay } from "@/features/phone-call/phone-call-overlay";
@@ -98,7 +99,23 @@ import { scheduleFollowUp, cancelFollowUp, cancelBackgroundGeneration, isBackgro
 import { useKeyboardDismissAutoSend } from "@/components/chat/use-keyboard-dismiss-auto-send";
 import { PENDING_REPLY_PREFIX } from "@/lib/friend-request-engine";
 import type { UserIdentity } from "@/components/settings/user-identity";
-import { AlertCircle, Check, Trash2, User, ChevronLeft, ChevronRight, Clapperboard, Clock, Forward, History, Languages, Loader2, MoreHorizontal, Phone, Video, X } from "lucide-react";
+import {
+    AlertCircle,
+    Check,
+    Trash2,
+    User,
+    ChevronLeft,
+    ChevronRight,
+    Clock,
+    Forward,
+    History,
+    Languages,
+    Loader2,
+    MoreHorizontal,
+    Phone,
+    Video,
+    X,
+} from "lucide-react";
 import { setDebugChatState } from "@/lib/debug-store";
 import { SessionCustomCSS } from "@/components/ui/session-custom-css";
 import { setChatActive } from "@/lib/music-action-queue";
@@ -109,9 +126,7 @@ import type { MemoryWriteRequest, ToolResult } from "@/lib/tool-executor";
 import { formatChatUiTime } from "@/lib/chat-time";
 import { parseActionTags } from "@/lib/action-parser";
 import { kvGet, kvSet, kvRemove } from "@/lib/kv-db";
-import {
-    setGenerationLock, clearGenerationLock, hasActiveGenerationLock,
-} from "@/lib/chat-generation-lock";
+import { setGenerationLock, clearGenerationLock, hasActiveGenerationLock } from "@/lib/chat-generation-lock";
 import type { RegexConfig } from "@/lib/settings-types";
 import { MacroEngine } from "@/lib/macro-engine";
 import {
@@ -121,9 +136,36 @@ import {
 } from "@/lib/generated-image-retry";
 import { scrollElementWithinContainer } from "@/lib/dom-scroll";
 import { ChatFallbackAvatar } from "./chat-fallback-avatar";
-import { abortableDelay, throwIfAborted } from "@/lib/abort-utils";
-import { GROUP_SELF_KEY, canGroupAdminAct, applyGroupAdminAction, buildGroupAdminNoticeText, getGroupMemberDisplayName, getGroupMuteRemainingMs, getGroupRole, isGroupMuted, formatMuteRemainingLabel, resolveGroupMemberKeyByName, type GroupAdminAction } from "@/lib/group-admin";
+import { abortableDelay } from "@/lib/abort-utils";
+import {
+    GROUP_SELF_KEY,
+    canGroupAdminAct,
+    applyGroupAdminAction,
+    buildGroupAdminNoticeText,
+    getGroupMemberDisplayName,
+    getGroupMuteRemainingMs,
+    getGroupRole,
+    isGroupMuted,
+    formatMuteRemainingLabel,
+    resolveGroupMemberKeyByName,
+    type GroupAdminAction,
+} from "@/lib/group-admin";
 import { extractTextToolDirectiveText } from "@/lib/text-tool-protocol";
+import {
+    GenerationRunGuard,
+    createGenerationRun,
+    isGenerationRunActive,
+    finishGenerationRun,
+    trackNativeToolCalls,
+    resolveNativeToolCall,
+    cancelGenerationRun,
+    throwIfGenerationStopped,
+    hasActiveRun,
+} from "./chat-generation-run";
+import { RichModalKind, ChatTextInputHandle, ChatTextInputBar } from "./chat-text-input-bar";
+import { RetryHintDialog, MemoryWriteRequestCard, SystemInstructionCard } from "./chat-notices";
+import { TRANSIENT_MESSAGE_PREFIX, isTransientMessage, selectStoredMessageWindow } from "./chat-message-window";
+import { isAbortError as isAbortLikeError } from "@/lib/abort-utils";
 
 // ── Call system message detection ──────────────────────────
 // Call messages are stored with user/assistant role for correct prompt alternation,
@@ -235,22 +277,6 @@ function isHiddenChatFlowMessage(msg: ChatMessage, displayContent?: string): boo
 const CHAT_BG_COMPLETE = "chat-bg-complete";
 const CHAT_THEATER_MODE_PREFIX = "chat-theater-mode:";
 
-type PendingNativeToolCall = {
-    id: string;
-    name: string;
-};
-
-type ActiveGenerationRun = {
-    runId: string;
-    controller: AbortController;
-    pendingNativeToolCalls: PendingNativeToolCall[];
-};
-
-type GenerationRunGuard = {
-    signal?: AbortSignal;
-    isActive?: () => boolean;
-};
-
 type AssistantMessageDraft = Omit<ChatMessage, "id" | "createdAt" | "status"> & { status?: ChatMessage["status"] };
 
 type ManagedGenerationOptions = {
@@ -260,76 +286,6 @@ type ManagedGenerationOptions = {
     /** 重 roll 附带的用户指示，仅注入本轮生成（不落库） */
     regenerationHint?: string;
 };
-
-const activeGenerationRuns = new Map<string, ActiveGenerationRun>();
-
-
-
-function createGenerationRun(sessionId: string): ActiveGenerationRun {
-    const existing = activeGenerationRuns.get(sessionId);
-    existing?.controller.abort();
-    const run: ActiveGenerationRun = {
-        runId: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        controller: new AbortController(),
-        pendingNativeToolCalls: [],
-    };
-    activeGenerationRuns.set(sessionId, run);
-    return run;
-}
-
-function isGenerationRunActive(sessionId: string, runId: string): boolean {
-    const run = activeGenerationRuns.get(sessionId);
-    return Boolean(run && run.runId === runId && !run.controller.signal.aborted);
-}
-
-function finishGenerationRun(sessionId: string, runId: string): boolean {
-    const run = activeGenerationRuns.get(sessionId);
-    if (!run || run.runId !== runId) return false;
-    activeGenerationRuns.delete(sessionId);
-    return true;
-}
-
-function trackNativeToolCalls(sessionId: string, runId: string, calls: PendingNativeToolCall[]): void {
-    const run = activeGenerationRuns.get(sessionId);
-    if (!run || run.runId !== runId) return;
-    const existingIds = new Set(run.pendingNativeToolCalls.map(call => call.id));
-    for (const call of calls) {
-        if (call.id && !existingIds.has(call.id)) {
-            run.pendingNativeToolCalls.push(call);
-            existingIds.add(call.id);
-        }
-    }
-}
-
-function resolveNativeToolCall(sessionId: string, runId: string, toolCallId: string): void {
-    const run = activeGenerationRuns.get(sessionId);
-    if (!run || run.runId !== runId) return;
-    run.pendingNativeToolCalls = run.pendingNativeToolCalls.filter(call => call.id !== toolCallId);
-}
-
-function cancelGenerationRun(sessionId: string): ActiveGenerationRun | null {
-    const run = activeGenerationRuns.get(sessionId);
-    if (!run) return null;
-    run.controller.abort();
-    activeGenerationRuns.delete(sessionId);
-    return run;
-}
-
-function isAbortLikeError(error: unknown): boolean {
-    if (!error) return false;
-    if (error instanceof DOMException && error.name === "AbortError") return true;
-    if (error instanceof Error) {
-        return error.name === "AbortError" || /aborted|abort/i.test(error.message);
-    }
-    return false;
-}
-
-function throwIfGenerationStopped(guard?: GenerationRunGuard): void {
-    throwIfAborted(guard?.signal);
-    if (guard?.isActive && !guard.isActive()) {
-        throw new DOMException("Aborted", "AbortError");
-    }
-}
 
 // ── Rich media reprocessing on mount ──────────────────────────
 
@@ -348,40 +304,6 @@ type ChatRoomProps = {
 };
 
 /** 重 roll 提示词弹窗：留空 = 原样重新生成；填了 = 指示作为本轮临时 system 指令注入。 */
-function RetryHintDialog({ onConfirm, onCancel }: { onConfirm: (hint: string) => void; onCancel: () => void }) {
-    const [text, setText] = useState("");
-    const submit = () => onConfirm(text.trim());
-    return (
-        <div className="modal-overlay" onClick={onCancel}>
-            <div onClick={e => e.stopPropagation()} className="modal-dialog">
-                <div className="ts-16 font-semibold text-center text-[var(--c-text)]">重新生成</div>
-                <label className="w-full flex flex-col gap-2">
-                    <span className="menu-label">告诉 AI 这次想怎么改（可留空）</span>
-                    <textarea
-                        value={text}
-                        onChange={e => setText(e.target.value)}
-                        onKeyDown={e => {
-                            if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                                e.preventDefault();
-                                submit();
-                            }
-                        }}
-                        autoFocus
-                        aria-label="重试提示词"
-                        placeholder="例如：语气再温柔一点 / 换个话题 / 让莲二先开口…"
-                        className="ui-input w-full min-h-[120px]"
-                        rows={4}
-                        style={{ resize: "vertical" }}
-                    />
-                </label>
-                <div className="flex gap-3 w-full">
-                    <button onClick={onCancel} className="ui-btn ui-btn-ghost ui-btn-bordered-ghost flex-1">取消</button>
-                    <button onClick={submit} className="ui-btn ui-btn-primary flex-1">重新生成</button>
-                </div>
-            </div>
-        </div>
-    );
-}
 
 type ContextMenuAnchor = {
     x: number;
@@ -402,395 +324,6 @@ type PendingMessageJump = {
     messageId: string;
     fallbackMessageId?: string;
 };
-
-const TRANSIENT_MESSAGE_PREFIX = "ui-transient-";
-type RichModalKind = "photo" | "text_photo" | "red_packet" | "transfer" | "location" | "voice_msg" | "system_instruction";
-type ChatTextInputHandle = {
-    appendText: (text: string, options?: { focus?: boolean }) => void;
-    clear: () => void;
-};
-
-function isTransientMessage(msg: Pick<ChatMessage, "id"> | string): boolean {
-    return (typeof msg === "string" ? msg : msg.id).startsWith(TRANSIENT_MESSAGE_PREFIX);
-}
-
-function MemoryWriteRequestCard({
-    msg,
-    onApprove,
-    onIgnore,
-}: {
-    msg: ChatMessage;
-    onApprove: (msg: ChatMessage) => void | Promise<void>;
-    onIgnore: (msg: ChatMessage) => void;
-}) {
-    const status = msg.mediaData?.memoryRequestStatus || "pending";
-    const content = msg.mediaData?.memoryContent || msg.content;
-    const reason = msg.mediaData?.memoryReason;
-    const importance = msg.mediaData?.memoryImportance;
-    const statusText = status === "approved" ? "已写入长期记忆" : status === "ignored" ? "已忽略本次写入" : "等待你确认";
-
-    return (
-        <div className="w-[280px] rounded-2xl border border-[var(--c-border)] bg-[var(--c-card)]/95 backdrop-blur px-4 py-3 flex flex-col gap-3 ui-bubble-shadow">
-            <div className="flex items-center justify-between gap-3">
-                <span className="menu-label">对方想记住这件事</span>
-                <span className="menu-desc !mt-0 shrink-0">{statusText}</span>
-            </div>
-            <div className="rounded-xl bg-[var(--c-input)]/70 px-3 py-2">
-                <p className="menu-desc !mt-0 leading-6 whitespace-pre-wrap">{content}</p>
-            </div>
-            {(reason || typeof importance === "number") && (
-                <div className="flex flex-col gap-1">
-                    {reason && <span className="menu-desc !mt-0">原因：{reason}</span>}
-                    {typeof importance === "number" && <span className="menu-desc !mt-0">重要性：{importance.toFixed(2)}</span>}
-                </div>
-            )}
-            {status === "pending" ? (
-                <div className="flex gap-2">
-                    <button onClick={() => void onApprove(msg)} className="ui-btn ui-btn-primary flex-1">确认写入</button>
-                    <button onClick={() => onIgnore(msg)} className="ui-btn ui-btn-outline flex-1">忽略</button>
-                </div>
-            ) : null}
-        </div>
-    );
-}
-
-function SystemInstructionCard({ content }: { content: string }) {
-    return (
-        <div className="safehouse-chat-notice inline-flex items-center justify-center px-3 py-1 rounded-full bg-slate-200/65 text-slate-500 text-[11.5px] leading-none whitespace-nowrap max-w-[92%] truncate">
-            {content}
-        </div>
-    );
-}
-
-const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
-    characterName: string;
-    characterId: string;
-    sessionId?: string;
-    stickerCharacterIds?: string[];
-    isGroup: boolean;
-    isSpectator: boolean;
-    muteUntilMs: number;
-    isGenerating: boolean;
-    theaterMode: boolean;
-    enterToSendEnabled: boolean;
-    quotingMessage: ChatMessage | null;
-    showEmojiPanel: boolean;
-    showStickerPanel: boolean;
-    showPlusMenu: boolean;
-    onClearQuote: () => void;
-    onClosePanels: () => void;
-    onToggleEmojiPanel: () => void;
-    onToggleStickerPanel: () => void;
-    onTogglePlusMenu: () => void;
-    onToggleTheaterMode: () => void;
-    onCloseTheaterMode: () => void;
-    onOpenRichModal: (modal: RichModalKind) => void;
-    onRerollLastReply?: () => void;
-    onSendText: (text: string, options?: { autoReply?: boolean }) => boolean;
-    onStopGeneration: () => void;
-    onTriggerAIResponse: () => void;
-	onSendSticker: (name: string, url?: string) => void;
-}>(function ChatTextInputBar({
-    characterName,
-    characterId,
-    sessionId,
-    stickerCharacterIds,
-    isGroup,
-    isSpectator,
-    muteUntilMs,
-    isGenerating,
-    theaterMode,
-    enterToSendEnabled,
-    quotingMessage,
-    showEmojiPanel,
-    showStickerPanel,
-    showPlusMenu,
-    onClearQuote,
-    onClosePanels,
-    onToggleEmojiPanel,
-    onToggleStickerPanel,
-    onTogglePlusMenu,
-    onToggleTheaterMode,
-    onCloseTheaterMode,
-    onOpenRichModal,
-    onRerollLastReply,
-    onSendText,
-    onStopGeneration,
-    onTriggerAIResponse,
-    onSendSticker,
-}, ref) {
-    const [inputText, setInputText] = useState("");
-    const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-    // 表情包搜索联想：ESC/失焦置 true 隐藏，输入变化重新开启
-    const [suggestClosed, setSuggestClosed] = useState(false);
-    // 围观群/被禁言：输入与富媒体入口全部锁定，只留线下切换和生成按钮
-    const [muteNowTick, setMuteNowTick] = useState(() => Date.now());
-    useEffect(() => {
-        if (!muteUntilMs || muteUntilMs <= Date.now()) return;
-        const timer = window.setInterval(() => setMuteNowTick(Date.now()), 30000);
-        return () => window.clearInterval(timer);
-    }, [muteUntilMs]);
-    const muteRemainingMs = muteUntilMs > muteNowTick ? muteUntilMs - muteNowTick : 0;
-    const inputLocked = isSpectator || muteRemainingMs > 0;
-
-    const resetTextareaHeight = () => {
-        if (textareaRef.current) textareaRef.current.style.height = "auto";
-    };
-
-    const appendText = useCallback((text: string, options?: { focus?: boolean }) => {
-        setInputText(prev => prev + text);
-        requestAnimationFrame(() => {
-            const ta = textareaRef.current;
-            if (!ta) return;
-            ta.style.height = "auto";
-            ta.style.height = Math.min(ta.scrollHeight, 120) + "px";
-            if (options?.focus !== false) ta.focus();
-        });
-    }, []);
-
-    useImperativeHandle(ref, () => ({
-        appendText,
-        clear: () => {
-            setInputText("");
-            resetTextareaHeight();
-        },
-    }), [appendText]);
-
-    const handleEnterSend = () => {
-        if (inputLocked || isGenerating) return;
-        const trimmed = inputText.trim();
-        if (!trimmed) return;
-        if (!onSendText(trimmed)) return;
-        setInputText("");
-        resetTextareaHeight();
-        onClosePanels();
-    };
-
-    const handlePlaneClick = () => {
-        if (inputLocked) return;
-        if (isGenerating) {
-            onStopGeneration();
-            return;
-        }
-        const trimmed = inputText.trim();
-        if (trimmed) {
-            if (!onSendText(trimmed, { autoReply: true })) return;
-            setInputText("");
-            resetTextareaHeight();
-            onClosePanels();
-            return;
-        }
-        onTriggerAIResponse();
-        onClosePanels();
-    };
-
-    const panelOpen = showEmojiPanel || showStickerPanel || showPlusMenu;
-    const suggestCharacterIds = useMemo(
-        () => (isGroup ? (stickerCharacterIds || []) : characterId ? [characterId] : []),
-        [isGroup, stickerCharacterIds, characterId],
-    );
-    const suggestEnabled = !inputLocked && !panelOpen && !suggestClosed && inputText.trim().length > 0;
-    const plusMenuItems = [
-        { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></svg>, label: "照片墙", onClick: () => onOpenRichModal("photo") },
-        { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><line x1="7" y1="8" x2="17" y2="8" /><line x1="7" y1="12" x2="14" y2="12" /><line x1="7" y1="16" x2="11" y2="16" /></svg>, label: "文字图片", onClick: () => onOpenRichModal("text_photo") },
-        { icon: <AlertCircle size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "提示", onClick: () => onOpenRichModal("system_instruction") },
-        ...(onRerollLastReply
-            ? [{
-                icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></svg>,
-                label: "重 Roll",
-                onClick: onRerollLastReply,
-            }]
-            : []),
-        { icon: <Clapperboard size={22} strokeWidth={1.5} color={theaterMode ? "var(--c-icon-active)" : "var(--c-text)"} />, label: "番外指令模式", active: theaterMode, onClick: onToggleTheaterMode },
-        { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="5" width="20" height="14" rx="2" /><line x1="2" y1="10" x2="22" y2="10" /></svg>, label: "红包", onClick: () => onOpenRichModal("red_packet") },
-        { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><text x="12" y="16" textAnchor="middle" fontSize="12" fill="var(--c-text)" stroke="none">¥</text></svg>, label: "转账", onClick: () => onOpenRichModal("transfer") },
-        { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>, label: "位置", onClick: () => onOpenRichModal("location") },
-        { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /><line x1="8" y1="22" x2="16" y2="22" /></svg>, label: "语音条", onClick: () => onOpenRichModal("voice_msg") },
-    ];
-
-    return (
-        <div className="chat-input-bar chat-room-main-pane flex flex-col" data-ui="input">
-            {!isGroup && <ChatConsoleDrawer characterId={characterId} sessionId={sessionId} />}
-            {theaterMode && (
-                <div className="chat-theater-mode-strip" role="status">
-                    <span className="chat-theater-mode-icon" aria-hidden="true">
-                        <Clapperboard size={16} strokeWidth={1.8} />
-                    </span>
-                    <span className="chat-theater-mode-title">番外指令模式</span>
-                    <button
-                        type="button"
-                        className="chat-theater-mode-close"
-                        onClick={onCloseTheaterMode}
-                        aria-label="关闭番外指令模式"
-                        title="关闭番外指令模式"
-                    >
-                        <X size={14} strokeWidth={2} />
-                    </button>
-                </div>
-            )}
-            {quotingMessage && (
-                <div className="chat-quote-bar">
-                    <div className="flex-1 ts-12 text-[var(--c-icon)] overflow-hidden text-ellipsis whitespace-nowrap">
-                        引用 {quotingMessage.role === "user" ? "你" : characterName}: {quotingMessage.content.slice(0, 40)}
-                    </div>
-                    <button onClick={onClearQuote} className="ui-bare-btn text-[var(--c-icon)] ts-16 leading-none p-[2px]">✕</button>
-                </div>
-            )}
-
-            {suggestEnabled && (
-                <StickerSearchSuggest
-                    query={inputText}
-                    characterIds={suggestCharacterIds}
-                    onSend={(name, url) => onSendSticker(name, url)}
-                    onClose={() => setSuggestClosed(true)}
-                />
-            )}
-            <div className="im-input-row">
-                <button
-                    type="button"
-                    onClick={onTogglePlusMenu}
-                    disabled={inputLocked}
-                    className="im-plus-btn im-glass-pill"
-                    style={inputLocked ? { opacity: 0.35 } : undefined}
-                    aria-label="更多功能"
-                    title="更多功能"
-                >
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-                        <line x1="12" y1="5" x2="12" y2="19" />
-                        <line x1="5" y1="12" x2="19" y2="12" />
-                    </svg>
-                </button>
-
-                <div className="im-input-pill im-glass-pill">
-                    <textarea
-                        ref={textareaRef}
-                        rows={1}
-                        value={inputText}
-                        onChange={e => {
-                            setInputText(e.target.value);
-                            setSuggestClosed(false);
-                            e.target.style.height = "auto";
-                            e.target.style.height = Math.min(e.target.scrollHeight, 120) + "px";
-                        }}
-                        onFocus={(e) => {
-                            if (panelOpen) {
-                                e.target.blur();
-                                onClosePanels();
-                                const target = e.target as HTMLTextAreaElement;
-                                requestAnimationFrame(() => requestAnimationFrame(() => target.focus()));
-                            }
-                            setSuggestClosed(false);
-                        }}
-                        onBlur={() => setSuggestClosed(true)}
-                        onKeyDown={e => {
-                            if (e.key === "Escape") {
-                                setSuggestClosed(true);
-                                return;
-                            }
-                            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                                e.preventDefault();
-                                handleEnterSend();
-                            }
-                        }}
-                        enterKeyHint="send"
-                        className="chat-input-textarea im-input-textarea"
-                        disabled={inputLocked}
-                        placeholder={inputLocked
-                            ? (isSpectator ? "围观中，你不在这个群里" : `禁言中，剩余${Math.ceil(muteRemainingMs / 60000)}分钟`)
-                            : (theaterMode ? "写下番外指令..." : "iMessage 信息")}
-                    />
-                    <div className="im-input-right-btns">
-                        <button
-                            type="button"
-                            onClick={() => onOpenRichModal("voice_msg")}
-                            disabled={inputLocked}
-                            className="im-inline-icon-btn"
-                            style={inputLocked ? { opacity: 0.35 } : undefined}
-                            aria-label="发送语音"
-                            title="发送语音消息"
-                        >
-                            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round">
-                                <line x1="4.5" y1="10" x2="4.5" y2="14" />
-                                <line x1="8.2" y1="7" x2="8.2" y2="17" />
-                                <line x1="12" y1="4" x2="12" y2="20" />
-                                <line x1="15.8" y1="7.5" x2="15.8" y2="16.5" />
-                                <line x1="19.5" y1="10.5" x2="19.5" y2="13.5" />
-                            </svg>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={onToggleStickerPanel}
-                            disabled={inputLocked}
-                            className="im-inline-icon-btn"
-                            style={inputLocked ? { opacity: 0.35 } : undefined}
-                            aria-label="表情包"
-                            title="表情包"
-                        >
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                                <circle cx="12" cy="12" r="9.5" />
-                                <path d="M8.5 14.2s1.3 1.8 3.5 1.8 3.5-1.8 3.5-1.8" />
-                                <line x1="9" y1="9.5" x2="9.01" y2="9.5" strokeWidth="2.2" />
-                                <line x1="15" y1="9.5" x2="15.01" y2="9.5" strokeWidth="2.2" />
-                            </svg>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={handlePlaneClick}
-                            disabled={inputLocked && !isGenerating}
-                            style={inputLocked && !isGenerating ? { opacity: 0.35 } : undefined}
-                            className={`im-send-plane-btn${isGenerating ? " is-stop" : ""}`}
-                            aria-label={isGenerating ? "停止本轮生成" : "发送并让对方回复"}
-                            title={isGenerating ? "停止本轮生成" : "发送并让对方回复（回车仅发消息可连发）"}
-                        >
-                            {isGenerating ? (
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                                    <rect x="6" y="6" width="12" height="12" rx="2.5" />
-                                </svg>
-                            ) : (
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <line x1="22" y1="2" x2="11" y2="13" />
-                                    <polygon points="22 2 15 22 11 13 2 9 22 2" />
-                                </svg>
-                            )}
-                        </button>
-                    </div>
-                </div>
-            </div>
-
-            {showPlusMenu && (
-                <div className="chat-plus-menu">
-                    {plusMenuItems.map((item, i) => (
-                        <div key={`${item.label}-${i}`} onClick={item.onClick} className="chat-plus-menu-item flex flex-col items-center gap-1.5 cursor-pointer" {...("active" in item && item.active ? { "data-active": "" } : {})}>
-                            <div className="chat-plus-icon-box">
-                                {item.icon}
-                            </div>
-                            <span className="ts-11 text-[var(--c-text)]">{item.label}</span>
-                        </div>
-                    ))}
-                </div>
-            )}
-
-            {showEmojiPanel && (
-                <EmojiPanel
-                    onSelect={(emoji) => appendText(emoji, { focus: false })}
-                    onEffectSend={(text) => {
-                        if (inputLocked || isGenerating) return;
-                        onSendText(text);
-                        onClosePanels();
-                    }}
-                />
-            )}
-
-            {showStickerPanel && (
-                <StickerPanel
-                    onSend={onSendSticker}
-                    characterId={characterId}
-                    characterIds={stickerCharacterIds}
-                />
-            )}
-        </div>
-    );
-}));
 
 export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [liveCSS, setLiveCSS] = useState(session.customCSS || "");
@@ -958,7 +491,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const INITIAL_LOAD = CHAT_INITIAL_VISIBLE_MESSAGE_COUNT;
     const LOAD_MORE_COUNT = CHAT_LOAD_MORE_MESSAGE_COUNT;
 
-
     const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
     const startPosRef = useRef<{ x: number, y: number } | null>(null);
     const longPressTriggeredRef = useRef(false);
@@ -977,39 +509,13 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         `${session.id}:${isMultiSelectMode}:${showEmojiPanel}:${showStickerPanel}:${showPlusMenu}:${theaterMode}:${!!quotingMessage}`,
     );
 
-    const selectStoredMessageWindow = useCallback((allMsgs: ChatMessage[]) => {
-        if (allMsgs.length <= INITIAL_LOAD) {
-            return { nextMessages: allMsgs, nextHasMore: false };
-        }
-
-        const visibleStoredMessages = visibleMessagesRef.current.filter(msg => !isTransientMessage(msg));
-        const currentVisibleCount = Math.max(visibleStoredMessages.length, INITIAL_LOAD);
-
-        if (!hasMoreRef.current && visibleStoredMessages.length >= allMsgs.length) {
-            return { nextMessages: allMsgs, nextHasMore: false };
-        }
-
-        const firstVisibleId = visibleStoredMessages[0]?.id;
-        const firstVisibleIndex = firstVisibleId
-            ? allMsgs.findIndex(msg => msg.id === firstVisibleId)
-            : -1;
-        const startIndex = firstVisibleIndex >= 0
-            ? firstVisibleIndex
-            : Math.max(0, allMsgs.length - currentVisibleCount);
-
-        return {
-            nextMessages: allMsgs.slice(startIndex),
-            nextHasMore: startIndex > 0,
-        };
-    }, []);
-
     const applyStoredMessageWindow = useCallback((allMsgs: ChatMessage[]) => {
-        const { nextMessages, nextHasMore } = selectStoredMessageWindow(allMsgs);
+        const { nextMessages, nextHasMore } = selectStoredMessageWindow(allMsgs, visibleMessagesRef.current, hasMoreRef.current, INITIAL_LOAD);
         visibleMessagesRef.current = nextMessages;
         hasMoreRef.current = nextHasMore;
         setHasMore(nextHasMore);
         setMessages(nextMessages);
-    }, [selectStoredMessageWindow]);
+    }, []);
 
     const syncMessagesFromStorage = useCallback(() => {
         applyStoredMessageWindow(loadChatMessages(session.id));
@@ -1159,7 +665,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         window.addEventListener(CHAT_BG_COMPLETE, handler);
         return () => window.removeEventListener(CHAT_BG_COMPLETE, handler);
     }, [session.id, syncMessagesFromStorage]);
-
 
     // Group chat: map of characterId → Character for quick lookup
     const groupCharMap = useMemo(() => {
@@ -2776,7 +2281,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         regenerationHint,
     }: ManagedGenerationOptions) => {
         if (isGeneratingRef.current) {
-            if (activeGenerationRuns.has(session.id)) return;
+            if (hasActiveRun(session.id)) return;
             // 上一轮被外部取消/顶替后收尾提前返回过，标记已是陈旧状态：复位后继续本次请求
             isGeneratingRef.current = false;
             setIsGenerating(false);
@@ -2847,7 +2352,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 if (!mountedRef.current) {
                     window.dispatchEvent(new CustomEvent(CHAT_BG_COMPLETE, { detail: { sessionId: session.id } }));
                 }
-            } else if (!activeGenerationRuns.has(session.id)) {
+            } else if (!hasActiveRun(session.id)) {
                 // 本轮被外部取消且没有新一轮接手：仍需复位，否则「生成中」标记永久卡死，
                 // 后续联动/追问的回复请求会被静默吞掉
                 isGeneratingRef.current = false;
@@ -2933,7 +2438,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
     const triggerAIResponse = async () => {
         if (isGeneratingRef.current) {
-            if (activeGenerationRuns.has(session.id)) return;
+            if (hasActiveRun(session.id)) return;
             // 上一轮被外部取消/顶替后收尾提前返回过，标记已是陈旧状态：复位后继续本次请求
             isGeneratingRef.current = false;
             setIsGenerating(false);
@@ -3208,7 +2713,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         setPendingGenerate(true);
                     }
                 }
-            } else if (!activeGenerationRuns.has(session.id)) {
+            } else if (!hasActiveRun(session.id)) {
                 // 本轮被外部取消且没有新一轮接手：仍需复位，否则「生成中」标记永久卡死，
                 // 后续联动/追问的回复请求会被静默吞掉
                 isGeneratingRef.current = false;
@@ -3254,7 +2759,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             // 拉黑/解除拉黑等系统事件触发的回复请求最后一条是 role:"system"，走不到那条兜底——
             // 若这里直接丢弃，角色就会对生成期间发生的拉黑事件浑然不知（旧回复照常送达，
             // 且不会再补一轮「知情反应」）。用 pendingReplyRequestRef 记一笔，本轮结束后强制补跑。
-            if (isGeneratingRef.current && activeGenerationRuns.has(session.id)) {
+            if (isGeneratingRef.current && hasActiveRun(session.id)) {
                 if (detail) detail.busy = true;
                 pendingReplyRequestRef.current = true;
                 return;
