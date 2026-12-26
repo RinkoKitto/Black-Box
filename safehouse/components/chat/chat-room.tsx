@@ -19,7 +19,6 @@ import {
     replaceResponseBatchWithParts,
     applyAssistantPartGuards,
     replaceGroupResponseRound,
-    isReadingDiscussMessage,
     isSystemInstructionMessage,
     createResponseBatchId,
     createResponseRoundId,
@@ -33,14 +32,7 @@ import { parseAIResponse, type ParsedMessagePart } from "@/lib/rich-message-pars
 import { isKnownStickerLabel } from "@/lib/sticker-data";
 import { translateReasoningText } from "@/lib/reasoning-translate";
 import { autoTranslateUnbilingualReplies } from "@/lib/chat-auto-translate";
-import {
-    MessageBubble,
-    MediaDetailModal,
-    prewarmStickerCache,
-    BilingualTextBlock,
-    isStandaloneHtmlPreviewContent,
-    normalizeTextBubbleContent,
-} from "./message-bubble";
+import { MessageBubble, MediaDetailModal, prewarmStickerCache, BilingualTextBlock, isStandaloneHtmlPreviewContent } from "./message-bubble";
 import { GeneratedImageErrorDialog } from "./generated-image-error-dialog";
 import {
     PhotoInputModal,
@@ -138,10 +130,8 @@ import {
     applyGroupAdminAction,
     buildGroupAdminNoticeText,
     getGroupMemberDisplayName,
-    getGroupMuteRemainingMs,
     getGroupRole,
     isGroupMuted,
-    formatMuteRemainingLabel,
     resolveGroupMemberKeyByName,
     type GroupAdminAction,
 } from "@/lib/group-admin";
@@ -162,49 +152,19 @@ import { RetryHintDialog, MemoryWriteRequestCard, SystemInstructionCard } from "
 import { isTransientMessage } from "./chat-message-window";
 import { isAbortError as isAbortLikeError } from "@/lib/abort-utils";
 import { useChatTimeline } from "./use-chat-timeline";
-
-// ── Call system message detection ──────────────────────────
-// Call messages are stored with user/assistant role for correct prompt alternation,
-// but should render as centered system notifications in the UI.
-const CALL_SYS_RE = /\[我(?:向.+)?(?:发起了|挂断了|拒绝了|取消了)(?:群?(?:语音|视频)通话)/;
-function messageText(content: unknown): string {
-    return typeof content === "string" ? content : "";
-}
-function isCallSysMsg(msg: ChatMessage): boolean {
-    return CALL_SYS_RE.test(messageText(msg.content));
-}
-/** Returns the effective UI role: call messages render as "system" regardless of stored role */
-const ACTION_MEDIA_TYPES = new Set(["poke", "accept_red_packet", "decline_red_packet", "accept_transfer", "decline_transfer", "accept_payment_request", "decline_payment_request", "group_admin_notice"]);
-// 拍一拍/群管理通知/通话留痕渲染成灰色系统小字，没有 💭 面板入口——
-// 状态栏/内心独白/状态值挂上去会被显示层吞掉，挂载时必须跳过它们
-function canCarryFoldedPanel(part: { content?: string; mediaType?: ChatMessage["mediaType"] }): boolean {
-    if (part.mediaType === "poke" || part.mediaType === "group_admin_notice") return false;
-    return !CALL_SYS_RE.test(part.content || "");
-}
-function uiRole(msg: ChatMessage): string {
-    if (msg.role === "system" || ACTION_MEDIA_TYPES.has(msg.mediaType || "")) return "system";
-    if (isCallSysMsg(msg)) return "system";
-    return msg.role;
-}
-
-const CHAT_VISUAL_MEDIA_TYPES = new Set([
-    "sticker",
-    "dice",
-    "red_packet",
-    "transfer",
-    "payment_request",
-    "gift",
-    "contact_card",
-    "image",
-    "location",
-    "music_share",
-    "xiaohongshu_note_share",
-    "app_card",
-    "audio",
-    "video",
-    "quote",
-    "media_file",
-]);
+import {
+    RenderChatMessage,
+    useChatProjection,
+    uiRole,
+    canCarryFoldedPanel,
+    getChatFlowVisibleContent,
+    isHiddenChatFlowMessage,
+    isChatVisualMedia,
+    reasoningPreviewLine,
+    shouldShowTimestamp,
+} from "./use-chat-projection";
+import { createPaymentActions } from "./chat-payment-actions";
+import { createChatDelivery } from "./chat-delivery";
 
 const CHAT_MEDIA_BUBBLE_TYPES = new Set([
     "sticker",
@@ -232,43 +192,6 @@ const STANDALONE_CARD_BUBBLE_STYLE = {
     overflow: "visible",
 } as const;
 
-function getChatFlowVisibleContent(msg: ChatMessage, displayContent?: string): string {
-    return normalizeTextBubbleContent(messageText(displayContent ?? msg.content));
-}
-
-function isChatVisualMedia(msg: ChatMessage): boolean {
-    return !!msg.mediaType && CHAT_VISUAL_MEDIA_TYPES.has(msg.mediaType);
-}
-/** 思维链触发条的单行摘要：取首个非空行并剥离 markdown 标记（**、`、# 等），避免星号原样显示 */
-function reasoningPreviewLine(text: string): string {
-    for (const rawLine of text.split("\n")) {
-        const line = rawLine
-            .replace(/```+/g, "")
-            .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-            .replace(/\*\*([^*]+)\*\*/g, "$1")
-            .replace(/__([^_]+)__/g, "$1")
-            .replace(/\*([^*]+)\*/g, "$1")
-            .replace(/`([^`]+)`/g, "$1")
-            .replace(/^\s*#{1,6}\s+/, "")
-            .replace(/^\s*>\s+/, "")
-            .replace(/^\s*[-*+]\s+/, "")
-            .replace(/[*`]+/g, "")
-            .trim();
-        if (line) return line;
-    }
-    return "思考过程";
-}
-
-function isHiddenChatFlowMessage(msg: ChatMessage, displayContent?: string): boolean {
-    if (msg.mediaType === "tool_result" || msg.mediaType === "tool_call") return true;
-    return !isChatVisualMedia(msg)
-        && !getChatFlowVisibleContent(msg, displayContent)
-        && uiRole(msg) !== "system"
-        && !msg.statusPanel
-        && !msg.innerMonologue
-        && !msg.reasoningText;
-}
-
 // ── Background generation tracking ──────────────────────────
 const CHAT_BG_COMPLETE = "chat-bg-complete";
 const CHAT_THEATER_MODE_PREFIX = "chat-theater-mode:";
@@ -285,13 +208,6 @@ type ManagedGenerationOptions = {
 
 // ── Rich media reprocessing on mount ──────────────────────────
 
-const TIME_GAP = 1 * 60 * 1000;
-
-function shouldShowTimestamp(currentMsg: string, prevMsg: string | null): boolean {
-    if (!prevMsg) return true; // First message always shows time
-    return new Date(currentMsg).getTime() - new Date(prevMsg).getTime() > TIME_GAP;
-}
-
 type ChatRoomProps = {
     session: ChatSession;
     onBack: () => void;
@@ -299,16 +215,9 @@ type ChatRoomProps = {
     onDeleted?: () => void;
 };
 
-/** 重 roll 提示词弹窗：留空 = 原样重新生成；填了 = 指示作为本轮临时 system 指令注入。 */
-
 type ContextMenuAnchor = {
     x: number;
     y: number;
-};
-
-type RenderChatMessage = ChatMessage & {
-    displayProjected?: boolean;
-    displaySourceId?: string;
 };
 
 export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
@@ -709,13 +618,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         return out;
     }, [activeRegexes, displayRegexMacroEngine, getRegexActiveTags]);
 
-    const getMessageDisplayContent = useCallback((message: RenderChatMessage): string => {
-        const content = messageText(message.content);
-        return message.displayProjected
-            ? content
-            : renderDisplayText(content, message.role === "user" ? 1 : 2, false);
-    }, [renderDisplayText]);
-
     const applyEditTextRegex = useCallback((
         text: string,
         placement: 1 | 2 | 5 | 6,
@@ -737,48 +639,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         return parts.filter(part => part.mediaType !== "sticker"
             || isKnownStickerLabel(part.mediaData?.label || "", characterIds));
     }, [session.discardInvalidStickers, session.isGroup, session.participantIds, session.contactId]);
-
-    const normalizeDisplayParts = useCallback((parts: ReturnType<typeof parseAIResponse>["parts"]) => {
-        const charN = character?.name || "对方";
-        const userN = userIdentity?.name || "你";
-        return parts.flatMap(part => {
-            if (
-                part.mediaType === "voice_call" ||
-                part.mediaType === "video_call" ||
-                part.mediaType === "accept_red_packet" ||
-                part.mediaType === "decline_red_packet" ||
-                part.mediaType === "accept_transfer" ||
-                part.mediaType === "decline_transfer" ||
-                part.mediaType === "accept_payment_request" ||
-                part.mediaType === "decline_payment_request"
-            ) {
-                return [];
-            }
-            if (part.mediaType === "music") {
-                const title = part.mediaData?.musicTitle || part.mediaData?.label;
-                return title ? [{ content: `[音乐:${title}]` }] : [];
-            }
-            if (part.mediaType === "group_admin_notice") {
-                const d = part.mediaData;
-                if (!d?.adminAction || !d.adminActorName) return [];
-                return [{
-                    content: buildGroupAdminNoticeText(d.adminAction, d.adminActorName, d.adminTargetName || "", d.adminMuteMinutes),
-                    mediaType: "group_admin_notice" as const,
-                    mediaData: d,
-                }];
-            }
-            if (part.mediaType === "poke") {
-                const pokeSender = (part.mediaData?.pokeSender === "我" ? charN : part.mediaData?.pokeSender) || charN;
-                const pokeTarget = part.mediaData?.pokeTarget || userN;
-                return [{
-                    content: `${pokeSender} 拍了拍 ${pokeTarget}`,
-                    mediaType: "poke" as const,
-                    mediaData: { pokeSender, pokeTarget },
-                }];
-            }
-            return [part];
-        }).filter(part => part.mediaType || part.content.trim());
-    }, [character?.name, userIdentity?.name]);
 
     useEffect(() => {
         const refreshRegexes = () => setRegexRevision(value => value + 1);
@@ -878,230 +738,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         return () => { setDebugChatState(null); };
     }, [session, messages]);
 
-    // Helper: handle AI accepting/declining user's red packet or transfer
-    const buildAssistantActionEditMeta = (rawResponseText: string) => ({
-        responseBatchId: createResponseBatchId(),
-        rawResponseText,
-    });
-
-    const handleAIMediaAction = (actionType: string, charN: string, userN: string) => {
-        // Find the target message in current messages (most recent matching user message with pending status)
-        const targetMediaType = actionType.includes("payment_request")
-            ? "payment_request"
-            : actionType.includes("red_packet") ? "red_packet" : "transfer";
-        const targetMsg = [...messages].reverse().find(
-            m => m.role === "user" && m.mediaType === targetMediaType && m.mediaData?.status === "pending"
-        );
-        if (!targetMsg) return;
-
-        let newStatus: "opened" | "received" | "declined" | "paid";
-        let sysText: string;
-        let rawResponseText: string;
-        if (actionType === "accept_red_packet") {
-            newStatus = "opened";
-            const amt = targetMsg.mediaData?.amount;
-            const amtStr = amt != null ? `，金额:${amt}元` : "";
-            sysText = `${charN}领取了${userN}的红包${amtStr}`;
-            rawResponseText = `[${charN}领取了${userN}的红包]`;
-        } else if (actionType === "decline_red_packet") {
-            newStatus = "declined";
-            sysText = `${charN}退回了${userN}的红包`;
-            rawResponseText = `[${charN}退回了${userN}的红包]`;
-        } else if (actionType === "accept_transfer") {
-            newStatus = "received";
-            sysText = `${charN}领取了${userN}的转账`;
-            rawResponseText = `[${charN}领取了${userN}的转账]`;
-        } else if (actionType === "accept_payment_request") {
-            newStatus = "paid";
-            sysText = `${charN}接受了${userN}的代付请求`;
-            rawResponseText = `[${charN}接受了${userN}的代付]`;
-        } else if (actionType === "decline_payment_request") {
-            newStatus = "declined";
-            sysText = `${charN}拒绝了${userN}的代付请求`;
-            rawResponseText = `[${charN}拒绝了${userN}的代付]`;
-        } else {
-            newStatus = "declined";
-            sysText = `${charN}拒收了${userN}的转账`;
-            rawResponseText = `[${charN}拒收了${userN}的转账]`;
-        }
-
-        const updatedMediaData = {
-            ...targetMsg.mediaData,
-            status: newStatus,
-            ...(targetMediaType === "payment_request" ? {
-                paymentResolvedAt: new Date().toISOString(),
-                paymentPayerId: session.contactId,
-                paymentPayerName: charN,
-            } : {}),
-        };
-        updateMessageMediaData(targetMsg.id, updatedMediaData);
-        updateMedia(targetMsg.id, updatedMediaData);
-        // Insert action notification (correct role + mediaType for prompt formatting)
-        const sysMsg = pushChatMessage({
-            sessionId: session.id,
-            role: "assistant",
-            content: sysText,
-            mediaType: actionType as ChatMessage["mediaType"],
-            ...buildAssistantActionEditMeta(rawResponseText),
-        });
-        appendMessages(sysMsg);
-    };
-
-    // ── 群聊红包/转账动作处理 ──
-    // 获取消息发送人显示名（user→用户名，assistant→角色名）
-    const getMsgSender = (m: ChatMessage) =>
-        m.role === "user" ? (userIdentity?.name || "你") : (m.senderName || "未知");
-
-    // 红包：按 ownerName 匹配发送人，领取/退回
-    // 拼手气红包：随机分配金额（二倍均值法）
-    const calcRedPacketShare = (totalAmount: number, claimedAmounts: Record<string, number>, totalRecipients: number): number => {
-        const claimedTotal = Object.values(claimedAmounts).reduce((s, v) => s + v, 0);
-        const remaining = totalAmount - claimedTotal;
-        const claimedCount = Object.keys(claimedAmounts).length;
-        const leftCount = totalRecipients - claimedCount;
-        if (leftCount <= 1) return Math.round(remaining * 100) / 100; // 最后一个人拿剩余
-        const avg = remaining / leftCount;
-        const max = avg * 2;
-        const share = Math.max(0.01, Math.random() * max);
-        return Math.round(Math.min(share, remaining - 0.01 * (leftCount - 1)) * 100) / 100;
-    };
-
-    const handleGroupRedPacketAction = (action: "accept" | "decline", claimerName: string, ownerName?: string) => {
-        // 从 localStorage 读最新数据，避免 processGroupParts 循环中多人领取时闭包过期
-        const freshMessages = loadChatMessages(session.id);
-        const targetMsg = [...freshMessages].reverse().find(m => {
-            if (m.mediaType !== "red_packet") return false;
-            if (m.mediaData?.status !== "pending" && m.mediaData?.status !== "opened") return false;
-            // 已被领完的跳过
-            if (m.mediaData?.status === "opened") {
-                const cnt = m.mediaData?.count || 1;
-                if ((m.mediaData?.claimedBy?.length || 0) >= cnt) return false;
-            }
-            if (!ownerName) return true;
-            return getMsgSender(m) === ownerName;
-        });
-        if (!targetMsg) return;
-        // 已领过的不能重复领
-        if (targetMsg.mediaData?.claimedBy?.includes(claimerName)) return;
-        const owner = ownerName || getMsgSender(targetMsg);
-        const ownerDisplay = owner === (userIdentity?.name) ? "你" : owner;
-        // 发红包的人自己不能领
-        if (claimerName === owner) return;
-        const totalRecipients = targetMsg.mediaData?.count || 1;
-        // 已领满则拒绝
-        if ((targetMsg.mediaData?.claimedBy?.length || 0) >= totalRecipients) return;
-        if (action === "accept") {
-            const prevAmounts = targetMsg.mediaData?.claimedAmounts || {};
-            const share = calcRedPacketShare(targetMsg.mediaData?.amount || 0, prevAmounts, totalRecipients);
-            const claimedBy = [...(targetMsg.mediaData?.claimedBy || []), claimerName];
-            const claimedAmounts = { ...prevAmounts, [claimerName]: share };
-            // 所有人都领完才标记 opened，否则保持 pending 让其他人继续领
-            const allClaimed = claimedBy.length >= totalRecipients;
-            const newStatus = allClaimed ? "opened" as const : "pending" as const;
-            const updatedData = { ...targetMsg.mediaData, status: newStatus, claimedBy, claimedAmounts };
-            updateMessageMediaData(targetMsg.id, updatedData);
-            updateMedia(targetMsg.id, updatedData);
-            const sysMsg = pushChatMessage({
-                sessionId: session.id,
-                role: "assistant",
-                content: `${claimerName}领取了${ownerDisplay}的红包，金额:${share}元`,
-                mediaType: "accept_red_packet",
-                mediaData: { claimer: claimerName, owner: ownerDisplay },
-                senderName: claimerName,
-                ...buildAssistantActionEditMeta(`[${claimerName}领取了${ownerDisplay}的红包]`),
-            });
-            appendMessages(sysMsg);
-        } else {
-            const sysMsg = pushChatMessage({
-                sessionId: session.id,
-                role: "assistant",
-                content: `${claimerName}退回了${ownerDisplay}的红包`,
-                mediaType: "decline_red_packet",
-                mediaData: { claimer: claimerName, owner: ownerDisplay },
-                senderName: claimerName,
-                ...buildAssistantActionEditMeta(`[${claimerName}退回了${ownerDisplay}的红包]`),
-            });
-            appendMessages(sysMsg);
-        }
-    };
-
-    // 转账：按 ownerName 匹配发送人，且验证 claimerName === recipientName
-    const handleGroupTransferAction = (action: "accept" | "decline", claimerName: string, ownerName?: string) => {
-        const freshMessages = loadChatMessages(session.id);
-        const targetMsg = [...freshMessages].reverse().find(m => {
-            if (m.mediaType !== "transfer" || m.mediaData?.status !== "pending") return false;
-            if (!ownerName) return true;
-            const sender = m.mediaData?.senderName || getMsgSender(m);
-            return sender === ownerName;
-        });
-        if (!targetMsg) return;
-        // 验证：只有收款人才能接受/拒收
-        const recipient = targetMsg.mediaData?.recipientName;
-        if (recipient && recipient !== claimerName) return; // 非收款人，操作无效
-        const owner = ownerName || targetMsg.mediaData?.senderName || getMsgSender(targetMsg);
-        const ownerDisplay = owner === (userIdentity?.name) ? "你" : owner;
-        const newStatus = action === "accept" ? "received" as const : "declined" as const;
-        const updatedData = { ...targetMsg.mediaData, status: newStatus };
-        updateMessageMediaData(targetMsg.id, updatedData);
-        updateMedia(targetMsg.id, updatedData);
-        const isAccept = action === "accept";
-        const sysText = isAccept
-            ? `${claimerName}领取了${ownerDisplay}的转账`
-            : `${claimerName}退回了${ownerDisplay}的转账`;
-        const sysMsg = pushChatMessage({
-            sessionId: session.id,
-            role: "assistant",
-            content: sysText,
-            mediaType: isAccept ? "accept_transfer" : "decline_transfer",
-            mediaData: { claimer: claimerName, owner: ownerDisplay },
-            senderName: claimerName,
-            ...buildAssistantActionEditMeta(
-                isAccept
-                    ? `[${claimerName}领取了${ownerDisplay}的转账]`
-                    : `[${claimerName}退回了${ownerDisplay}的转账]`
-            ),
-        });
-        appendMessages(sysMsg);
-    };
-
-    const handleGroupPaymentRequestAction = (action: "accept" | "decline", claimerName: string, ownerName?: string) => {
-        const freshMessages = loadChatMessages(session.id);
-        const targetMsg = [...freshMessages].reverse().find(m => {
-            if (m.mediaType !== "payment_request" || m.mediaData?.status !== "pending") return false;
-            if (!ownerName) return true;
-            const sender = m.mediaData?.paymentRequesterName || m.mediaData?.senderName || getMsgSender(m);
-            return sender === ownerName;
-        });
-        if (!targetMsg) return;
-        const owner = ownerName || targetMsg.mediaData?.paymentRequesterName || targetMsg.mediaData?.senderName || getMsgSender(targetMsg);
-        const ownerDisplay = owner === (userIdentity?.name) ? "你" : owner;
-        const isAccept = action === "accept";
-        const updatedData = {
-            ...targetMsg.mediaData,
-            status: isAccept ? "paid" as const : "declined" as const,
-            paymentResolvedAt: new Date().toISOString(),
-            paymentPayerName: claimerName,
-        };
-        updateMessageMediaData(targetMsg.id, updatedData);
-        updateMedia(targetMsg.id, updatedData);
-        const sysText = isAccept
-            ? `${claimerName}接受了${ownerDisplay}的代付请求`
-            : `${claimerName}拒绝了${ownerDisplay}的代付请求`;
-        const sysMsg = pushChatMessage({
-            sessionId: session.id,
-            role: "assistant",
-            content: sysText,
-            mediaType: isAccept ? "accept_payment_request" : "decline_payment_request",
-            mediaData: { claimer: claimerName, owner: ownerDisplay },
-            senderName: claimerName,
-            ...buildAssistantActionEditMeta(
-                isAccept
-                    ? `[${claimerName}接受了${ownerDisplay}的代付]`
-                    : `[${claimerName}拒绝了${ownerDisplay}的代付]`
-            ),
-        });
-        appendMessages(sysMsg);
-    };
+    const {
+        handleAIMediaAction, handleGroupRedPacketAction,
+        handleGroupTransferAction, handleGroupPaymentRequestAction,
+    } = createPaymentActions({ session, messages, userIdentity, appendMessages, updateMedia });
 
     // Group admin action from AI output: validate permission + apply.
     // Returns display fields, or null when the tag must be silently dropped.
@@ -2038,69 +1678,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         await runManagedGeneration({ history: latestMessages });
     };
 
-    // ── Rich media send helpers ──
-    const sendRichMessage = (mediaType: ChatMessage["mediaType"], mediaData: ChatMessage["mediaData"], content: string = "", mediaUrl?: string): boolean => {
-        if (!ensureGroupSpeakPermission()) return false;
-        if (isGenerating) {
-            showChatToast("请先等待对方回复");
-            return false;
-        }
-        cancelFollowUp(session.id);
-
-        if (mediaType === "poke") {
-            const pokeSender = userIdentity?.name || "你";
-            const pokeTarget = mediaData?.pokeTarget || character?.name || "对方";
-            const sysMsg = pushChatMessage({
-                sessionId: session.id,
-                role: "user",
-                content: `${pokeSender} 拍了拍 ${pokeTarget}`,
-                mediaType: "poke",
-                mediaData: { pokeSender, pokeTarget },
-            });
-            appendMessages(sysMsg);
-            setPendingGenerate(true);
-            return true;
-        }
-
-        const newMsg = pushChatMessage({
-            sessionId: session.id,
-            role: "user",
-            content,
-            mediaType,
-            mediaData,
-            ...(mediaUrl ? { mediaUrl } : {}),
-        });
-        appendMessages(newMsg);
-        // 内联 dataURL 不常驻落库：外置媒体仓回写引用（异步，不阻塞发送）
-        if (mediaUrl?.startsWith("data:") || mediaData?.stickerUrl?.startsWith("data:")) {
-            void import("@/lib/chat-storage").then(m => m.externalizeChatMessageMedia(newMsg.id));
-        }
-        setPendingGenerate(true);
-        return true;
-    };
-
-    const sendSystemInstruction = (content: string): boolean => {
-        if (isGenerating) {
-            showChatToast("请先等待对方回复");
-            return false;
-        }
-        const trimmed = content.trim();
-        if (!trimmed) return false;
-
-        cancelFollowUp(session.id);
-        setQuotingMessage(null);
-
-        const newMsg = pushChatMessage({
-            sessionId: session.id,
-            role: "system",
-            content: trimmed,
-            mediaType: "system_instruction",
-        });
-        appendMessages(newMsg);
-        setPendingGenerate(true);
-        return true;
-    };
-
     const triggerAIResponse = async () => {
         if (isGeneratingRef.current) {
             if (hasActiveRun(session.id)) return;
@@ -2436,54 +2013,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         return () => window.removeEventListener(CHAT_REQUEST_REPLY_EVENT, handleCustomAppReplyRequest);
     }, [session.contactId, session.id, session.isGroup, syncMessagesFromStorage, triggerAIResponse]);
 
-    // 围观群/被禁言时用户不能发言
-    const ensureGroupSpeakPermission = (): boolean => {
-        if (!session.isGroup) return true;
-        if (session.isSpectator) {
-            showChatToast("围观群不能发言，只能点生成");
-            return false;
-        }
-        const muteMs = getGroupMuteRemainingMs(session, GROUP_SELF_KEY);
-        if (muteMs > 0) {
-            showChatToast(`你已被禁言，剩余${formatMuteRemainingLabel(muteMs)}`);
-            return false;
-        }
-        return true;
-    };
-
-    const handleSendText = (text: string, options?: { autoReply?: boolean }): boolean => {
-        if (!ensureGroupSpeakPermission()) return false;
-        if (isGenerating) {
-            showChatToast("请先等待对方回复");
-            return false;
-        }
-        const trimmed = text.trim();
-        if (!trimmed) return false;
-
-        // Cancel any pending follow-up for this session
-        cancelFollowUp(session.id);
-
-        // If quoting a message, send as quote type
-        const isQuoting = !!quotingMessage;
-        const quoteData = quotingMessage ? {
-            quoteMessageId: quotingMessage.id,
-            quotePreview: quotingMessage.content.slice(0, 50),
-            quoteRole: quotingMessage.role,
-        } : undefined;
-        setQuotingMessage(null);
-
-        const newMsg = pushChatMessage({
-            sessionId: session.id,
-            role: "user",
-            content: trimmed,
-            mediaType: isQuoting ? "quote" : undefined,
-            mediaData: isQuoting ? quoteData : undefined,
-        });
-        appendMessages(newMsg);
-        setPendingGenerate(true);
-        if (options?.autoReply) void triggerAIResponse();
-        return true;
-    };
+    const { handleSendText, sendRichMessage, sendSystemInstruction } = createChatDelivery({
+        session, character, userIdentity, isGenerating, quotingMessage, setQuotingMessage,
+        setPendingGenerate, appendMessages, showChatToast, triggerAIResponse,
+    });
 
     const handleMeetingInviteAction = async (invite: ChatMessage, action: "accept" | "decline") => {
         if (invite.mediaData?.meetingInviteStatus && invite.mediaData.meetingInviteStatus !== "pending") return;
@@ -3212,245 +2745,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         return wrapperRef.current ? createPortal(menu, wrapperRef.current) : menu;
     };
 
-    // ── Voice call message grouping ──────────────────
-    // Deduplicate messages (staggered timeouts + concurrent reloads can cause duplicates)
-    const dedupedMessages = useMemo(() => {
-        const seen = new Set<string>();
-        return displayMessages.filter(m => {
-            if (isReadingDiscussMessage(m)) return false;
-            if (seen.has(m.id)) return false;
-            seen.add(m.id);
-            return true;
-        });
-    }, [displayMessages]);
-
-    // 批次解析缓存见下方 projectedMessages；正则/解析参数变化时整体失效。
-    const batchProjectionCacheRef = useRef<Map<string, { parsed: ReturnType<typeof parseAIResponse>; parts: ReturnType<typeof normalizeDisplayParts> } | null>>(new Map());
-    // 投影行缓存：批次成员引用没变就整组复用投影出的消息对象——否则每次 memo 重跑
-    // 都产生新对象引用，下游 MessageBubble 的 memo 全部被击穿。成员对象本身是
-    // 不可变更新的（编辑/语音状态都会换新对象），逐引用比较即可保证正确。
-    const projectedRowsCacheRef = useRef<Map<string, { members: ChatMessage[]; rows: RenderChatMessage[] }>>(new Map());
-    // 同 displayTextCache：memo 在 useEffect 之前执行，依赖身份变了要当场失效缓存。
-    const batchProjectionCacheForRef = useRef<{ rd: typeof renderDisplayText; np: typeof normalizeDisplayParts } | null>(null);
-    useEffect(() => {
-        batchProjectionCacheRef.current.clear();
-        projectedRowsCacheRef.current.clear();
-    }, [renderDisplayText, normalizeDisplayParts]);
-
-    const projectedMessages = useMemo<RenderChatMessage[]>(() => {
-        const cacheFor = batchProjectionCacheForRef.current;
-        if (!cacheFor || cacheFor.rd !== renderDisplayText || cacheFor.np !== normalizeDisplayParts) {
-            batchProjectionCacheRef.current.clear();
-            projectedRowsCacheRef.current.clear();
-            batchProjectionCacheForRef.current = { rd: renderDisplayText, np: normalizeDisplayParts };
-        }
-        const batches = new Map<string, ChatMessage[]>();
-        for (const msg of dedupedMessages) {
-            if (msg.role !== "assistant" || !msg.responseBatchId || !msg.rawResponseText?.trim()) continue;
-            const key = `${msg.responseRoundId || ""}\x1f${msg.responseBatchId}\x1f${msg.rawResponseText}`;
-            const batch = batches.get(key) || [];
-            batch.push(msg);
-            batches.set(key, batch);
-        }
-
-        const projected: RenderChatMessage[] = [];
-        const consumedBatchKeys = new Set<string>();
-        for (const msg of dedupedMessages) {
-            const batchKey = msg.role === "assistant" && msg.responseBatchId && msg.rawResponseText?.trim()
-                ? `${msg.responseRoundId || ""}\x1f${msg.responseBatchId}\x1f${msg.rawResponseText}`
-                : "";
-            if (!batchKey) {
-                projected.push(msg);
-                continue;
-            }
-            if (consumedBatchKeys.has(batchKey)) continue;
-            consumedBatchKeys.add(batchKey);
-
-            const batch = batches.get(batchKey) || [msg];
-            const raw = batch[0]?.rawResponseText?.trim();
-            if (!raw) {
-                projected.push(...batch);
-                continue;
-            }
-            // 整组投影行复用：成员引用全等 → 直接吐出上次投影的消息对象，
-            // 下游 MessageBubble memo 才不会被新引用击穿。
-            const cachedRows = projectedRowsCacheRef.current.get(batchKey);
-            if (cachedRows
-                && cachedRows.members.length === batch.length
-                && cachedRows.members.every((m, i) => m === batch[i])) {
-                projected.push(...cachedRows.rows);
-                continue;
-            }
-            // 批次解析缓存：新增一条消息会整体重跑这个 memo；raw→displayRaw→parseAIResponse
-            // →normalizeDisplayParts 是全量正则+结构解析，对同一 batchKey 完全重复。缓存解析
-            // 结果（不缓存投影出的消息对象，保证 mediaData 等存储侧字段始终取最新）。
-            let batchParsed = batchProjectionCacheRef.current.get(batchKey);
-            if (batchParsed === undefined) {
-                const displayRaw = renderDisplayText(raw, 2, false);
-                batchParsed = displayRaw === raw
-                    ? null
-                    : (() => {
-                        const parsed = parseAIResponse(displayRaw, []);
-                        return { parsed, parts: normalizeDisplayParts(parsed.parts) };
-                    })();
-                if (batchProjectionCacheRef.current.size > 500) batchProjectionCacheRef.current.clear();
-                batchProjectionCacheRef.current.set(batchKey, batchParsed);
-            }
-            if (!batchParsed) {
-                projected.push(...batch);
-                continue;
-            }
-            const { parsed, parts } = batchParsed;
-            const batchRows: RenderChatMessage[] = [];
-            // 面板投影到第一条能显示它的消息上（拍一拍/通话留痕是系统小字，没有面板入口）
-            const displayMetaIdx = parts.findIndex(canCarryFoldedPanel);
-            const storedMeta = batch.find(m => m.statusPanel || m.innerMonologue || m.reasoningText || (m.stateValues && m.stateValues.length > 0));
-            let metaProjected = false;
-            parts.forEach((part, index) => {
-                const base = batch[Math.min(index, batch.length - 1)] || batch[0];
-                if (!base) return;
-                const sourceId = base.id;
-                const id = index < batch.length ? sourceId : `${batch[0].id}__display_${index}`;
-                const isMetaSlot = index === displayMetaIdx;
-                const statusPanelHere = isMetaSlot ? (parsed.statusPanel || storedMeta?.statusPanel) : undefined;
-                // 面板从 storedMeta 挪到了别的槽位，戳要跟着面板走：光靠 ...base 展开会取到
-                // 槽位那条消息的戳（多半是空的），投影后状态栏就退回原生渲染了。
-                const statusRegionModeHere = isMetaSlot && statusPanelHere
-                    ? (storedMeta?.statusRegionMode ?? base.statusRegionMode)
-                    : undefined;
-                const innerMonologueHere = isMetaSlot ? (parsed.innerMonologue || storedMeta?.innerMonologue) : undefined;
-                const reasoningTextHere = isMetaSlot ? storedMeta?.reasoningText : undefined;
-                const stateValuesHere = isMetaSlot ? storedMeta?.stateValues : undefined;
-                const freshStateValuesHere = isMetaSlot ? storedMeta?.freshStateValues : undefined;
-                if (isMetaSlot && (statusPanelHere || innerMonologueHere || reasoningTextHere || (stateValuesHere && stateValuesHere.length > 0))) {
-                    metaProjected = true;
-                }
-                // 语音条的 mediaData 里存着播放必需的状态（synthesizedFromText/voiceDuration），
-                // 直接用重解析结果整体替换会把它们丢掉，导致气泡永远判定"待重合成"而点不响。
-                // 双方都是语音条时按存储值打底、重解析字段覆盖。
-                const mediaData = part.mediaType === "audio" && base.mediaType === "audio" && base.mediaData
-                    ? { ...base.mediaData, ...part.mediaData }
-                    : part.mediaData;
-                // 手动译文挂在存储消息的 mediaData 上，重解析的 part.mediaData 没有它——按槽位带回。
-                // index >= batch.length 的行共享最后一个 base，不能带回，否则同一译文会显示到多个气泡
-                const mediaDataWithTranslation = index < batch.length && !mediaData?.manualTranslation && base.mediaData?.manualTranslation
-                    ? { ...(mediaData ?? {}), manualTranslation: base.mediaData.manualTranslation }
-                    : mediaData;
-                batchRows.push({
-                    ...base,
-                    id,
-                    content: part.content,
-                    mediaType: part.mediaType,
-                    mediaData: mediaDataWithTranslation,
-                    statusPanel: statusPanelHere,
-                    statusRegionMode: statusRegionModeHere,
-                    innerMonologue: innerMonologueHere,
-                    reasoningText: reasoningTextHere,
-                    stateValues: stateValuesHere,
-                    freshStateValues: freshStateValuesHere,
-                    displayProjected: true,
-                    displaySourceId: sourceId,
-                });
-            });
-            // 投影后没有任何消息驮面板（比如整段只剩拍一拍/通话留痕）→ 补一条空投影消息
-            if (!metaProjected && storedMeta) {
-                batchRows.push({
-                    ...storedMeta,
-                    id: `${batch[0].id}__display_meta`,
-                    content: "",
-                    mediaType: undefined,
-                    mediaData: undefined,
-                    displayProjected: true,
-                    displaySourceId: storedMeta.id,
-                });
-            }
-            projected.push(...batchRows);
-            if (projectedRowsCacheRef.current.size > 500) projectedRowsCacheRef.current.clear();
-            projectedRowsCacheRef.current.set(batchKey, { members: batch.slice(), rows: batchRows });
-        }
-        return projected;
-    }, [dedupedMessages, normalizeDisplayParts, renderDisplayText]);
-
-    // Build a map: startMsgId → { startIdx, endIdx, duration }
-    // and a set of all message indices that belong to a voice call group
-    const voiceCallGroups = useMemo(() => {
-        const groups: { startId: string; startIdx: number; endIdx: number; duration: string; callType: "voice" | "video" }[] = [];
-        const memberSet = new Set<number>();
-
-        let i = 0;
-        while (i < projectedMessages.length) {
-            const msg = projectedMessages[i];
-            if (uiRole(msg) !== "system") { i++; continue; }
-            // Detect call START precisely: "发起了语音通话" / "发起了视频通话"
-            const content = messageText(msg.content);
-            const isVoiceStart = content.includes("发起了语音通话");
-            const isVideoStart = content.includes("发起了视频通话");
-            if (isVoiceStart || isVideoStart) {
-                const callType = isVideoStart ? "video" : "voice";
-                const kw = isVideoStart ? "视频通话" : "语音通话";
-                let endIdx = -1;
-                let duration = "";
-                for (let j = i + 1; j < projectedMessages.length; j++) {
-                    if (uiRole(projectedMessages[j]) !== "system") continue;
-                    const c = messageText(projectedMessages[j].content);
-                    // Another call start → separate call, stop
-                    if (c.includes("发起了语音通话") || c.includes("发起了视频通话")) break;
-                    // Call end: 挂断/拒绝/取消（兼容"群语音通话"/"群视频通话"）
-                    if (c.includes(`挂断了${kw}`) || c.includes(`挂断了群${kw}`) || c.includes(`拒绝了${kw}`) || c.includes(`拒绝了群${kw}`) || c.includes(`取消了${kw}`) || c.includes(`取消了群${kw}`)) {
-                        endIdx = j;
-                        const match = c.match(/时长\s*(\d+:\d+)/);
-                        duration = match ? match[1] : "";
-                        break;
-                    }
-                }
-                if (endIdx > i) {
-                    groups.push({ startId: msg.id, startIdx: i, endIdx, duration, callType });
-                    for (let k = i; k <= endIdx; k++) memberSet.add(k);
-                    i = endIdx + 1;
-                    continue;
-                }
-            }
-            i++;
-        }
-        return { groups, memberSet };
-    }, [projectedMessages]);
-
-    const getSelectableStoredMessageId = useCallback((msg: RenderChatMessage): string | null => {
-        const id = msg.displaySourceId || msg.id;
-        if (!id || id.startsWith("vc-") || isTransientMessage(id)) return null;
-        return id;
-    }, []);
-
-    // 每行需要"上一条可见消息"来判定时间戳/连续气泡。原来在 JSX map 里逐行倒扫，
-    // 近似 O(n²)；这里一次性正向扫出数组。
-    const prevVisibleByIndex = useMemo<(RenderChatMessage | null)[]>(() => {
-        const arr: (RenderChatMessage | null)[] = new Array(projectedMessages.length).fill(null);
-        let prev: RenderChatMessage | null = null;
-        for (let i = 0; i < projectedMessages.length; i++) {
-            arr[i] = prev;
-            const candidate = projectedMessages[i];
-            if (voiceCallGroups.memberSet.has(i)) continue;
-            const candidateDisplayContent = getMessageDisplayContent(candidate);
-            if (isHiddenChatFlowMessage(candidate, candidateDisplayContent)) continue;
-            prev = candidate;
-        }
-        return arr;
-    }, [projectedMessages, voiceCallGroups, getMessageDisplayContent]);
-
-    const visibleSelectableMessageIds = useMemo(() => {
-        const ids: string[] = [];
-        const seen = new Set<string>();
-        projectedMessages.forEach((msg, idx) => {
-            if (voiceCallGroups.memberSet.has(idx)) return;
-            const storedId = getSelectableStoredMessageId(msg);
-            if (!storedId || seen.has(storedId)) return;
-            const displayContent = getMessageDisplayContent(msg);
-            if (isHiddenChatFlowMessage(msg, displayContent)) return;
-            seen.add(storedId);
-            ids.push(storedId);
-        });
-        return ids;
-    }, [getMessageDisplayContent, getSelectableStoredMessageId, projectedMessages, voiceCallGroups.memberSet]);
+    const {
+        projectedMessages, voiceCallGroups, prevVisibleByIndex,
+        getMessageDisplayContent, getSelectableStoredMessageId, visibleSelectableMessageIds,
+    } = useChatProjection(displayMessages, renderDisplayText, character, userIdentity);
 
     const multiDeleteTargetIds = useMemo(() => {
         if (selectedMessageIds.size === 0) return [];

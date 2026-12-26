@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ChatMessage } from "@/lib/chat-storage";
 
+/** 重 roll 提示词弹窗：留空 = 原样重新生成；填了 = 指示作为本轮临时 system 指令注入。 */
 export function RetryHintDialog({ onConfirm, onCancel }: { onConfirm: (hint: string) => void; onCancel: () => void }) {
     const [text, setText] = useState("");
     const submit = () => onConfirm(text.trim());
