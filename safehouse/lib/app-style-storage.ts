@@ -9,7 +9,8 @@ export type AppStyleId =
   | "health"
   | "worldbook"
   | "characters"
-  | "music";
+  | "music"
+  | "couple_space";
 
 export type AppStylePreset = {
   id: string;
@@ -148,6 +149,14 @@ export const APP_STYLE_META: Record<
     selectors: [
       { code: '[data-app-style="music"]', desc: "音乐页整体容器" },
       { code: "button", desc: "歌单与播放控制按钮" },
+    ],
+  },
+  couple_space: {
+    title: "情侣空间美化",
+    scope: '[data-app-style="couple_space"]',
+    selectors: [
+      { code: '[data-app-style="couple_space"]', desc: "情侣空间整体容器" },
+      { code: "button", desc: "入口卡片与交互按钮" },
     ],
   },
 };

@@ -743,6 +743,64 @@ test("createNpcFromContactCard creates bound NPC under recommender and reuses ex
   assert.equal(chars.length, 2);
 });
 
+test("couple-space computes live task counts, builds prompt summary, and unlocks achievements cleanly", async () => {
+  const storeMap = new Map();
+  const events = [];
+  const today = new Date();
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const nowIso = today.toISOString();
+
+  const cs = await loadTsModule("features/couple-space/storage.ts", {
+    "@/lib/kv-db": {
+      kvGet: (k) => storeMap.get(k) ?? null,
+      kvSet: (k, v) => storeMap.set(k, v),
+    },
+    "@/lib/core/event-bus": {
+      emitAppEvent: (name, detail) => events.push({ name, detail }),
+    },
+    "@/lib/character-storage": {
+      loadCharacters: () => [{ id: "char_keith", name: "Keith", persona: "冷静会计" }],
+    },
+    "@/lib/chat-storage": {
+      loadChatSessions: () => [{ id: "s_k", isGroup: false, contactId: "char_keith" }],
+      loadChatMessages: () => [
+        { id: "m1", role: "user", content: "早安！", createdAt: nowIso },
+        { id: "m2", role: "assistant", content: "晚安", createdAt: nowIso },
+        { id: "m3", role: "user", content: "", mediaType: "image", createdAt: nowIso },
+      ],
+    },
+    "@/lib/settings-storage": {
+      loadApiConfigs: () => [],
+      loadBindingConfig: () => ({}),
+      resolveBinding: () => ({}),
+    },
+    "@/lib/chat-engine": { sendLLMRequest: async () => "" },
+    "@/features/phone-call/call-history-store": {
+      loadCallHistory: () => [{ id: "c1", mode: "video", endedBy: "user", createdAt: nowIso }],
+    },
+  });
+
+  cs.addAnniversaryItem("char_keith", { title: "初次相遇", date: todayStr, repeatYearly: true });
+  cs.unlockStoryAchievement("char_keith", "深夜长谈", "聊到凌晨三点");
+  const rec = cs.loadCoupleSpace("char_keith");
+  assert.equal(rec.anniversaries.length, 1);
+  assert.equal(rec.storyAchievements.length, 1);
+  assert.equal(events.filter((e) => e.name === "safehouse-achievement-unlocked").length, 1);
+
+  const live = cs.computeLiveFixedTaskCounts("char_keith", rec);
+  assert.equal(live.chat_20, 3);
+  assert.equal(live.morning, 1);
+  assert.equal(live.goodnight, 1);
+  assert.equal(live.photo, 1);
+  assert.equal(live.video_week, 1);
+  assert.equal(live.call_3_week, 1);
+  assert.equal(live.story_3, 1);
+
+  const summary = cs.buildCoupleSpacePromptSummary("char_keith");
+  assert.match(summary, /初次相遇/);
+  assert.match(summary, /今天就是特殊日子/);
+});
+
 test("phone emoji confirms only one saved delivery from an explicit current request", async () => {
   const {resolveCallChatReply: reply} = await loadTsModule("features/phone-call/call-chat.ts");
   const sent = [];
