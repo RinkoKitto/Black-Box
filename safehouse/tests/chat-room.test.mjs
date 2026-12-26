@@ -55,6 +55,17 @@ test("deleted anchor falls back to visible count and a cleared room resets pagin
     assert.deepEqual(selectStoredMessageWindow([], visible, true, 2), { nextMessages: [], nextHasMore: false });
 });
 
+function loadWithStubs(name, stubs) {
+    const file = new URL("../components/chat/" + name + ".ts", import.meta.url);
+    const { code } = transformSync(readFileSync(file, "utf8"), { loader: "ts", format: "cjs" });
+    const mod = { exports: {} };
+    new Function("module", "require", code)(mod, id => {
+        assert.ok(Object.hasOwn(stubs, id), id);
+        return stubs[id];
+    });
+    return mod.exports;
+}
+
 function deliveryFixture({ session = {}, ...opts } = {}) {
     const events = [];
     const stubs = {
@@ -65,14 +76,8 @@ function deliveryFixture({ session = {}, ...opts } = {}) {
             formatMuteRemainingLabel: String,
         },
     };
-    const file = new URL("../components/chat/chat-delivery.ts", import.meta.url);
-    const { code } = transformSync(readFileSync(file, "utf8"), { loader: "ts", format: "cjs" });
-    const mod = { exports: {} };
-    new Function("module", "require", code)(mod, id => {
-        assert.ok(Object.hasOwn(stubs, id), id);
-        return stubs[id];
-    });
-    const actions = mod.exports.createChatDelivery({
+    const { createChatDelivery } = loadWithStubs("chat-delivery", stubs);
+    const actions = createChatDelivery({
         session: { id: "test", ...session },
         showChatToast: () => events.push("toast"),
         setQuotingMessage: value => events.push(value),
@@ -112,3 +117,49 @@ test("ordinary sends and system instructions wait for an explicit reply request"
     assert.equal(room.events.includes("reply"), false);
     assert.equal(room.events.at(-2).mediaType, "system_instruction");
 });
+
+for (const isGroup of [false, true]) {
+    test((isGroup ? "group" : "private") + " reply ignores double trigger and a cancelled late result", async () => {
+        const pending = [], writes = [], locks = [];
+        const generate = () => new Promise(resolve => pending.push(resolve));
+        const save = value => { writes.push(value); return { stateValues: [] }; };
+        const { createChatGeneration } = loadWithStubs("chat-generation", {
+            "./chat-generation-run": runs,
+            "./chat-reply-writer": { createReplyWriter: () => ({
+                processGroupParts: save, splitAndSaveAIMessages: save,
+            }) },
+            "@/lib/chat-storage": {},
+            "@/lib/rich-message-parser": {},
+            "@/lib/chat-auto-translate": { autoTranslateUnbilingualReplies() {} },
+            "@/lib/chat-engine": { generateChatCompletion: generate, flattenCompletionResult: value => value },
+            "@/features/chat-settings/store": {},
+            "@/lib/group-chat-engine": { generateGroupChatCompletion: generate },
+            "@/lib/follow-up-service": { scheduleFollowUp() {}, cancelBackgroundGeneration() {} },
+            "@/lib/action-parser": {},
+            "@/lib/chat-generation-lock": {
+                setGenerationLock: () => locks.push(true), clearGenerationLock: () => locks.push(false),
+            },
+            "@/lib/abort-utils": { isAbortError: () => false },
+        });
+        const room = createChatGeneration({
+            session: { id: "fixture", isGroup }, timeline: { syncMessagesFromStorage() {} },
+            mountedRef: { current: true }, isGeneratingRef: { current: false },
+            setIsGenerating() {}, setPendingGenerate() {}, showChatToast() {},
+        });
+        const reply = () => room.runManagedGeneration({ history: [] });
+        const first = reply();
+        const duplicate = reply();
+        assert.equal(pending.length, 1);
+        await duplicate;
+        room.clearStuckGeneration();
+        const second = reply();
+        pending[0](["late"]);
+        await first;
+        assert.deepEqual(locks, [true, false, true]);
+        assert.deepEqual(writes, []);
+        pending[1](["current"]);
+        await second;
+        assert.deepEqual(writes, [["current"]]);
+        assert.deepEqual(locks, [true, false, true, false]);
+    });
+}
