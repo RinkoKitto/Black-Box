@@ -10,6 +10,8 @@ import {
 } from "@/lib/cloud-config";
 import {
     syncCloudLifecycle,
+    pauseCloud,
+    resetWorldStatus,
     syncStateToCloud,
     testCloudHealth,
     triggerCloudTickOnce,
@@ -27,6 +29,10 @@ export function NotificationCloudSettings({ onNotice }: { onNotice?: (msg: strin
     const hasUnsavedDraft = draftUrl !== cfg.relayUrl || draftToken !== cfg.relayToken;
 
     const save = (next: NotifyCloudConfig, msg?: string) => {
+        if (cfg.relayUrl !== next.relayUrl || cfg.relayToken !== next.relayToken || !next.syncEnabled)
+            resetWorldStatus();
+        if (cfg.syncEnabled && !next.syncEnabled && cfg.relayUrl)
+            void pauseCloud(cfg.relayUrl, cfg.relayToken).then(setStatusNote);
         setCfg(next);
         saveNotifyCloudConfig(next);
         syncCloudLifecycle();
@@ -84,7 +90,7 @@ export function NotificationCloudSettings({ onNotice }: { onNotice?: (msg: strin
                     <Cloud size={18} style={{ color: "#8b5cf6" }} />
                     <div>
                         <div style={{ fontSize: 14, fontWeight: 600 }}>云端中继 / 跨设备同步接口</div>
-                        <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>预留给自家 H618 盒子或抱脸（Hugging Face）轻量云端</div>
+                        <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>同步后台角色、人设、近期互动条数与城市映射。关闭时会通知云端暂停后台活动。</div>
                     </div>
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -145,7 +151,7 @@ export function NotificationCloudSettings({ onNotice }: { onNotice?: (msg: strin
                             setBusy("health");
                             const res = await testCloudHealth(draftUrl);
                             setBusy(null);
-                            const msg = res.ok ? `连通成功（safehouse-cloud v${res.version || "0.1.0"}）` : `连通失败：${res.error}`;
+                            const msg = res.ok ? `连通成功（safehouse-cloud v${res.version || "未知"}）${res.worldSupported ? "" : "，世界同步需要升级到 0.1.2 或更高版本"}` : `连通失败：${res.error}`;
                             setStatusNote(msg);
                             onNotice?.(msg);
                         }}
@@ -161,7 +167,7 @@ export function NotificationCloudSettings({ onNotice }: { onNotice?: (msg: strin
                             setBusy("sync_rules");
                             const res = await syncStateToCloud({ includeApiKey: false, manual: true });
                             setBusy(null);
-                            const msg = res.ok ? `已同步 ${res.charCount} 个角色与后台规则（不含 API Key）` : `同步失败：${res.error}`;
+                            const msg = res.ok ? `已同步 ${res.charCount} 个角色与后台规则（不含 API Key）${res.warning || ""}` : `同步失败：${res.error}`;
                             setStatusNote(msg);
                             onNotice?.(msg);
                         }}
@@ -177,7 +183,7 @@ export function NotificationCloudSettings({ onNotice }: { onNotice?: (msg: strin
                             setBusy("sync_key");
                             const res = await syncStateToCloud({ includeApiKey: true, manual: true });
                             setBusy(null);
-                            const msg = res.ok ? `已同步模型配置（含 API Key）与 ${res.charCount} 个角色规则到盒子` : `同步失败：${res.error}`;
+                            const msg = res.ok ? `已同步模型配置（含 API Key）与 ${res.charCount} 个角色规则到盒子。${res.warning || ""}` : `同步失败：${res.error}`;
                             setStatusNote(msg);
                             onNotice?.(msg);
                         }}

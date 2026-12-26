@@ -2,7 +2,7 @@
 // Macro expansion engine.
 // Uses regex-based iterative innermost-first expansion.
 
-import { buildCharacterTimeContext, getSystemTimeZone } from "./character-time";
+import { buildCharacterTimeContext, formatZonedChineseDateTime, getDateParts, getSystemTimeZone, getZonedWeekday, type CharacterTimeContext } from "./character-time";
 import { loadCharacters } from "./character-storage";
 
 const TRIM_SENTINEL = "\x00TRIM\x00";
@@ -28,7 +28,8 @@ export class MacroEngine {
     timedWakeElapsedMinutes: string = "";
     timedWakeIntent: string = "";
     periodCareContext: string = "";
-    timeContext: string = "";
+    timeContext?: string;
+    promptClock?: CharacterTimeContext["promptClock"];
     systemTimeZone: string = "";
     characterTime: string = "";
     characterTimeZone: string = "";
@@ -156,7 +157,8 @@ export class MacroEngine {
         if (body === "timedWakeElapsedMinutes" || body === "timedWakeMinutes") return this.timedWakeElapsedMinutes || "0";
         if (body === "timedWakeIntent") return this.timedWakeIntent || "\x00TRIM\x00";
         if (body === "periodCareContext") return this.periodCareContext || "\x00TRIM\x00";
-        if (body === "timeContext") return this.timeContext || buildCharacterTimeContext().timeContext;
+        if (this.promptClock === null && (/^(time|timeContext|weekday|timestamp|systemTimeZone|characterTime|characterTimeZone|characterWeekday)$/.test(body) || body.startsWith("timestamp:"))) return TRIM_SENTINEL;
+        if (body === "timeContext") return this.timeContext ?? buildCharacterTimeContext().timeContext;
         if (body === "systemTimeZone") return this.systemTimeZone || getSystemTimeZone();
         if (body === "characterTime") return this.characterTime || "\x00TRIM\x00";
         if (body === "characterTimeZone") return this.characterTimeZone || "\x00TRIM\x00";
@@ -239,11 +241,13 @@ export class MacroEngine {
 
         // time — shortcut for current datetime like "2026年3月2日15:40"
         if (body === "time") {
+            if (this.promptClock) return formatZonedChineseDateTime(this.promptClock.instant, this.promptClock.zone);
             const now = new Date();
             return `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
         }
 
         if (body === "weekday") {
+            if (this.promptClock) return getZonedWeekday(this.promptClock.instant, this.promptClock.zone);
             const weekdays = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
             return weekdays[new Date().getDay()];
         }
@@ -317,10 +321,10 @@ export class MacroEngine {
         // timestamp:FORMAT
         if (body.startsWith("timestamp:")) {
             const format = body.substring(10).trim();
-            return formatTimestamp(format);
+            return formatTimestamp(format, this.promptClock);
         }
         if (body === "timestamp") {
-            return new Date().toISOString();
+            return (this.promptClock?.instant ?? new Date()).toISOString();
         }
 
         // Unrecognized macro — leave as-is (return with braces so it doesn't loop)
@@ -335,19 +339,20 @@ export function postProcessTrim(text: string): string {
 }
 
 /** Simple timestamp formatter. Supports common tokens: YYYY, MM, DD, HH, mm, ss, etc. */
-function formatTimestamp(format: string): string {
-    const now = new Date();
+function formatTimestamp(format: string, clock?: CharacterTimeContext["promptClock"]): string {
+    const parts = getDateParts(clock?.instant ?? new Date(), clock?.zone ?? getSystemTimeZone());
+    const hours = Number(parts.hour);
     const pad = (n: number, len = 2) => String(n).padStart(len, "0");
 
     return format
-        .replace(/YYYY/g, String(now.getFullYear()))
-        .replace(/YY/g, String(now.getFullYear()).slice(-2))
-        .replace(/MM/g, pad(now.getMonth() + 1))
-        .replace(/DD/g, pad(now.getDate()))
-        .replace(/HH/g, pad(now.getHours()))
-        .replace(/hh/g, pad(now.getHours() % 12 || 12))
-        .replace(/mm/g, pad(now.getMinutes()))
-        .replace(/ss/g, pad(now.getSeconds()))
-        .replace(/A/g, now.getHours() >= 12 ? "PM" : "AM")
-        .replace(/a/g, now.getHours() >= 12 ? "pm" : "am");
+        .replace(/YYYY/g, parts.year)
+        .replace(/YY/g, parts.year.slice(-2))
+        .replace(/MM/g, parts.month)
+        .replace(/DD/g, parts.day)
+        .replace(/HH/g, parts.hour)
+        .replace(/hh/g, pad(hours % 12 || 12))
+        .replace(/mm/g, parts.minute)
+        .replace(/ss/g, parts.second)
+        .replace(/A/g, hours >= 12 ? "PM" : "AM")
+        .replace(/a/g, hours >= 12 ? "pm" : "am");
 }

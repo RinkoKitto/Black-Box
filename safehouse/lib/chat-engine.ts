@@ -10,6 +10,7 @@ import { buildCharacterMoneyHint } from "./character-currency";
 import {
     ChatSession,
     ChatMessage,
+    loadStickerContext,
     loadFollowUpSchedule,
     loadChatAppSettings,
     getMaxToolRounds,
@@ -50,6 +51,7 @@ import {
     loadRegexes,
     resolveUserIdentity,
 } from "./settings-storage";
+import { chatLanguageSettings, getChatLanguagePrompt } from "./chat-language";
 import { assemblePromptPayload, applyOutputRegex, type LLMMessage, type LLMContentPart } from "./llm-prompt-assembler";
 import { collapseRepeatedAssistantMessages } from "./prompt-dedupe";
 import { MacroEngine, postProcessTrim } from "./macro-engine";
@@ -81,7 +83,8 @@ import { findEnabledToolForSchema, getEnabledTools, type EnabledTool } from "./t
 import { formatToolsForPrompt, formatToolSchema } from "./tool-prompt";
 import { parseToolCalls, parseToolFetches, executeToolCalls, formatToolResults } from "./tool-executor";
 import type { ToolCall, ToolResult } from "./tool-executor";
-import { getCustomStickerNames, getCustomStickerExample } from "./custom-sticker-storage";
+import { stickerPrompt } from "@/features/stickers/policy";
+import { prepareStickerHistory } from "@/features/stickers/vision";
 import { getActiveAppTags } from "./content-tag-utils";
 import { collectAppChatMacros } from "./core/app-chat-context";
 import { emitAppEvent } from "@/lib/core/event-bus";
@@ -92,7 +95,7 @@ import { ensureRosterRelationsBridgeRegistered } from "@/lib/roster-relations-st
 import { buildCalendarScheduleMarker, clockForCalendarOwner, getCurrentCalendarScheduleForPrompt } from "./calendar-storage";
 import { formatPresenceForPrompt, resolveCharacterPresence } from "./presence-engine";
 
-import { buildCharacterTimeContext } from "./character-time";
+import { chatWorld } from "@/features/chat-settings/world";
 import { buildTurnGapNote, getPromptTimestampOptionsForTimeContext, resolvePromptTimeAware } from "./prompt-time";
 import { buildDailyWorldMarker } from "./daily-world-storage";
 import { kvGet, kvSet, kvRemove, registerKvMigration } from "./kv-db";
@@ -288,19 +291,6 @@ async function resolveVisionImageRefForApi(imageRef: string): Promise<VisionImag
 }
 
 export async function prepareVisionPromptImageMessage(msg: ChatMessage): Promise<void> {
-    if (msg.mediaType === "sticker") {
-        if (msg.role !== "user") return;
-        const stickerUrl = msg.mediaData?.stickerUrl?.trim();
-        if (!stickerUrl) return;
-        const result = await resolveVisionImageRefForApi(stickerUrl);
-        if ("url" in result) {
-            msg.mediaData = { ...(msg.mediaData ?? {}), stickerUrl: result.url };
-        } else if ("drop" in result) {
-            msg.mediaData = { ...(msg.mediaData ?? {}), stickerUrl: undefined };
-        }
-        return;
-    }
-
     if (!isVisionPromptImageMessage(msg) || !msg.mediaUrl) return;
     const result = await resolveVisionImageRefForApi(msg.mediaUrl);
     if ("url" in result) {
@@ -312,27 +302,7 @@ export async function prepareVisionPromptImageMessage(msg: ChatMessage): Promise
 
 function isVisionPromptImageMessage(msg: ChatMessage): boolean {
     return msg.mediaType === "image"
-        || (msg.role === "user" && msg.mediaType === "sticker" && Boolean(msg.mediaData?.stickerUrl))
         || (msg.mediaType === "media_file" && msg.mediaData?.fileType === "image");
-}
-
-function hasVisionPromptImageData(msg: ChatMessage): boolean {
-    return msg.mediaType === "sticker"
-        ? Boolean(msg.mediaData?.stickerUrl)
-        : Boolean(msg.mediaUrl);
-}
-
-function stripVisionPromptImageData(msg: ChatMessage): ChatMessage {
-    if (msg.mediaType === "sticker") {
-        return {
-            ...msg,
-            mediaData: {
-                ...(msg.mediaData ?? {}),
-                stickerUrl: undefined,
-            },
-        };
-    }
-    return { ...msg, mediaUrl: undefined };
 }
 
 export function applyVisionImagePromptLimit(history: ChatMessage[], limitValue: unknown): ChatMessage[] {
@@ -341,12 +311,12 @@ export function applyVisionImagePromptLimit(history: ChatMessage[], limitValue: 
 
     for (let index = history.length - 1; index >= 0; index -= 1) {
         const msg = history[index];
-        if (!isVisionPromptImageMessage(msg) || !hasVisionPromptImageData(msg)) continue;
+        if (!isVisionPromptImageMessage(msg) || !msg.mediaUrl) continue;
         if (remaining > 0) {
             remaining -= 1;
             continue;
         }
-        history[index] = stripVisionPromptImageData(msg);
+        history[index] = { ...msg, mediaUrl: undefined };
     }
 
     return history;
@@ -386,6 +356,8 @@ export type DebugPromptRequestOptions = {
 };
 
 type ChatPromptBuildOptions = {
+    recognizeStickers?: boolean;
+    signal?: AbortSignal;
     followUpCount?: number;
     followUpDelay?: number;
     timedWakeElapsedMinutes?: number;
@@ -1719,7 +1691,8 @@ export async function buildChatPromptMessages(
     } = collapseRepeatedAssistantMessages(historyForPrompt);
 
     const now = new Date();
-    const promptTimeContext = buildCharacterTimeContext(character.timeZone, now);
+    const world = chatWorld(character, resolvePromptTimeAware(loadChatAppSettings().timeAware), now);
+    const promptTimeContext = world.time;
     const promptTimestampOptions = getPromptTimestampOptionsForTimeContext(promptTimeContext);
     const memConfig = loadMemoryConfig();
     const isOfflineMode = options?.appTags?.includes("offline") === true;
@@ -1731,13 +1704,15 @@ export async function buildChatPromptMessages(
     const usesNativeActions = Boolean(toolsEnabled && nativeToolProtocolForConfig(config));
     const { recentBlocks, truncatedHistory, wbActivationContext, unifiedRecentItems } = prepareShortTermContext(character.id, resolvedAppId, {
         history: promptHistorySource,
+        timeAware: world.real,
         includeDirectChatEntries: isOfflineMode,
         includeNativeToolHistory: usesNativeActions,
         excludeOfflineSessionId: options?.excludeOfflineSessionId,
         promptTimestampOptions,
     });
+    const preparedHistory = await prepareStickerHistory(session, truncatedHistory, config, options?.recognizeStickers, options?.signal);
     const promptHistory = applyVisionImagePromptLimit(
-        truncatedHistory.map(msg => ({ ...msg })),
+        preparedHistory,
         resolveVisionImagePromptLimit(session),
     );
 
@@ -1771,26 +1746,29 @@ export async function buildChatPromptMessages(
     const longTermMemories = memResults ? formatLongTermMemories(memResults) : "";
     const coreMemories = coreResults ? formatCoreMemories(coreResults) : "";
     const scheduleClock = clockForCalendarOwner("character", character.id, now);
-    const dailyWorld = buildDailyWorldMarker(
+    const dailyWorld = world.real && !world.remote && buildDailyWorldMarker(
         character.id,
         scheduleClock.dateIso,
         (id) => chars.find(c => c.id === id)?.name ?? id,
     );
-    const scheduleSummary = [
+    const scheduleSummary = !world.real ? "" : [
         buildCalendarScheduleMarker("character", character.id, scheduleClock.weekStartIso),
         dailyWorld,
     ].filter(Boolean).join("\n");
-    const currentSchedule = getCurrentCalendarScheduleForPrompt("character", character.id, now);
+    const currentSchedule = world.real ? getCurrentCalendarScheduleForPrompt("character", character.id, now) : "";
     const customAppRichMediaDirectives = "";
     const toolsPrompt = toolsEnabled && !usesNativeActions ? formatToolsForPrompt(enabledTools) : "";
+    const languageSettings = chatLanguageSettings(session);
+    // 旧双语宏专用于简体中文，其他方向由收到消息后的翻译请求处理。
+    const inlineChinese = languageSettings.autoTranslate && languageSettings.translateTo === "中文";
     const chatBilingualInstruction = !session.isGroup
-        ? buildChatBilingualInstruction(session.bilingualTranslationEnabled !== false, "single", session.bilingualTranslationPrompt)
+        ? buildChatBilingualInstruction(inlineChinese, "single", session.bilingualTranslationPrompt)
         : "";
     // 状态区宏：按会话配置解析（native=原文/off=空/custom=契约）；群聊条目不含宏，不受影响
     const statusRegionCfg = getStatusRegionConfig(session.id);
     const offlineBilingualInstruction = !session.isGroup
         ? buildOfflineBilingualInstruction(
-            session.bilingualTranslationEnabled !== false,
+            inlineChinese,
             "single",
             session.offlineBilingualTranslationPrompt,
         )
@@ -1820,15 +1798,14 @@ export async function buildChatPromptMessages(
         activateAllWorldBooks: options?.activateAllWorldBooks,
         recentBlocks,
         unifiedRecentItems,
-        customStickerNames: getCustomStickerNames(character.id),
-        customStickerExample: getCustomStickerExample(character.id),
+        ...stickerPrompt(character.id, session.id, loadStickerContext(session.id)),
         musicLocal,
         musicCloud,
         musicOnlineHint,
         timeContext: promptTimeContext,
         promptTimestampOptions,
         enableVision: config.enableImageRecognition,
-        timeAware: loadChatAppSettings().timeAware,
+        timeAware: world.real,
         tools: toolsPrompt,
         customAppRichMediaDirectives,
         chatBilingualInstruction,
@@ -1840,6 +1817,8 @@ export async function buildChatPromptMessages(
         offlineSummaryTag: preset?.story_summary_tag?.trim() || "summary",
         nativeToolHistory: usesNativeActions,
     });
+    const languagePrompt = getChatLanguagePrompt(session.id);
+    if (languagePrompt) llmMessages.push({ role: "system", content: languagePrompt });
     const avatarChangeIntent = !session.isGroup
         ? findUserAvatarChangeIntent(historyForPrompt, session.id, character.id)
         : null;
@@ -1871,14 +1850,17 @@ export async function buildChatPromptMessages(
     // 自动经由 prompt-pipeline 注入，chat-engine 不再直接导入任何具体 App。
     // 时间锚点：尾部压一条高显著度"现在"。隔夜续聊时模型容易把"昨晚晚安"当"今天"——
     // 历史里的逐条时间戳不够醒目，末位注入让它在生成时把注意力锚在当前时刻。
-    if (resolvePromptTimeAware(loadChatAppSettings().timeAware)) {
+    if (world.places) llmMessages.push({ role: "system", content: world.places });
+    if (promptTimeContext.timeContext) {
         llmMessages.push({ role: "system", content: `[${promptTimeContext.timeContext}]` });
+    }
+    if (world.real) {
         // 当前日程同样挪到尾部：它随时间变，留在格式手册里会打断前缀缓存
         if (currentSchedule.trim() && currentSchedule.trim() !== "无") {
             llmMessages.push({ role: "system", content: `当前正在进行的日程：${currentSchedule.trim()}` });
         }
         // 当前位置：与"查找"地图 App 同步——用户在地图上看到的钉点必须和角色自述一致
-        if (!session.isGroup) {
+        if (!session.isGroup && !world.remote) {
             const presence = resolveCharacterPresence(character.id, now);
             if (presence) {
                 llmMessages.push({ role: "system", content: `当前位置：${formatPresenceForPrompt(presence)}` });
@@ -2255,7 +2237,7 @@ async function generateChatCompletionCore(
     options: (ChatPromptBuildOptions & { signal?: AbortSignal }) | undefined,
     callbacks: ChatCompletionCallbacks | undefined,
 ): Promise<ChatCompletionResult> {
-    const { llmMessages, character, config, preset, regexes, userIdentity, toolsEnabled } = await buildChatPromptMessages(session, history, options);
+    const { llmMessages, character, config, preset, regexes, userIdentity, toolsEnabled } = await buildChatPromptMessages(session, history, { ...options, recognizeStickers: true });
     const requestAppTags = withSessionStateTags(mergeAppTags(options?.appTags, options?.promptProfile?.appTags, options?.appId ?? "chat"), session);
 
     if (toolsEnabled && nativeToolProtocolForConfig(config) && getEnabledTools(options?.appId ?? "chat").length > 0) {

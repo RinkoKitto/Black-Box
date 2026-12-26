@@ -1,75 +1,75 @@
 import { forModel } from "@/lib/ai-history";
-// lib/chat-auto-translate.ts
-// 双语兜底:会话开了「双语翻译」但模型掉格式(没输出 原文|译文)时,
-// 自动用「思维链翻译」辅助 API 补译,写进 mediaData.manualTranslation ——
-// 与长按菜单「翻译」同一渲染通路,气泡照常出「中文」折叠块。
-//
-// 由回复落库方调用并带起始时间戳,只补本轮新增的 assistant 文本气泡:
-//   - 房间前台:两条生成路径的 finally 里各调一次
-//   - 后台主动消息:saveBackgroundCompletionRounds 收尾处统一调一次
-// 按会话排队串行,避免多路回复把翻译 API 打爆。
-
 import {
-    loadChatMessages, loadChatSessions, updateMessageMediaData,
-    type ChatMessage,
+    findChatSessionById, loadChatMessages, persistChatTranslation, type ChatMessage,
 } from "./chat-storage";
+import { chatDb } from "./chat-db";
 import { isMostlyChineseText, splitBilingualText } from "./bilingual-text";
+import { chatLanguageSettings } from "./chat-language";
 import { translateChatMessageText } from "./message-translate";
-import { resolveAuxiliaryApiConfig } from "./settings-storage";
 
-// 复用现成的「消息已更新」事件——聊天室/会话列表本来就在监听，无需新增订阅方
-const MESSAGES_UPDATED_EVENT = "chat-messages-updated";
+const queues = new Map<string, Promise<void>>();
+const requests = new Map<string, Promise<string>>();
+const attempted = new Set<string>();
 
-// 可补译的气泡类型:纯文本 + 引用回复(content 是回复正文);其余富媒体一律跳过
-const TRANSLATABLE_MEDIA_TYPES = new Set([undefined, "text", "quote"]);
-
-/** 需不需要补译:非空且不算"看起来是中文" → 外语(共享判定与通话/TTS 一致) */
-function looksNonChinese(text: string): boolean {
-    return Boolean(text.trim()) && !isMostlyChineseText(text);
+function keyOf(msg: ChatMessage, target: string) {
+    return JSON.stringify([msg.sessionId, msg.id, msg.content, target]);
 }
 
-function needsAutoTranslation(msg: ChatMessage): boolean {
-    if (msg.role !== "assistant") return false;
-    if (!TRANSLATABLE_MEDIA_TYPES.has(msg.mediaType)) return false;
-    const content = (msg.content || "").trim();
-    if (!content) return false;
-    if (msg.mediaData?.manualTranslation) return false;        // 已有译文(手动或上次兜底)
-    if (splitBilingualText(content)) return false;             // 模型正常出了双语
-    return looksNonChinese(content);
+function translate(msg: ChatMessage, target: string, automatic: boolean): Promise<string> {
+    const key = keyOf(msg, target);
+    const pending = requests.get(key);
+    if (pending) return pending;
+    const task = (async () => {
+        const result = await translateChatMessageText(msg.content, { language: target });
+        if (!result.content) return result.error || "翻译失败，长按消息重试";
+        const session = findChatSessionById(msg.sessionId);
+        if (!session) return "会话已删除";
+        const settings = chatLanguageSettings(session);
+        if (settings.translateTo !== target || (automatic && !settings.autoTranslate)) return "翻译设置已变更";
+        if (!await persistChatTranslation(msg, result.content)) return "消息已变更";
+        window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId: msg.sessionId } }));
+        return "";
+    })().catch(() => "翻译失败，长按消息重试").finally(() => requests.delete(key));
+    requests.set(key, task);
+    return task;
 }
 
-async function runOnce(sessionId: string, sinceMs: number): Promise<void> {
-    const session = loadChatSessions().find(s => s.id === sessionId);
-    if (!session?.bilingualTranslationEnabled) return;
-    // 没配翻译 API(辅助槽位或全局默认都没有)时静默跳过——用户没翻译后端可用,不是错误
-    if (!resolveAuxiliaryApiConfig("reasoningTranslateApiConfigId")) return;
-
-    const cutoff = new Date(Math.max(0, sinceMs - 5_000)).toISOString();
-    const targets = forModel(loadChatMessages(sessionId))
-        .filter(m => m.createdAt >= cutoff && needsAutoTranslation(m));
-    if (targets.length === 0) return;
-
-    for (const msg of targets) {
-        const res = await translateChatMessageText(msg.content).catch(() => ({ error: "fail" as string }));
-        if (!("content" in res) || !res.content) continue;
-        // 写库前重新读一遍:等待期间可能已被手动翻译或编辑,mediaData 取最新再合
-        const fresh = forModel(loadChatMessages(sessionId)).find(m => m.id === msg.id);
-        if (!fresh || !needsAutoTranslation(fresh)) continue;
-        updateMessageMediaData(msg.id, { ...(fresh.mediaData ?? {}), manualTranslation: res.content });
-    }
-    window.dispatchEvent(new CustomEvent(MESSAGES_UPDATED_EVENT, { detail: { sessionId } }));
+export async function translateStoredMessage(sessionId: string, id: string) {
+    const session = findChatSessionById(sessionId);
+    const msg = loadChatMessages(sessionId, 50).find(m => m.id === id) ?? await chatDb.messages.get(id);
+    if (!session || !msg || msg.isRetracted || msg.sessionId !== sessionId) return "找不到原消息";
+    return translate(msg, chatLanguageSettings(session).translateTo, false);
 }
 
-const sessionQueues = new Map<string, Promise<void>>();
+export function autoTranslateMessages(sessionId: string, messages: ChatMessage[]): void {
+    const initial = findChatSessionById(sessionId);
+    if (!initial || !chatLanguageSettings(initial).autoTranslate) return;
+    const targets = forModel(messages).filter(m =>
+        m.sessionId === sessionId && m.role === "assistant" && !m.isRetracted && !m.isTyping && m.status !== "rejected" &&
+        (!m.mediaType || ["text", "quote"].includes(m.mediaType)) &&
+        /\p{L}/u.test(m.content) && !m.mediaData?.manualTranslation && !splitBilingualText(m.content));
+    if (!targets.length) return;
+    const prev = queues.get(sessionId) ?? Promise.resolve();
+    const task = prev.then(async () => {
+        for (const msg of targets) {
+            const session = findChatSessionById(sessionId);
+            if (!session) break;
+            const { autoTranslate, translateTo } = chatLanguageSettings(session);
+            if (!autoTranslate) break;
+            if (translateTo === "中文" && isMostlyChineseText(msg.content)) continue;
+            const key = keyOf(msg, translateTo);
+            if (attempted.has(key)) continue;
+            // 两个生成入口与重开窗口可能重叠。失败后由用户逐条重试。
+            attempted.add(key);
+            if (attempted.size > 256) attempted.delete(attempted.values().next().value!);
+            await translate(msg, translateTo, true);
+        }
+    }).catch(err => console.warn("[autoTranslate] failed:", err));
+    queues.set(sessionId, task);
+    void task.finally(() => { if (queues.get(sessionId) === task) queues.delete(sessionId); });
+}
 
-/** 排进该会话的翻译队列。fire-and-forget,绝不阻塞回复主流程。 */
 export function autoTranslateUnbilingualReplies(sessionId: string, sinceMs: number): void {
-    const prev = sessionQueues.get(sessionId) ?? Promise.resolve();
-    const task = prev.then(() => runOnce(sessionId, sinceMs)).catch(err => {
-        console.warn("[autoTranslate] failed:", err);
-    });
-    sessionQueues.set(sessionId, task);
-    void task.finally(() => {
-        if (sessionQueues.get(sessionId) === task) sessionQueues.delete(sessionId);
-    });
+    const recent = loadChatMessages(sessionId, 64).filter(m => Date.parse(m.createdAt) >= sinceMs);
+    autoTranslateMessages(sessionId, recent);
 }

@@ -11,6 +11,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Iterator
 
+from .world import normalize_world, zone
+
 
 class CloudStore:
     def __init__(self, db_path: str | Path):
@@ -68,6 +70,18 @@ class CloudStore:
                 conn.execute("ALTER TABLE outbox_messages ADD COLUMN tool_followup INTEGER NOT NULL DEFAULT 0")
 
     def save_state(self, payload: dict[str, Any]) -> int:
+        if not isinstance(payload, dict) or not isinstance(payload.get("characters", []), list):
+            raise ValueError("invalid state")
+        bg = payload.get("bgConfig", {})
+        if not isinstance(bg, dict):
+            raise ValueError("invalid background rules")
+        if "deviceZone" in bg:
+            zone(bg["deviceZone"])
+        for char in payload.get("characters", []):
+            if not isinstance(char, dict):
+                raise ValueError("invalid character")
+            if "world" in char:
+                char["world"] = normalize_world(char["world"])
         now_ms = int(time.time() * 1000)
         with self._lock, self._connect() as conn:
             # If the client omits apiKey during routine sync, preserve the previously
@@ -96,6 +110,40 @@ class CloudStore:
                 (encoded, now_ms),
             )
         return now_ms
+
+    def pause(self, character_id: str | None = None) -> None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT payload_json FROM sync_state WHERE id = 1").fetchone()
+            if not row:
+                return
+            state = json.loads(row["payload_json"])
+            if character_id:
+                state["characters"] = [c for c in state.get("characters", []) if c.get("characterId") != character_id]
+            else:
+                state.setdefault("bgConfig", {})["enabled"] = False
+                for char in state.get("characters", []):
+                    char.pop("world", None)
+            conn.execute("UPDATE sync_state SET payload_json = ?, updated_at_ms = ? WHERE id = 1",
+                         (json.dumps(state, ensure_ascii=False), int(time.time() * 1000)))
+
+    def update_world(self, character_id: str, world: dict[str, Any], language_prompt: str | None = None) -> int:
+        """A settings edit must never replace credentials, other characters or rules."""
+        normalized = normalize_world(world)
+        if not character_id or (language_prompt is not None and (not isinstance(language_prompt, str) or len(language_prompt) > 500)):
+            raise ValueError("invalid character settings")
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT payload_json FROM sync_state WHERE id = 1").fetchone()
+            state = json.loads(row["payload_json"]) if row else {}
+            char = next((c for c in state.get("characters", []) if c.get("characterId") == character_id), None)
+            if char is None:
+                raise LookupError("sync character rules first")
+            char["world"] = normalized
+            if language_prompt is not None:
+                char["languagePrompt"] = language_prompt
+            updated = int(time.time() * 1000)
+            conn.execute("UPDATE sync_state SET payload_json = ?, updated_at_ms = ? WHERE id = 1",
+                         (json.dumps(state, ensure_ascii=False), updated))
+            return updated
 
     def load_state(self) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:

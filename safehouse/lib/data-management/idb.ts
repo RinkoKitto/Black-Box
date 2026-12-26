@@ -299,7 +299,8 @@ async function exportIndexedDbSource(
   }
 
   try {
-    const storeNames = getStoreNames(db, source);
+    // 可重建的检索词和每日统计只留本机，不随消息再备份一份。
+    const storeNames = getStoreNames(db, source).filter(name => source.dbName !== "AiPhoneChatDB" || !name.startsWith("history"));
     const stores: IndexedDbSourceBackup["stores"] = [];
 
     for (const storeName of storeNames) {
@@ -702,7 +703,8 @@ export async function importSource(
           const key = await deserializeValue(record.key);
           const value = await deserializeValue(record.value, resolver);
           const hasKey = key !== undefined && key !== null;
-          const transaction = db.transaction(storePayload.name, "readwrite");
+          const reindex = payload.dbName === "AiPhoneChatDB" && storePayload.name === "messages" && db.objectStoreNames.contains("historyDirty");
+          const transaction = db.transaction(reindex ? [storePayload.name, "historyDirty"] : storePayload.name, "readwrite");
           done = transactionDone(transaction);
           const store = transaction.objectStore(storePayload.name);
           const existing = hasKey ? await runRequest(store.get(key as IDBValidKey)) : undefined;
@@ -715,6 +717,9 @@ export async function importSource(
             await runRequest(store.put(value, key as IDBValidKey));
           } else {
             await runRequest(store.put(value));
+          }
+          if (reindex && isRecord(value) && typeof value.id === "string") {
+            await runRequest(transaction.objectStore("historyDirty").put({ id: value.id }));
           }
           await done;
           if (existing !== undefined) result.overwritten += 1;

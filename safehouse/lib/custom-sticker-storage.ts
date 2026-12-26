@@ -68,6 +68,8 @@ export interface StickerItem {
     id: string;
     name: string;       // name used in [表情包:name]
     assetId: string;    // IndexedDB asset ID (empty when using externalUrl)
+    text?: string;
+    description?: string;
     externalUrl?: string; // external image URL (when provided, assetId is unused)
 }
 
@@ -76,6 +78,8 @@ export interface StickerPack {
     name: string;
     /** Optional note for the whole pack. Missing on legacy data. */
     note?: string;
+    /** Older packs stay assignment-only, even after their last assignment is removed. */
+    scope?: "exclusive" | "shared" | "personal" | "ungrouped";
     stickers: StickerItem[];
     createdAt: string;
 }
@@ -162,10 +166,11 @@ export async function deleteStickerPack(packId: string): Promise<void> {
 }
 
 /** 一次写完名称与备注：分两次读改写会在中途失败时留下「名字改了、备注没改」的半更新状态。 */
-export function updateStickerPackInfo(packId: string, info: { name?: string; note?: string }): void {
+export function updateStickerPackInfo(packId: string, info: Pick<Partial<StickerPack>, "name" | "note" | "scope">): void {
     const packs = readPacks();
     const pack = packs.find(p => p.id === packId);
     if (!pack) return;
+    if (info.scope) pack.scope = info.scope;
     if (typeof info.name === "string") {
         const name = cleanPackName(info.name);
         if (!name) return; // 空名字不接受，避免把图集改成无名
@@ -253,13 +258,20 @@ export function addStickerByUrlToPack(packId: string, name: string, url: string)
     return item;
 }
 
-export function renameStickerInPack(packId: string, stickerId: string, newName: string): void {
+export function updateStickerInfo(packId: string, stickerId: string, info: Pick<StickerItem, "name" | "text" | "description">): void {
     const packs = readPacks();
     const pack = packs.find(p => p.id === packId);
     if (!pack) return;
     const sticker = pack.stickers.find(s => s.id === stickerId);
     if (!sticker) return;
-    sticker.name = newName;
+    const name = info.name.trim();
+    if (!name || /[\[\]\r\n]/.test(name)) return;
+    sticker.name = name;
+    for (const key of ["text", "description"] as const) {
+        const value = info[key]?.trim();
+        if (value) sticker[key] = value;
+        else delete sticker[key];
+    }
     writePacks(packs);
 }
 
@@ -303,12 +315,13 @@ export function getCharacterPackIds(characterId: string): string[] {
     return result;
 }
 
-/** Get sticker packs assigned to any of these characters, preserving the user's pack order. */
+/** User picker: personal and shared packs plus the participants’ assigned packs. */
 export function loadStickerPacksForCharacters(characterIds: string[]): StickerPack[] {
     const ids = new Set(characterIds.filter(Boolean));
     if (ids.size === 0) return [];
     const assignments = readAssignments();
     return readPacks().filter(pack => {
+        if (pack.scope && pack.scope !== "exclusive") return true;
         const assignedIds = assignments[pack.id] ?? [];
         return assignedIds.some(id => ids.has(id));
     });
@@ -324,23 +337,9 @@ export function loadCustomStickers(characterId: string): StickerItem[] {
     const result: StickerItem[] = [];
     for (const pid of packIds) {
         const pack = packs.find(p => p.id === pid);
-        if (pack) result.push(...pack.stickers);
+        if (pack && (!pack.scope || pack.scope === "exclusive")) result.push(...pack.stickers);
     }
     return result;
-}
-
-/** Get sticker names for prompt injection. */
-export function getCustomStickerNames(characterId: string): string {
-    const stickers = loadCustomStickers(characterId);
-    if (stickers.length === 0) return "无可用表情包，该功能不可用";
-    return stickers.map(s => s.name).join("，");
-}
-
-/** Get first sticker formatted as [表情包:name], or empty string. */
-export function getCustomStickerExample(characterId: string): string {
-    const stickers = loadCustomStickers(characterId);
-    if (stickers.length === 0) return "";
-    return `[表情包:${stickers[0].name}]`;
 }
 
 /** Find a custom sticker by name for a given character. */
@@ -353,24 +352,7 @@ export async function resolveCustomStickerUrl(assetId: string): Promise<string |
     return resolveStickerAssetDataUrl(assetId);
 }
 
-/** Resolve all custom sticker URLs for a character → { name: dataUrl }. */
-export async function resolveCustomStickerMap(characterId: string): Promise<Record<string, string>> {
-    const stickers = loadCustomStickers(characterId);
-    if (stickers.length === 0) return {};
-    const assetIds = stickers.filter(s => s.assetId).map(s => s.assetId);
-    const assetMap = assetIds.length > 0 ? await resolveStickerAssetMap(assetIds) : {};
-    const result: Record<string, string> = {};
-    for (const s of stickers) {
-        if (s.externalUrl) {
-            result[s.name] = s.externalUrl;
-        } else if (assetMap[s.assetId]) {
-            result[s.name] = assetMap[s.assetId];
-        }
-    }
-    return result;
-}
-
-/** Resolve all sticker URLs for a pack → { name: dataUrl }. */
+/** Resolve by immutable ID so equal names cannot substitute a different image. */
 export async function resolvePackStickerMap(pack: StickerPack): Promise<Record<string, string>> {
     if (pack.stickers.length === 0) return {};
     const assetIds = pack.stickers.filter(s => s.assetId).map(s => s.assetId);
@@ -378,9 +360,9 @@ export async function resolvePackStickerMap(pack: StickerPack): Promise<Record<s
     const result: Record<string, string> = {};
     for (const s of pack.stickers) {
         if (s.externalUrl) {
-            result[s.name] = s.externalUrl;
+            result[s.id] = s.externalUrl;
         } else if (assetMap[s.assetId]) {
-            result[s.name] = assetMap[s.assetId];
+            result[s.id] = assetMap[s.assetId];
         }
     }
     return result;

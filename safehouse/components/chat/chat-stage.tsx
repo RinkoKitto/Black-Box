@@ -62,13 +62,14 @@ const STANDALONE_CARD_BUBBLE_STYLE = {
 } as const;
 
 type StageProps = {
+    expandTranslation: boolean;
     session: ChatSession;
     character: Character | null;
     userIdentity: UserIdentity | null;
     display: Pick<ReturnType<typeof useChatDisplay>, "groupCharMap" | "renderDisplayText">;
     projection: ReturnType<typeof useChatProjection>;
     timeline: Pick<ReturnType<typeof useChatTimeline>,
-        "scrollRef" | "hasMore" | "loadMoreSentinelRef" | "loadMore" | "highlightMessageId" | "removeMessages">;
+        "scrollRef" | "hasMore" | "hasNewer" | "newerSentinelRef" | "loadNewer" | "loadMoreSentinelRef" | "loadMore" | "highlightMessageId" | "removeMessages">;
     menu: ReturnType<typeof useChatMessageMenu>;
     activeMessageId: string | null;
     editingMessageId: string | null;
@@ -104,6 +105,7 @@ type StageProps = {
 };
 
 export function ChatStage({
+    expandTranslation,
     session, character, userIdentity, display, projection, timeline, menu, actions,
     activeMessageId, editingMessageId, isGenerating, showThinkingChain, onlineActionDesc = false, effectiveUserAvatar,
     statusRegionCfg, rerollSlot, handleSwitchRerollVersion, isMultiSelectMode, selectedMessageIds,
@@ -305,7 +307,7 @@ export function ChatStage({
                                                         <BilingualTextBlock
                                                             text={gMsg.displayProjected ? gMsg.content : renderDisplayText(gMsg.content, gMsg.role === "user" ? 1 : 2, false)}
                                                             mode="markdown"
-                                                            defaultExpanded={session.collapseBilingualTranslation !== false ? false : true}
+                                                            defaultExpanded={expandTranslation}
                                                         />
                                                         {activeMessageId === gMsg.id && renderBubbleContextMenu(gMsg, { allowMultiSelect: false })}
                                                     </div>
@@ -670,7 +672,7 @@ export function ChatStage({
                                             onActionSelect={handleBubbleActionSelect}
                                             onMeetingInviteAction={handleMeetingInviteAction}
                                             onFriendRequestAction={handleFriendRequestAction}
-                                            defaultTranslationExpanded={session.collapseBilingualTranslation !== false ? false : true}
+                                            defaultTranslationExpanded={expandTranslation}
                                         />
                                     </div>}
                                         {parsedAction.actionsAfter.map((act, idx) => (
@@ -758,7 +760,7 @@ export function ChatStage({
                                     msg.statusRegionMode === "custom" && statusRegionCfg.renderHtml.trim() ? (
                                         <CustomStatusFrame html={statusRegionCfg.renderHtml} raw={renderMsg.statusPanel} />
                                     ) : (
-                                        <BilingualTextBlock text={msg.displayProjected ? renderMsg.statusPanel : renderDisplayText(renderMsg.statusPanel, 6, false)} mode="markdown" defaultExpanded={session.collapseBilingualTranslation !== false ? false : true} />
+                                        <BilingualTextBlock text={msg.displayProjected ? renderMsg.statusPanel : renderDisplayText(renderMsg.statusPanel, 6, false)} mode="markdown" defaultExpanded={expandTranslation} />
                                     )
                                 )}
                             </div>
@@ -778,7 +780,7 @@ export function ChatStage({
                                     <StateValuesPanel stateValues={cardStateValues} />
                                 )}
                                 <div className="chat-thought-body">
-                                    <BilingualTextBlock text={msg.displayProjected ? renderMsg.innerMonologue : renderDisplayText(renderMsg.innerMonologue, 6, false)} mode="markdown" defaultExpanded={session.collapseBilingualTranslation !== false ? false : true} />
+                                    <BilingualTextBlock text={msg.displayProjected ? renderMsg.innerMonologue : renderDisplayText(renderMsg.innerMonologue, 6, false)} mode="markdown" defaultExpanded={expandTranslation} />
                                 </div>
                                 {/* Signature */}
                                 <div className="chat-thought-sig">
@@ -824,6 +826,8 @@ export function ChatStage({
                     </div>
                 );
             })}
+            {timeline.hasNewer && <button ref={timeline.newerSentinelRef} type="button"
+                className="chat-sys-msg chat-load-more-button" onClick={timeline.loadNewer}>查看更晚的消息</button>}
             {/* Scroll anchor: browser keeps this in view when content above changes height */}
             <div style={{ overflowAnchor: 'auto', height: 1 }} />
         </div>

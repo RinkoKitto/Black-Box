@@ -7,7 +7,10 @@ import { Bookmark, Trash2, Upload, Lock } from "lucide-react";
 import type { ChatSettingsUiState, SafehouseChatSettingsData, VoiceLibraryItem } from "./types";
 import { loadChatSessions, loadChatContacts } from "@/lib/chat-storage";
 import { loadCharacters } from "@/lib/character-storage";
+import { translationLanguages } from "@/lib/chat-language";
 import { CssCodeEditor } from "@/components/ui/css-code-editor";
+import { StreakCount } from "@/features/chat-history/interaction";
+import { shipThreshold } from "@/features/chat-history/model";
 import { SettingSliderRow, SettingSwitchRow } from "./shared-ui";
 
 type PlaySectionProps = {
@@ -91,7 +94,7 @@ export function AutonomySection({ data, onChange }: PlaySectionProps) {
     );
 }
 
-export function StreakSection({ data, onChange }: PlaySectionProps) {
+export function StreakSection({ data, onChange, sessionId }: PlaySectionProps & { sessionId: string }) {
     const icons = ["🔥", "❤️‍🔥", "✨", "⛵", "🚢", "💫"];
     return (
         <>
@@ -100,8 +103,18 @@ export function StreakSection({ data, onChange }: PlaySectionProps) {
                 <div className="px-4 py-3 space-y-2.5 bg-slate-50/70">
                     <div className="flex items-center justify-between text-[13px]">
                         <span className="text-slate-700">当前已连续互动</span>
-                        <span className="font-semibold text-amber-600">{data.streakIcon} {data.streakDays} 天</span>
+                        <span className="font-semibold text-amber-600">{data.streakIcon} <StreakCount sessionId={sessionId} /></span>
                     </div>
+                    <label className="flex items-center justify-between gap-2 text-[13px] text-slate-700">
+                        双方互动且当日超过此条数点亮巨轮
+                        <input type="number" min="1" inputMode="numeric" className="w-20 bg-white rounded-lg px-2 py-2"
+                            key={data.shipThreshold} defaultValue={shipThreshold(data.shipThreshold)}
+                            onBlur={e => {
+                                const n = shipThreshold(e.currentTarget.valueAsNumber);
+                                e.currentTarget.value = String(n);
+                                onChange({ shipThreshold: n });
+                            }}/>
+                    </label>
                     <div className="flex gap-2">
                         {icons.map((ic) => (
                             <button
@@ -120,28 +133,7 @@ export function StreakSection({ data, onChange }: PlaySectionProps) {
     );
 }
 
-export function StickersSection({ data, onChange }: PlaySectionProps) {
-    return (
-        <>
-            <SettingSwitchRow label="允许发送表情包" checked={data.stickersEnabled} onChange={(v) => onChange({ stickersEnabled: v })} />
-            {data.stickersEnabled && (
-                <>
-                    <div className="px-4 py-3 flex items-center justify-between">
-                        <span className="text-[13.5px] font-medium text-slate-800">读取范围</span>
-                        <select value={data.stickerScope} onChange={(e) => onChange({ stickerScope: e.target.value as SafehouseChatSettingsData["stickerScope"] })} className="text-[12.5px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
-                            <option value="all">全部读取</option>
-                            <option value="exclusive">只用角色专属</option>
-                            <option value="shared">仅通用分组</option>
-                        </select>
-                    </div>
-                    <SettingSwitchRow label="使用我的表情包库" checked={data.useMyStickers} onChange={(v) => onChange({ useMyStickers: v })} />
-                    <SettingSwitchRow label="允许偷用我发过的表情包" checked={data.allowStealMyStickers} onChange={(v) => onChange({ allowStealMyStickers: v })} />
-                    <SettingSwitchRow label="表情包识图并缓存结果" checked={data.stickerVisionCache} onChange={(v) => onChange({ stickerVisionCache: v })} />
-                </>
-            )}
-        </>
-    );
-}
+export { StickersSection } from "@/features/stickers/settings";
 
 export function ListenSection({ data, onChange }: PlaySectionProps) {
     return (
@@ -165,69 +157,20 @@ export function TranslationSection({ data, onChange }: PlaySectionProps) {
         <>
             <SettingSwitchRow label="自动翻译" checked={data.autoTranslate} onChange={(v) => onChange({ autoTranslate: v })} />
             <SettingSwitchRow label="自动展开翻译" checked={data.autoExpandTranslate} onChange={(v) => onChange({ autoExpandTranslate: v })} />
-            <div className="px-4 py-3 flex items-center justify-between">
-                <span className="text-[13.5px] font-medium text-slate-800">角色输出语言</span>
-                <select value={data.outputLanguage} onChange={(e) => onChange({ outputLanguage: e.target.value })} className="text-[12.5px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
-                    <option value="跟随人设">跟随人设</option>
-                    <option value="中文">中文</option>
-                    <option value="English">English</option>
-                    <option value="日本語">日本語</option>
-                </select>
-            </div>
-            <div className="px-4 py-3 flex items-center justify-between">
-                <span className="text-[13.5px] font-medium text-slate-800">夹杂第二语言</span>
-                <select value={data.secondLanguage} onChange={(e) => onChange({ secondLanguage: e.target.value })} className="text-[12.5px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
-                    <option value="无">无</option>
-                    <option value="English">English</option>
-                    <option value="中文">中文</option>
-                    <option value="日本語">日本語</option>
-                </select>
-            </div>
-            <SettingSwitchRow label="自动译出我的消息" checked={data.autoTranslateMyMsg} onChange={(v) => onChange({ autoTranslateMyMsg: v })} />
+            {([["outputLanguage", "角色输出语言", "跟随人设"], ["secondLanguage", "夹杂第二语言", "无"], ["translateTo", "译文语言", ""]] as const).map(([key, label, fallback]) => (
+                <label key={key} className="px-4 py-3 flex items-center justify-between text-[13.5px] font-medium text-slate-800">
+                    {label}
+                    <select value={data[key]} onChange={e => onChange({ [key]: e.target.value })} className="text-[12.5px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
+                        {fallback && <option>{fallback}</option>}
+                        {translationLanguages.map(language => <option key={language}>{language}</option>)}
+                    </select>
+                </label>
+            ))}
         </>
     );
 }
 
-export function WorldSection({ data, onChange }: PlaySectionProps) {
-    return (
-        <>
-            <div className="px-4 py-3 flex items-center justify-between">
-                <span className="text-[13.5px] font-medium text-slate-800">时间模式</span>
-                <select value={data.timeMode} onChange={(e) => onChange({ timeMode: e.target.value as SafehouseChatSettingsData["timeMode"] })} className="text-[12.5px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
-                    <option value="real">真实时间</option>
-                    <option value="custom">自定义时间</option>
-                    <option value="off">关闭时间感知</option>
-                </select>
-            </div>
-            {data.timeMode === "custom" && (
-                <div className="px-4 py-2.5 bg-slate-50/70">
-                    <input type="text" value={data.customTimeText} onChange={(e) => onChange({ customTimeText: e.target.value })} placeholder="例如：2026年冬夜 23:40" className="w-full text-[12.5px] bg-white border border-slate-200 rounded-lg px-2.5 py-1.5" />
-                </div>
-            )}
-            <SettingSwitchRow label="异地模式（免费天气映射）" desc="填入真实城市后，下一批接入 Open-Meteo 实时天气" badge="接口已就绪" checked={data.longDistanceEnabled} onChange={(v) => onChange({ longDistanceEnabled: v })} />
-            {data.longDistanceEnabled && (
-                <div className="px-4 py-3 grid grid-cols-2 gap-2 bg-slate-50/70">
-                    <div>
-                        <label className="text-[11px] text-slate-500">你的虚拟位置</label>
-                        <input type="text" value={data.userVirtualPlace} onChange={(e) => onChange({ userVirtualPlace: e.target.value })} placeholder="例如：安全屋" className="w-full mt-0.5 text-[12.5px] bg-white border border-slate-200 rounded-lg px-2.5 py-1.5" />
-                    </div>
-                    <div>
-                        <label className="text-[11px] text-slate-500">映射真实城市</label>
-                        <input type="text" value={data.userRealCity} onChange={(e) => onChange({ userRealCity: e.target.value })} placeholder="例如：上海" className="w-full mt-0.5 text-[12.5px] bg-white border border-slate-200 rounded-lg px-2.5 py-1.5" />
-                    </div>
-                    <div>
-                        <label className="text-[11px] text-slate-500">TA 的虚拟位置</label>
-                        <input type="text" value={data.charVirtualPlace} onChange={(e) => onChange({ charVirtualPlace: e.target.value })} placeholder="例如：基地" className="w-full mt-0.5 text-[12.5px] bg-white border border-slate-200 rounded-lg px-2.5 py-1.5" />
-                    </div>
-                    <div>
-                        <label className="text-[11px] text-slate-500">TA 映射真实城市</label>
-                        <input type="text" value={data.charRealCity} onChange={(e) => onChange({ charRealCity: e.target.value })} placeholder="例如：Manchester" className="w-full mt-0.5 text-[12.5px] bg-white border border-slate-200 rounded-lg px-2.5 py-1.5" />
-                    </div>
-                </div>
-            )}
-        </>
-    );
-}
+export { WorldSection } from "./world-section";
 
 export function VoiceSection({ data, onChange, uiState, onUpdateUiState }: PlaySectionProps) {
     const [bookmarkName, setBookmarkName] = useState("");

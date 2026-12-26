@@ -1,5 +1,5 @@
 import type { MemoryWriteScope } from "@/lib/core/tool-registry";
-import { chatDb } from "@/lib/chat-db";
+import { chatDb, dbBulkPutMessages } from "@/lib/chat-db";
 import { loadChatSessions } from "@/lib/chat-storage";
 import { executeToolCalls, type ToolResult } from "@/lib/tool-executor";
 import { archiveCall } from "./archive";
@@ -19,7 +19,7 @@ export async function finishArchive(call: Parameters<typeof archiveCall>[0]) {
     if (!record) throw new Error("未保存通话");
     // The synchronous stores update caches first. Wait for durable history and chat rows before clearing recovery.
     await persistCallHistory();
-    if (previous) await chatDb.messages.bulkPut(entries);
+    if (previous) await dbBulkPutMessages(entries);
     const saved = await chatDb.messages.bulkGet(entries.map(entry => entry.id));
     if (saved.some(row => !row)) throw new Error("未保存通话卡片");
     if (snapshot && call.endedBy !== "declined" && snapshot.characterId === call.characterId

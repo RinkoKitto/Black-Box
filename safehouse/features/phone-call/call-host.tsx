@@ -1,3 +1,4 @@
+import { canForwardEmoji } from "@/features/stickers/policy";
 import { Phone, Video } from "lucide-react";
 import { kvGet, kvSet } from "@/lib/kv-db";
 import { useCallWindowOpen } from "./call-window";
@@ -68,6 +69,7 @@ export function CallHost({ state, session, character, parent, userName, selectin
         const target = loadChatSessions().find(s => s.id === session.id);
         if (!target || target.isGroup || target.isBlacklisted || target.contactId !== character.id
             || !isAppToolEffectAllowed("chat", "write", character.id)) return false;
+        if (!file && !canForwardEmoji(character.id)) return false;
         const msg = pushChatMessage({
             sessionId: session.id, role: "assistant", content,
             ...(file ? { mediaType: "media_file" as const, mediaUrl: file.url,

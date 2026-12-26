@@ -19,7 +19,7 @@ import { loadMemoryConfig } from "./memory-storage";
 import { retrieveCoreMemoriesForPrompt, retrieveMemoriesForPrompt } from "./memory-service";
 import { formatCoreMemories, formatLongTermMemories } from "./memory-injector";
 import { prepareShortTermContext } from "./short-term-assembler";
-import { getCustomStickerExample, getCustomStickerNames } from "./custom-sticker-storage";
+import { stickerPrompt } from "@/features/stickers/policy";
 import { previewMessagesForApi, sendLLMRequest, type ChatEngineError } from "./chat-engine";
 import { applyGeneratedItemsMerge, buildCalendarScheduleMarker, clearGeneratedWeekItems, cloneWeekPlanWithManualEdits, loadCalendarWeekPlan, normalizeGeneratedScheduleItems, restoreCalendarWeekItems } from "./calendar-storage";
 import { getWeekDates, getWeekdayLabel, isCalendarTimeRangeAllowed, normalizeTime, sanitizeScheduleEmoji } from "./calendar-utils";
@@ -263,8 +263,7 @@ export async function resolveCalendarAssemblerInput(
     worldBookActivationContext: wbActivationContext || undefined,
     recentBlocks,
     unifiedRecentItems,
-    customStickerNames: ownerType === "character" ? getCustomStickerNames(ownerId) : "",
-    customStickerExample: ownerType === "character" ? getCustomStickerExample(ownerId) : "",
+    ...(ownerType === "character" && stickerPrompt(ownerId, "", [])),
   } as AssemblerInput);
 
   return {

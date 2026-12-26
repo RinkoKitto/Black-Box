@@ -5,6 +5,7 @@ import {
   type ChatMessage,
   type ChatSession,
 } from "./chat-storage";
+import { validRecordTime } from "@/features/chat-history/model";
 import { getChatImageFromIndexedDB, saveChatImageToIndexedDB } from "./chat-asset-storage";
 import { isMediaStoreRef, loadMediaBlob, storeMediaBlob } from "./media-cache-storage";
 
@@ -82,11 +83,11 @@ function replaceDeep(value: unknown, replacements: Map<string, string>): unknown
 function isValidMessage(value: unknown): value is ChatMessage {
   if (!value || typeof value !== "object") return false;
   const message = value as Partial<ChatMessage>;
-  return typeof message.id === "string"
+  return typeof message.id === "string" && message.id.length > 0
     && typeof message.sessionId === "string"
-    && typeof message.role === "string"
+    && ["assistant", "user", "system", "tool"].includes(message.role || "")
     && typeof message.content === "string"
-    && typeof message.createdAt === "string";
+    && validRecordTime(message.createdAt);
 }
 
 export async function createChatRecordExport(session: ChatSession, name: string): Promise<Blob> {
@@ -124,7 +125,7 @@ export async function createChatRecordExport(session: ChatSession, name: string)
 export async function importChatRecordFile(
   file: File,
   targetSession: ChatSession,
-): Promise<{ inserted: number; skipped: number; mediaRestored: number }> {
+) {
   const parsed = JSON.parse(await file.text()) as Omit<Partial<ChatRecordFile>, "type"> & { type?: string };
   const isKnownType = parsed.type === CHAT_RECORD_FILE_TYPE || parsed.type === LEGACY_CHAT_RECORD_FILE_TYPE;
   if (!isKnownType || parsed.version !== 1 || !Array.isArray(parsed.messages)) {
@@ -132,10 +133,29 @@ export async function importChatRecordFile(
   }
   if (parsed.messages.length > 100_000) throw new Error("聊天记录超过 100000 条，请拆分后再导入");
 
+  const badTimes = parsed.messages.filter(row => !validRecordTime(row?.createdAt));
+  const missingTime = badTimes.filter(row => !row?.createdAt).length;
+  const invalidTime = badTimes.length - missingTime;
+  const validMessages = parsed.messages.filter(isValidMessage);
+  const sourceSessionId = parsed.session?.id || "";
+  const idReplacements = new Map<string, string>();
+  const existing = new Set(loadChatMessages(targetSession.id).map(m => m.id));
+  const toAdd: ChatMessage[] = [];
+  for (const message of validMessages) {
+    const nextId = sourceSessionId === targetSession.id ? message.id : `import_${targetSession.id}_${message.id}`;
+    idReplacements.set(message.id, nextId);
+    if (!existing.has(nextId)) toAdd.push(message);
+    existing.add(nextId);
+  }
+  const repairRefs = new Set(collectMessageMediaCandidates(badTimes.filter(row => !!row)).map(item => item.ref));
+  const repairFile = badTimes.length ? new Blob([JSON.stringify({
+    ...parsed, messages: badTimes, media: Object.fromEntries(Object.entries(parsed.media || {}).filter(([ref]) => repairRefs.has(ref))),
+  }, null, 2)], { type: "application/json" }) : undefined;
+  const needed = new Set(collectMessageMediaCandidates(toAdd).map(item => item.ref));
   const mediaReplacements = new Map<string, string>();
   let mediaRestored = 0;
   for (const [oldRef, entry] of Object.entries(parsed.media || {})) {
-    if (!entry || typeof entry !== "object" || typeof entry.dataUrl !== "string") continue;
+    if (!needed.has(oldRef) || !entry || typeof entry !== "object" || typeof entry.dataUrl !== "string") continue;
     const blob = dataUrlToBlob(entry.dataUrl);
     if (!blob) continue;
     const nextRef = entry.kind === "image-asset"
@@ -149,33 +169,21 @@ export async function importChatRecordFile(
     mediaRestored += 1;
   }
 
-  const validMessages = parsed.messages.filter(isValidMessage);
-  const sourceSessionId = parsed.session?.id || "";
-  const idReplacements = new Map<string, string>();
-  for (const message of validMessages) {
-    const nextId = sourceSessionId === targetSession.id
-      ? message.id
-      : `import_${targetSession.id}_${message.id}`;
-    idReplacements.set(message.id, nextId);
-  }
   const allReplacements = new Map([...mediaReplacements, ...idReplacements]);
-  const baseOrder = loadChatMessages(targetSession.id).length;
-  let skipped = parsed.messages.length - validMessages.length;
-  // 先在内存里一次性完成全部字段的改写（媒体引用、消息 ID、目标会话、
-  // 顺序号），再交给批量接口统一落库。旧的逐条 upsert 路径每条消息都会
-  // 触发全量会话预览重算并对 sessions 表排队一次 clear+bulkPut，几千条
-  // 记录就会冻结主线程、堆积上千个清表事务——那是导入后「数据被清空、
-  // 小手机变成初始状态」的直接来源。
-  const prepared = validMessages.map((source, index) => {
+  let skipped = parsed.messages.length - toAdd.length;
+  const prepared: ChatMessage[] = [];
+  for (const source of toAdd) {
     const replaced = replaceDeep(source, allReplacements) as ChatMessage;
-    return {
+    prepared.push({
       ...replaced,
-      id: idReplacements.get(source.id) || source.id,
+      id: idReplacements.get(source.id)!,
       sessionId: targetSession.id,
-      order: baseOrder + index,
+      content: source.content,
+      createdAt: source.createdAt,
       status: source.status || "sent",
-    };
-  });
+    });
+    if (prepared.length % 1000 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+  }
   let inserted = 0;
   try {
     const result = await bulkUpsertImportedMessages(prepared);
@@ -192,5 +200,5 @@ export async function importChatRecordFile(
     window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId: targetSession.id } }));
     window.dispatchEvent(new CustomEvent(CHAT_MESSAGE_PUSHED_EVENT, { detail: { imported: true, sessionId: targetSession.id } }));
   }
-  return { inserted, skipped, mediaRestored };
+  return { inserted, skipped, mediaRestored, missingTime, invalidTime, repairFile };
 }

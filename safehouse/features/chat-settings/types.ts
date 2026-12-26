@@ -72,6 +72,13 @@ export type MoodSystemConfig = {
     archive: MoodEntry[];
 };
 
+export type WorldCity = {
+    label: string;
+    zone: string;
+    lat: number;
+    lon: number;
+};
+
 export type WeatherSnapshot = {
     city: string;
     resolvedName: string;
@@ -182,13 +189,17 @@ export type SafehouseChatSettingsData = {
 
     // 10. 互动标识（续火花）
     streakEnabled: boolean;
-    streakDays: number;
-    lastChatDate: string;
+    shipThreshold: number;
     streakIcon: string;
 
     // 11. 表情包库
     stickersEnabled: boolean;
     stickerScope: "all" | "exclusive" | "shared";
+    stickerReadAll: boolean;
+    stickerGroups: "all" | string[];
+    stickerSuggestions: boolean;
+    stickerVision: boolean;
+    stickerVisionName: boolean;
     useMyStickers: boolean;
     allowStealMyStickers: boolean;
     stickerVisionCache: boolean;
@@ -203,7 +214,6 @@ export type SafehouseChatSettingsData = {
     outputLanguage: string;
     secondLanguage: string;
     translateTo: string;
-    autoTranslateMyMsg: boolean;
 
     // 14. 世界与感知
     timeMode: "real" | "off" | "custom";
@@ -214,6 +224,8 @@ export type SafehouseChatSettingsData = {
     charVirtualPlace: string;
     charRealCity: string;
     weatherOnlyNoTimezone: boolean;
+    userCity?: WorldCity;
+    charCity?: WorldCity;
     userWeather?: WeatherSnapshot;
     charWeather?: WeatherSnapshot;
 

@@ -39,7 +39,6 @@ export function callToolPrompt(characterId: string, trigger: "user" | "greeting"
     const tools = available(characterId);
     if (!tools.length) return "";
     return [
-        "当前本地时间：" + new Date().toLocaleString("zh-CN"),
         trigger === "user" ? "根据当前对话按需使用工具。" : "本轮是主动问候或安静接话，也可按需使用工具。不要重复之前已完成的操作。",
         "如需执行，按顺序输出最多 " + MAX_CALL_ACTIONS + " 个 [执行动作:动作名(参数JSON)]，每个单独一行。等真实结果再说话，不要假称完成。",
         "给用户记日程用 owner=user。发图片用发送文件的 type=image 和真实 http(s) 图片 url，禁止编造链接。",

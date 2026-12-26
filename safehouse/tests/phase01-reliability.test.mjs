@@ -213,6 +213,9 @@ test("3. Cloud Sync lifecycle closes EventSource on disable or empty URL and ign
 
   const requestedTurns = [];
   const cloudSync = await loadTsModule("lib/cloud-sync.ts", {
+    "chat-auto-translate": {autoTranslateMessages: () => {}},
+    "chat-language": {getChatLanguagePrompt: () => "fixture-language"},
+    "chat-db": {chatDb: {}},
     "follow-up-service": { requestBackgroundChatReply: (...args) => requestedTurns.push(args) },
     "cloud-config": { loadNotifyCloudConfig: () => ({ ...notifyCfg }) },
     "background-activity-config": { loadBgActivityConfig: () => ({ enabled:true, characters: [{characterId:"simon"}] }) },
@@ -223,13 +226,14 @@ test("3. Cloud Sync lifecycle closes EventSource on disable or empty URL and ign
     "native-http": {
       httpFetch: async (url, init) => {
         fetchCalls.push({ url, init });
-        return { ok: true, status: 200, json: async () => ({ messages: [] }) };
+        return { ok: true, status: 200, json: async () => ({ ok:true, messages: [] }) };
       },
     },
     "chat-storage": {
       hydrateChatStorage: async () => {},
       createOrGetSession: (id) => ({ id: `sess_${id}` }),
-      loadChatMessages: () => [],
+      loadChatAppSettings: () => ({}),
+      loadChatMessages: () => [{id:"message", role:"user", content:"PRIVATE_BODY"}],
       persistCloudChatMessage: async (input) => {
         persistCalls.push(input);
         return { inserted: true };
@@ -280,8 +284,12 @@ test("3. Cloud Sync lifecycle closes EventSource on disable or empty URL and ign
 
   // 6) API key policy: includeApiKey=false omits apiKey; includeApiKey=true includes apiKey
   fetchCalls = [];
-  await cloudSync.syncStateToCloud({ includeApiKey: false, manual: true });
+  const legacySync = await cloudSync.syncStateToCloud({ includeApiKey: false, manual: true });
+  assert.match(legacySync.warning, /升级/);
+  assert.doesNotMatch(fetchCalls[0].init.body, /PRIVATE_BODY|recentMessages|apiKey/);
   const bodyNoKey = JSON.parse(fetchCalls[0].init.body);
+  assert.equal(bodyNoKey.characters[0].languagePrompt, "fixture-language");
+  assert.equal(bodyNoKey.characters[0].world.mode, "real");
   assert.equal(bodyNoKey.api.apiKey, undefined);
 
   fetchCalls = [];
@@ -293,6 +301,9 @@ test("3. Cloud Sync lifecycle closes EventSource on disable or empty URL and ign
   fetchCalls = [];
   notifyCfg = { ...notifyCfg, relayUrl: "http://server-a.local:18765", relayToken: "tokA", syncEnabled: true };
   const cloudSyncPinned = await loadTsModule("lib/cloud-sync.ts", {
+    "chat-auto-translate": {autoTranslateMessages: () => {}},
+    "chat-language": {getChatLanguagePrompt: () => ""},
+    "chat-db": {chatDb: {}},
     "follow-up-service": {},
     "cloud-config": { loadNotifyCloudConfig: () => ({ ...notifyCfg }) },
     "background-activity-config": { loadBgActivityConfig: () => ({ characters: [] }) },
@@ -461,7 +472,7 @@ test("legacy exclusions stay local while normal reactions reach the prompt and c
       const load = () => kv.get(key) ?? fallback;
       return {load, save: v => kv.set(key,v), update(fn) {const v=fn(load());kv.set(key,v);return v;}};
     }},
-    "chat-storage": {loadChatMessages: () => history, pushChatMessage: m => m},
+    "chat-storage": {loadChatAppSettings: () => ({}), loadChatMessages: () => history, pushChatMessage: m => m},
   };
   const pipeline = await loadTsModule("lib/core/prompt-pipeline.ts");
   const actions = await loadTsModule("features/message-actions/store.ts", {...stubs, "prompt-pipeline":pipeline});
@@ -483,6 +494,7 @@ test("legacy exclusions stay local while normal reactions reach the prompt and c
   let prompt;
   const call = await loadTsModule("features/phone-call/call-engine.ts", {
     ...stubs,
+    "chat-language": {getChatLanguagePrompt: () => "fixture-language"},
     "settings-storage": {loadApiConfigs:()=>[{apiKey:"fixture"}], loadBindingConfig:()=>({}),resolveBinding:()=>({}),resolveUserIdentity:()=>null},
     "roster-relations-store": {getUserCharRelationPair:()=>({})},
     "@/features/chat-settings": {getCallPreferences:()=>({userNickname:"",mood:{enabled:false}})},
@@ -491,8 +503,111 @@ test("legacy exclusions stay local while normal reactions reach the prompt and c
   });
   await call.requestCallReply({character:{id:"keith",name:"Keith"},sessionId:"test",turns:[],mode:"voice",trigger:"greeting",reserveRequest:()=>true});
   assert.match(prompt,/VISIBLE_FIXTURE/);
+  assert.match(prompt,/fixture-language/);
   assert.doesNotMatch(prompt,/PRIVATE_FIXTURE/);
   assert.deepEqual(kv.get("safehouse-msg-hidden-v1"),{old:true});
+});
+
+test("world edits sync only authorised settings and language, and retain last success on failure", async () => {
+  const kv = new Map();
+  const settings = {timeMode:"off",longDistanceEnabled:false,customApiKey:"private",charVirtualPlace:"previous place"};
+  let status = 200;
+  const calls = [];
+  const mod = await loadTsModule("lib/cloud-sync.ts", {
+    "follow-up-service": {}, "chat-db": {}, "settings-storage": {}, "api-helpers": {},
+    "cloud-config": {loadNotifyCloudConfig:()=>({relayUrl:"http://local.invalid",syncEnabled:true,relayToken:"fixture"})},
+    "background-activity-config": {loadBgActivityConfig:()=>({enabled:true,characters:[{characterId:"A"}]})},
+    "chat-settings/store": {loadChatSettings:()=>settings},
+    "character-storage": {loadCharacters:()=>[{id:"A",persona:"private"}]},
+    "chat-storage": {loadChatAppSettings:()=>({}),createOrGetSession:id=>({id})},
+    "chat-auto-translate": {}, "chat-language": {getChatLanguagePrompt:()=>"English"},
+    "kv-store": {createKvStore:(key,initial)=>({load:()=>kv.get(key)??initial,save:val=>kv.set(key,val)})},
+    "native-http": {httpFetch:async(url,init)=>{
+      calls.push({url,...init});
+      return {status,ok:status===200,json:async()=>({ok:true,capabilities:["world-v1"]})};
+    }},
+  });
+  async function sync() {
+    mod.scheduleWorldSync("A",true);
+    for (let i=0; i<50 && mod.worldSyncStatus("A").pending; i++) await new Promise(r=>setTimeout(r,5));
+  }
+  mod.scheduleWorldSync("B",true);
+  await sync();
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].url,"http://local.invalid/sync/world");
+  assert.equal(calls[0].headers.Authorization,"Bearer fixture");
+  assert.deepEqual(Object.keys(JSON.parse(calls[0].body)).sort(),["characterId","languagePrompt","world"]);
+  assert.doesNotMatch(calls[0].body,/private|previous place|fixture/);
+  assert.match(calls[0].body,/English/);
+  const success = mod.worldSyncStatus("A").successAt;
+  assert.ok(success);
+  status = 404;
+  await sync();
+  assert.match(mod.worldSyncStatus("A").error,/升级/);
+  assert.equal(mod.worldSyncStatus("A").successAt,success);
+});
+
+test("world settings share a fixed instant, isolate characters and disable all clock macros", async () => {
+  const userCity = {label:"海港 · 东区", zone:"Asia/Shanghai", lat:34.25746, lon:108.9323};
+  const charCity = {label:"旧城 · 西区", zone:"Europe/London", lat:51.51, lon:-0.13};
+  const data = {
+    timeMode:"real", longDistanceEnabled:true, weatherOnlyNoTimezone:false,
+    userVirtualPlace:"海岛", charVirtualPlace:"小屋", userCity, charCity, customApiKey:"private",
+  };
+  const w = await loadTsModule("features/chat-settings/world.ts", {
+    "./store": {loadChatSettings:id => id === "A" ? data : {timeMode:"off"}},
+    "native-http": {httpFetch:async()=>{ throw new Error("offline"); }},
+    "kv-store": {createKvStore:()=>({load:()=>({})})},
+  });
+  const winter = new Date("2026-12-31T17:15:00Z");
+  const real = w.chatWorld({id:"A"}, true, winter);
+  assert.match(real.time.systemTime,/2027年1月1日01:15/);
+  assert.match(real.time.characterTime,/2026年12月31日17:15/);
+  assert.match(real.places,/海岛.*天气暂不可用/);
+  assert.doesNotMatch(real.places,/旧城|晴/);
+  assert.equal(w.chatWorld({id:"B"}).places,"");
+  const disabled = w.worldSettings({...data,longDistanceEnabled:false});
+  assert.equal(disabled.character,undefined);
+  assert.equal(disabled.user,undefined);
+  const shared = w.worldSettings({...data,weatherOnlyNoTimezone:true});
+  assert.equal(shared.characterZone,shared.userZone);
+  assert.equal(shared.user.lat,34.26);
+  assert.equal(shared.character.lat,51.51);
+  assert.doesNotMatch(JSON.stringify(shared), /private|旧城/);
+  const fixed = w.worldSettings({...data,timeMode:"custom",customTimeText:"2026-07-01T01:00"});
+  assert.equal(w.worldClock(fixed, winter).characterTime,"2026年6月30日18:00");
+  assert.equal(w.worldSettings({...data,timeMode:"custom",customTimeText:"invalid"}).mode,"off");
+  const macros = await loadTsModule("lib/macro-engine.ts",{"character-storage":{loadCharacters:()=>[]}});
+  const engine = new macros.MacroEngine("A","B");
+  Object.assign(engine,w.worldClock(fixed,winter));
+  assert.equal(engine.expand("{{timestamp:YYYY-MM-DD HH:mm}}"),"2026-07-01 01:00");
+  Object.assign(engine,w.chatWorld({id:"A"},false,winter).time);
+  assert.equal(macros.postProcessTrim(engine.expand("{{time}}{{weekday}}{{timeContext}}{{timestamp}}{{timestamp:HH:mm}}{{characterTime}}{{systemTimeZone}}")), "");
+});
+
+test("weather coalesces city requests, validates input and permits retry after a failed refresh", async () => {
+  let calls=0, state={}, failed=false;
+  const mod=await loadTsModule("features/chat-settings/weather.ts", {
+    "core/kv-store": {createKvStore:()=>({load:()=>state,update:fn=>{state=fn(state);}})},
+    "native-http": {httpFetch:async url=>{
+      assert.match(url,/^https:\/\/api\.open-meteo\.com\//);
+      calls++;
+      return {ok:true,json:async()=>({current:{time:Math.floor(Date.now()/1000),temperature_2m:failed?null:0,weather_code:3}})};
+    }},
+  });
+  const city={label:"city",zone:"Europe/London",lat:51.51,lon:-0.13};
+  const [a,b]=await Promise.all([mod.refreshWeather(city),mod.refreshWeather({...city})]);
+  assert.equal(a,b);
+  assert.equal(a.tempC,0);
+  assert.equal(a.condition,"阴");
+  await mod.refreshWeather(city);
+  assert.equal(calls,1);
+  failed=true;
+  await assert.rejects(mod.refreshWeather(city,true),/有效温度/);
+  assert.equal(mod.cachedWeather(city),a);
+  failed=false;
+  await mod.refreshWeather(city,true);
+  assert.equal(calls,3);
 });
 
 test("call budget caps silence, consecutive failures and total automatic turns", async () => {

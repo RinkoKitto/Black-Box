@@ -3,6 +3,8 @@
 // Provides async persistence behind the synchronous in-memory cache in chat-storage.ts.
 
 import Dexie from "dexie";
+import { emitAppEvent } from "./core/event-bus";
+import type { DaySummary, HistoryBlock, HistoryKey, HistoryRow, HistoryState } from "@/features/chat-history/model";
 import { trackWrite } from "./pending-writes";
 import type { ChatMessage, ChatSession, ChatContact } from "./chat-storage";
 
@@ -21,6 +23,12 @@ class ChatDatabase extends Dexie {
     contacts!: Dexie.Table<ChatContact, string>;
     cloudDelivered!: Dexie.Table<CloudDeliveredRecord, string>;
 
+    history!: Dexie.Table<HistoryRow, HistoryKey>;
+    historyBlocks!: Dexie.Table<HistoryBlock, [string, number]>;
+    historyDays!: Dexie.Table<DaySummary, [string, string]>;
+    historyState!: Dexie.Table<HistoryState, string>;
+    historyDirty!: Dexie.Table<{ id: string }, string>;
+
     constructor() {
         super("AiPhoneChatDB");
         this.version(1).stores({
@@ -34,10 +42,62 @@ class ChatDatabase extends Dexie {
             contacts: "id, characterId",
             cloudDelivered: "id, sessionId, deliveredAt",
         });
+        this.version(3).stores({
+            messages: "id, sessionId, createdAt, [sessionId+order]",
+            history: "[sessionId+at+id], &id",
+            historyBlocks: "[sessionId+hour], *terms",
+            historyDays: "[sessionId+day]",
+            historyState: "id",
+            historyDirty: "id",
+        });
     }
 }
 
 export const chatDb = new ChatDatabase();
+
+// 旧同步调用方仍依赖完整缓存。按主键分段读取，避免单个巨型请求占满主线程。
+async function loadMessageCache() {
+    const messages: ChatMessage[] = [];
+    for (;;) {
+        const tail = messages.at(-1);
+        const rows = await (tail ? chatDb.messages.where("id").above(tail.id) : chatDb.messages.orderBy("id"))
+            .limit(1500).toArray();
+        messages.push(...rows);
+        if (rows.length < 1500) return messages;
+    }
+}
+
+// 与原文同事务落待更新 ID。索引另行分片消费，失败可重试，不会提前确认云消息。
+async function markHistory(ids: string[]) {
+    const state = await chatDb.historyState.get("progress");
+    if (state) {
+        const changed = state.ready ? ids : ids.filter(id => state.through !== undefined && id <= state.through);
+        if (changed.length) await chatDb.historyDirty.bulkPut(changed.map(id => ({ id })));
+    }
+    Dexie.currentTransaction!.on("complete", () => {
+        emitAppEvent("chat-history-changed");
+        if (state?.ready && ids.length) scheduleHistoryUpdate();
+    });
+}
+
+let updateTimer: number | undefined;
+function scheduleHistoryUpdate() {
+    if (updateTimer !== undefined) return;
+    updateTimer = window.setTimeout(() => {
+        updateTimer = undefined;
+        void import("@/features/chat-history/index").then(h => h.ensureHistory())
+            .catch(error => console.warn("[ChatDB] history will retry on next read", error));
+    }, 200);
+}
+
+const messageStores = [chatDb.messages, chatDb.historyDirty, chatDb.historyState];
+
+function writeMessages(rows: ChatMessage[]) {
+    return chatDb.transaction("rw", messageStores, async () => {
+        await chatDb.messages.bulkPut(rows);
+        await markHistory(rows.map(row => row.id));
+    });
+}
 
 // ── Initialization + Migration from localStorage ──
 
@@ -94,7 +154,7 @@ export async function initChatDb(): Promise<{
 
         if (indexedDbHasData) {
             const [messages, sessions, contacts] = await Promise.all([
-                chatDb.messages.toArray(),
+                loadMessageCache(),
                 chatDb.sessions.toArray(),
                 chatDb.contacts.toArray(),
             ]);
@@ -116,7 +176,7 @@ export async function initChatDb(): Promise<{
             const lsContacts: ChatContact[] = rawContacts ? JSON.parse(rawContacts) : [];
 
             if (lsMessages.length > 0) {
-                await chatDb.messages.bulkPut(lsMessages);
+                await writeMessages(lsMessages);
             }
             if (lsSessions.length > 0) {
                 await chatDb.sessions.bulkPut(lsSessions);
@@ -171,7 +231,7 @@ async function loadFromIndexedDbWithRetries(): Promise<{
     for (let attempt = 0; attempt < 3; attempt++) {
         try {
             const [messages, sessions, contacts] = await Promise.all([
-                chatDb.messages.toArray(),
+                loadMessageCache(),
                 chatDb.sessions.toArray(),
                 chatDb.contacts.toArray(),
             ]);
@@ -197,7 +257,7 @@ function safeParse<T>(raw: string | null): T[] {
 // ── Async persistence helpers (fire-and-forget) ──
 
 export function dbPutMessage(msg: ChatMessage): void {
-    trackWrite(chatDb.messages.put(msg)).catch(err => console.warn("[ChatDB] put message failed:", err));
+    trackWrite(writeMessages([msg])).catch(err => console.warn("[ChatDB] put message failed:", err));
 }
 
 export type CloudSessionPatch = {
@@ -222,7 +282,7 @@ export async function dbPutCloudMessageAtomic(
     sessionPatch?: CloudSessionPatch,
 ): Promise<{ inserted: boolean; message: ChatMessage; updatedSession?: ChatSession }> {
     return trackWrite(
-        chatDb.transaction("rw", chatDb.messages, chatDb.cloudDelivered, chatDb.sessions, async () => {
+        chatDb.transaction("rw", [...messageStores, chatDb.cloudDelivered, chatDb.sessions], async () => {
             const existingDelivered = await chatDb.cloudDelivered.get(cloudId);
             if (existingDelivered) {
                 const existing = await chatDb.messages.get(existingDelivered.messageId);
@@ -240,13 +300,9 @@ export async function dbPutCloudMessageAtomic(
             }
 
             // Compute next order atomically inside the transaction from live DB rows.
-            const sessionMessages = await chatDb.messages.where("sessionId").equals(msg.sessionId).toArray();
-            let dbMaxOrder = -1;
-            for (const item of sessionMessages) {
-                if (typeof item.order === "number" && Number.isFinite(item.order) && item.order > dbMaxOrder) {
-                    dbMaxOrder = item.order;
-                }
-            }
+            const latest = await chatDb.messages.where("[sessionId+order]")
+                .between([msg.sessionId, -Infinity], [msg.sessionId, Infinity]).last();
+            const dbMaxOrder = latest?.order ?? -1;
             const requestedOrder = typeof msg.order === "number" && Number.isFinite(msg.order) ? msg.order : 0;
             const committedMsg: ChatMessage = {
                 ...msg,
@@ -254,6 +310,7 @@ export async function dbPutCloudMessageAtomic(
             };
 
             await chatDb.messages.put(committedMsg);
+            await markHistory([committedMsg.id]);
             await chatDb.cloudDelivered.put({
                 id: cloudId,
                 messageId: committedMsg.id,
@@ -284,7 +341,7 @@ export async function dbPutCloudMessageAtomic(
 }
 
 export function dbPutMessages(msgs: ChatMessage[]): void {
-    trackWrite(chatDb.messages.bulkPut(msgs)).catch(err => console.warn("[ChatDB] bulkPut messages failed:", err));
+    trackWrite(writeMessages(msgs)).catch(err => console.warn("[ChatDB] bulkPut messages failed:", err));
 }
 
 // 可等待、错误上抛、分块提交的批量写入。导入聊天记录这类大批量落库必须
@@ -294,21 +351,34 @@ const DB_BULK_PUT_CHUNK = 2000;
 export async function dbBulkPutMessages(msgs: ChatMessage[]): Promise<void> {
     if (msgs.length === 0) return;
     for (let start = 0; start < msgs.length; start += DB_BULK_PUT_CHUNK) {
-        await chatDb.messages.bulkPut(msgs.slice(start, start + DB_BULK_PUT_CHUNK));
+        await writeMessages(msgs.slice(start, start + DB_BULK_PUT_CHUNK));
     }
 }
 
 export function dbDeleteMessage(id: string): void {
-    trackWrite(chatDb.messages.delete(id)).catch(err => console.warn("[ChatDB] delete message failed:", err));
+    dbDeleteMessagesByIds([id]);
+}
+
+async function dbClearSessionHistory(sessionId: string) {
+    await chatDb.history.where(":id").between([sessionId, -Infinity, ""], [sessionId, Infinity, ""]).delete();
+    await chatDb.historyDays.where(":id").between([sessionId, ""], [sessionId, "\uffff"]).delete();
+    await chatDb.historyBlocks.where(":id").between([sessionId, -Infinity], [sessionId, Infinity]).delete();
 }
 
 export function dbDeleteMessagesBySession(sessionId: string): void {
-    trackWrite(chatDb.messages.where("sessionId").equals(sessionId).delete())
+    trackWrite(chatDb.transaction("rw", [...messageStores, chatDb.history, chatDb.historyDays, chatDb.historyBlocks], async () => {
+        await chatDb.messages.where("sessionId").equals(sessionId).delete();
+        await dbClearSessionHistory(sessionId);
+        await markHistory([]);
+    }))
         .catch(err => console.warn("[ChatDB] delete session messages failed:", err));
 }
 
 export function dbDeleteMessagesByIds(ids: string[]): void {
-    trackWrite(chatDb.messages.bulkDelete(ids)).catch(err => console.warn("[ChatDB] bulkDelete messages failed:", err));
+    trackWrite(chatDb.transaction("rw", messageStores, async () => {
+        await chatDb.messages.bulkDelete(ids);
+        await markHistory(ids);
+    })).catch(err => console.warn("[ChatDB] bulkDelete messages failed:", err));
 }
 
 export function dbPutSession(session: ChatSession): void {

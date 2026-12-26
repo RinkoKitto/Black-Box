@@ -96,7 +96,7 @@ className="border-none bg-transparent ts-18 cursor-pointer p-0.5 rounded-lg flex
 // ── Sticker Panel ─────────────────────────────
 
 interface StickerPanelProps {
-    onSend: (name: string, stickerUrl?: string) => void;
+    onSend: (name: string, stickerUrl?: string, stickerId?: string) => void;
     characterId?: string;
     characterIds?: string[];
 }
@@ -156,11 +156,12 @@ export function StickerPanel({ onSend, characterId, characterIds }: StickerPanel
                     </div>
                 )}
                 {activePack?.stickers.map(sticker => {
-                    const url = packUrlMap[`${activePack.id}:${sticker.name}`];
+                    const url = packUrlMap[`${activePack.id}:${sticker.id}`];
                     return (
                         <button
                             key={`${activePack.id}:${sticker.id}`}
-                            onClick={() => onSend(sticker.name, url)}
+                            disabled={!url}
+                            onClick={() => onSend(sticker.name, url, sticker.id)}
                             title={sticker.name}
                             className="border-none bg-transparent cursor-pointer p-1 rounded-lg flex flex-col items-center justify-start gap-0.5 min-h-[62px] min-w-0 overflow-hidden"
                         >

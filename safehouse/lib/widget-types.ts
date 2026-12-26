@@ -54,7 +54,10 @@ export type WidgetSize =
   | "5x4"
   | "6x4";
 
+export type WidgetRect = { x: number; y: number; width: number; height: number };
+
 export type WidgetInstance = {
+  bounds?: WidgetRect;
   id: string;
   type: WidgetType;
   size: WidgetSize;

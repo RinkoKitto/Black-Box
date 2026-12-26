@@ -16,6 +16,8 @@ import {
     dbReplaceSessions,
     dbBulkPutMessages,
 } from "./chat-db";
+import { validRecordTime } from "@/features/chat-history/model";
+import { filterAssistantStickers } from "@/features/stickers/policy";
 import { resolveUserIdentity } from "./settings-storage";
 import { loadCharacters, saveCharacters } from "./character-storage";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
@@ -163,6 +165,10 @@ export type ChatMessage = {
         quoteMessageId?: string;  // 引用消息 ID
         quotePreview?: string;    // 引用消息预览文本
         quoteRole?: ChatMessageRole; // 引用消息的 role
+        stickerId?: string;
+        stickerAssetId?: string;
+        stickerSummary?: string; // Prompt-only, never persisted by recognition.
+        stickerSource?: "exclusive" | "shared" | "personal" | "borrowed" | "builtin";
         stickerUrl?: string;      // 表情包图片路径
         diceFace?: number;        // 骰子点数（1-6），气泡翻滚后定格并与全屏动效一致
         pokeSender?: string;      // 拍一拍发起人名字
@@ -825,6 +831,7 @@ let _msgIndexRef: ChatMessage[] | null = null;
 let _msgIndexLen = -1;
 let _msgIndexVersion = -1;
 let _sessionMsgIndex: Map<string, ChatMessage[]> | null = null;
+const userStickers = new Map<string, ChatMessage[]>();
 
 function touchMessages(): void {
     _messagesMutationVersion++;
@@ -839,7 +846,12 @@ function getSessionMessageIndex(): Map<string, ChatMessage[]> {
         return _sessionMsgIndex;
     }
     const index = new Map<string, ChatMessage[]>();
+    userStickers.clear();
     for (const msg of cache) {
+        if (msg.role === "user" && msg.mediaType === "sticker" && !msg.isRetracted) {
+            const sent = userStickers.get(msg.sessionId);
+            if (sent) sent.push(msg); else userStickers.set(msg.sessionId, [msg]);
+        }
         const arr = index.get(msg.sessionId);
         if (arr) arr.push(msg); else index.set(msg.sessionId, [msg]);
     }
@@ -1079,6 +1091,12 @@ function normalizeLegacyTextToolHistory(messages: ChatMessage[]): {
     items: ChatMessage[];
     changedMessages: ChatMessage[];
 } {
+    if (!messages.some(m =>
+        (m.mediaType === "tool_result" && !m.nativeToolResult && (m.role === "user" || m.role === "assistant")) ||
+        (m.mediaType === "tool_notice" && m.role === "assistant" && m.rawResponseText && m.responseBatchId)
+    )) {
+        return { items: messages, changedMessages: [] };
+    }
     const byId = new Map(messages.map(message => [message.id, message]));
     const changed = new Map<string, ChatMessage>();
     const added: ChatMessage[] = [];
@@ -1371,7 +1389,7 @@ export function createOrGetSession(contactId: string): ChatSession {
         updatedAt: new Date().toISOString(),
         isPinned: false,
         bilingualTranslationEnabled: true,
-        collapseBilingualTranslation: true,
+        collapseBilingualTranslation: false,
     };
     saveChatSessions([newSession, ...sessions]); // Prepend new session
     return newSession;
@@ -1387,7 +1405,7 @@ export function createGroupSession(groupName: string, participantIds: string[], 
         updatedAt: new Date().toISOString(),
         isPinned: false,
         bilingualTranslationEnabled: true,
-        collapseBilingualTranslation: true,
+        collapseBilingualTranslation: false,
         visionImagePromptLimit: DEFAULT_VISION_IMAGE_PROMPT_LIMIT,
         isGroup: true,
         groupName,
@@ -1428,9 +1446,14 @@ export function reassignChatSessionMessages(fromSessionId: string, toSessionId: 
 // ── CRUD for Messages ─────────────────────────
 export function loadChatMessages(sessionId: string, limit?: number): ChatMessage[] {
     if (!_hydrated && typeof window !== "undefined") void hydrateChatStorage();
-    const all = getSortedSessionMessages(sessionId);
-    if (limit && limit < all.length) return all.slice(-limit);
-    return all;
+    if (limit && limit > 0) return getSessionMessageIndex().get(sessionId)?.slice(-limit) ?? [];
+    return getSortedSessionMessages(sessionId);
+}
+
+/** Reuse the session index; no full-history clone or scan per generation or sticker. */
+export function loadStickerContext(sessionId: string): ChatMessage[] {
+    const recent = loadChatMessages(sessionId, 10);
+    return [...(userStickers.get(sessionId) ?? []), ...recent];
 }
 
 function createMessageId(): string {
@@ -1468,6 +1491,12 @@ export function pushChatMessage(msg: Omit<ChatMessage, "id" | "createdAt" | "sta
     // 聊天页生成、后台兜底回复、follow-up 等所有落库路径全覆盖。
     if (newMsg.role === "assistant") {
         const sessionForBlock = _sessionsCache.find(s => s.id === newMsg.sessionId);
+        if (newMsg.mediaType === "sticker") {
+            // A delayed draft may have lost permission since parsing.
+            const [allowed] = filterAssistantStickers(sessionForBlock, [newMsg], newMsg.senderCharacterId, loadStickerContext(newMsg.sessionId));
+            if (!allowed) return { ...newMsg, mediaType: undefined, mediaData: undefined, content: "", status: "rejected" };
+            newMsg.mediaData = allowed.mediaData;
+        }
         if (sessionForBlock && !sessionForBlock.isGroup && sessionForBlock.isBlacklisted) {
             newMsg.status = "rejected";
         }
@@ -1656,11 +1685,11 @@ export async function persistCloudChatMessage(input: {
 export function upsertImportedChatMessage(msg: ChatMessage): { message: ChatMessage; inserted: boolean } {
     const existing = _messagesCache.find(item => item.id === msg.id);
     if (existing) return { message: existing, inserted: false };
+    if (!validRecordTime(msg.createdAt)) throw new Error("请修复消息时间后重新导入");
 
     const newMsg: ChatMessage = {
         ...msg,
         status: msg.status || "sent",
-        createdAt: msg.createdAt || new Date().toISOString(),
         order: typeof msg.order === "number" ? msg.order : getNextMessageOrder(msg.sessionId),
     };
 
@@ -1703,42 +1732,41 @@ export async function bulkUpsertImportedMessages(
     if (messages.length === 0) return { insertedCount: 0, skippedCount: 0 };
 
     const existingIds = new Set(_messagesCache.map(item => item.id));
-    const nextOrderBySession = new Map<string, number>();
     const inserted: ChatMessage[] = [];
     let skippedCount = 0;
-
     for (const source of messages) {
-        if (existingIds.has(source.id)) {
-            skippedCount += 1;
+        if (existingIds.has(source.id) || !validRecordTime(source.createdAt)) {
+            skippedCount++;
             continue;
         }
-        let order = getStableMessageOrder(source);
-        if (order === null) {
-            const sessionId = source.sessionId || "";
-            const next = nextOrderBySession.get(sessionId) ?? getNextMessageOrder(sessionId);
-            nextOrderBySession.set(sessionId, next + 1);
-            order = next;
-        }
-        const newMsg: ChatMessage = {
-            ...source,
-            status: source.status || "sent",
-            createdAt: source.createdAt || new Date().toISOString(),
-            order,
-        };
-        existingIds.add(newMsg.id);
-        inserted.push(newMsg);
+        existingIds.add(source.id);
+        inserted.push({ ...source, status: source.status || "sent" });
     }
+    if (!inserted.length) return { insertedCount: 0, skippedCount };
 
-    if (inserted.length === 0) return { insertedCount: 0, skippedCount };
-
-    // concat 而不是 push(...arr)：超大数组（数万条）展开会触发 RangeError。
-    _messagesCache = _messagesCache.concat(inserted);
-    // 可等待、分块、错误上抛的真实落库；失败时调用方能感知并提示用户，
-    // 而不是内存里「导入成功」、重启后数据消失。
+    const affectedSessionIds = new Set(inserted.map(msg => msg.sessionId));
+    const orderChanges = new Map<string, number>();
+    const incoming = new Set(inserted);
+    for (const id of affectedSessionIds) {
+        const all = [...(getSessionMessageIndex().get(id) ?? []), ...inserted.filter(m => m.sessionId === id)];
+        const byTime = all.map(msg => ({ msg, at: getMessageTimeValue(msg) }));
+        byTime.sort((a,b) => a.at - b.at || (a.msg.id < b.msg.id ? -1 : a.msg.id > b.msg.id ? 1 : 0));
+        byTime.forEach(({ msg }, order) => {
+            if (incoming.has(msg)) msg.order = order;
+            else if (msg.order !== order) orderChanges.set(msg.id, order);
+        });
+    }
+    // 仅调整旧行的顺序，不用导入开始时的快照覆盖期间发生的编辑。
     await dbBulkPutMessages(inserted);
+    const changes = Array.from(orderChanges, ([key, order]) => ({ key, changes: { order } }));
+    for (let i = 0; i < changes.length; i += 1000) await chatDb.messages.bulkUpdate(changes.slice(i, i + 1000));
+    if (changes.length) _messagesCache = _messagesCache.map(msg => {
+        const order = orderChanges.get(msg.id);
+        return order === undefined ? msg : { ...msg, order };
+    });
+    _messagesCache = _messagesCache.concat(inserted);
 
     // 会话预览 / updatedAt 只在全部落库后统一刷新一次。
-    const affectedSessionIds = new Set(inserted.map(msg => msg.sessionId));
     const sessions = loadChatSessions();
     let sessionsChanged = false;
     for (const sessionId of affectedSessionIds) {
@@ -2278,6 +2306,25 @@ export function updateMessageMediaStatus(messageId: string, newStatus: "pending"
     touchMessages();
         dbPutMessage(_messagesCache[idx]);
     }
+}
+
+// 翻译期间用户可能改文、撤回或切换到历史窗口。
+export async function persistChatTranslation(source: ChatMessage, translated: string): Promise<boolean> {
+    const unchanged = (row?: ChatMessage) => row?.sessionId === source.sessionId && !row.isRetracted
+        && row.content === source.content && row.mediaType === source.mediaType
+        && row.mediaData?.manualTranslation === source.mediaData?.manualTranslation;
+    const current = _messagesCache.find(m => m.id === source.id);
+    if (current) {
+        if (!unchanged(current)) return false;
+        updateMessageMediaData(current.id, { ...current.mediaData, manualTranslation: translated });
+        return true;
+    }
+    return chatDb.transaction("rw", chatDb.messages, async () => {
+        const row = await chatDb.messages.get(source.id);
+        if (!row || !unchanged(row)) return false;
+        await chatDb.messages.update(row.id, { mediaData: { ...row.mediaData, manualTranslation: translated } });
+        return true;
+    });
 }
 
 /** Update the full mediaData of a message (for group red packet claims, etc.). */

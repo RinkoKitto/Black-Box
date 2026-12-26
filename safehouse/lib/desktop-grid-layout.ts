@@ -23,8 +23,9 @@ import {
   type DesktopIconLayout,
   type DesktopPageKey,
 } from "./desktop-layout-storage";
-import { GRID_COLS, GRID_ROWS, WIDGET_SIZE_CELLS, type WidgetInstance } from "./widget-types";
-import { buildOccupancyGrid, canPlaceWidget, createDefaultWidgets } from "./widget-storage";
+import { GRID_COLS, GRID_ROWS, type WidgetInstance } from "./widget-types";
+import { fitRect, validRect, widgetConflict, widgetRect, widgetSpan, withRect } from "./widget-geometry";
+import { createDefaultWidgets } from "./widget-storage";
 
 export type DesktopLayout = DesktopIconLayout;
 
@@ -92,7 +93,7 @@ export function normalizePageV2(
       : migrateLegacyDesktopIconId(id);
     if (!iconId || (!isFolderIconId(iconId) && !allKnown.has(iconId))) continue;
     if (seenIds.has(iconId)) continue;
-    if (row < 1 || row > GRID_ROWS || col < 1 || col > GRID_COLS) continue;
+    if (!Number.isInteger(row) || !Number.isInteger(col) || row < 1 || row > GRID_ROWS || col < 1 || col > GRID_COLS) continue;
     const cellKey = `${row},${col}`;
     if (seenCells.has(cellKey)) continue;
     if (widgetOcc[row - 1][col - 1]) continue;
@@ -158,10 +159,15 @@ export function normalizeLayout(
     ...widgets.map((widget) => widget.page).filter((page) => Number.isInteger(page) && page >= 1)
   );
   const layout = {} as DesktopLayout;
+  const placedIds = new Set(dockIds);
   for (let page = 1; page <= maxPage; page += 1) {
     const pageKey = getDesktopPageKey(page);
     layout[pageKey] = normalizePageV2(candidate[pageKey], widgets.filter(w => w.page === page), folderIds)
-      .filter((ic) => !dockIds.has(ic.id));
+      .filter(ic => {
+        if (placedIds.has(ic.id)) return false;
+        placedIds.add(ic.id);
+        return true;
+      });
   }
 
   const allPlaced = new Set<DesktopIconId>(getDesktopIconLayoutItems(layout).map(ic => ic.id));
@@ -249,7 +255,7 @@ export function buildWidgetOccupancy(pageWidgets: WidgetInstance[]): boolean[][]
     Array.from({ length: GRID_COLS }, () => false)
   );
   for (const w of pageWidgets) {
-    const [rows, cols] = WIDGET_SIZE_CELLS[w.size];
+    const [rows, cols] = widgetSpan(w);
     for (let dr = 0; dr < rows; dr++) {
       for (let dc = 0; dc < cols; dc++) {
         const r = w.row - 1 + dr;
@@ -396,10 +402,13 @@ export function sanitizeWidgetsForLayout(_layout: DesktopLayout, widgets: Widget
 
   for (const page of pageNumbers) {
     for (const w of widgets.filter((widget) => widget.page === page)) {
-      const grid = buildOccupancyGrid([], normalized, page);
-      if (canPlaceWidget(grid, w.size, w.row, w.col)) {
-        normalized.push(w);
+      const rect = widgetRect(w);
+      let item = validRect(rect) ? w : withRect(w, fitRect(rect));
+      // 旧版重叠的实例单独移到空页，绝不因位置冲突删除用户组件。
+      if (widgetConflict(item, normalized)) {
+        item = { ...item, page: Math.max(...pageNumbers, ...normalized.map(o => o.page)) + 1 };
       }
+      normalized.push(item);
     }
   }
 
@@ -416,6 +425,7 @@ export function sameWidgetOrder(a: WidgetInstance[], b: WidgetInstance[]): boole
       x.page !== y.page ||
       x.row !== y.row ||
       x.col !== y.col ||
+      x.bounds !== y.bounds ||
       x.size !== y.size ||
       x.type !== y.type
     ) {

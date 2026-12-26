@@ -1,3 +1,4 @@
+import { validRect, widgetSpan, withRect } from "./widget-geometry";
 import type { IconPosition } from "@/lib/desktop-config";
 import {
   GRID_COLS,
@@ -38,6 +39,7 @@ export function loadWidgets(): WidgetInstance[] {
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter(isValidWidget)
+      .map(w => validRect(w.bounds) ? withRect(w, w.bounds) : { ...w, bounds: undefined })
       // 已移除的桌宠小组件直接过滤掉，避免桌面留下渲染为空的 2x2 空白格
       .filter((widget) => widget.type !== "mascot")
       .map((widget) => (
@@ -81,7 +83,7 @@ function isValidWidget(w: unknown): w is WidgetInstance {
   return (
     typeof o.id === "string" &&
     typeof o.type === "string" &&
-    typeof o.size === "string" &&
+    typeof o.size === "string" && Object.hasOwn(WIDGET_SIZE_CELLS, o.size) &&
     page !== null &&
     typeof o.row === "number" &&
     typeof o.col === "number"
@@ -106,7 +108,7 @@ export function buildOccupancyGrid(
   // Place widgets
   for (const w of widgets) {
     if (w.page !== page) continue;
-    const [rows, cols] = WIDGET_SIZE_CELLS[w.size];
+    const [rows, cols] = widgetSpan(w);
     for (let dr = 0; dr < rows; dr++) {
       for (let dc = 0; dc < cols; dc++) {
         const r = w.row - 1 + dr;

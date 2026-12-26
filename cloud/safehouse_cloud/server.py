@@ -14,6 +14,8 @@ from typing import Any
 from .engine import HeartbeatEngine
 from .store import CloudStore
 
+SERVICE = {"service": "safehouse-cloud", "version": "0.1.2", "capabilities": ["world-v1"]}
+
 
 class SSEBroker:
     def __init__(self) -> None:
@@ -74,6 +76,9 @@ def create_server(
             raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self._send_cors()
+            if status in (401, 413):
+                # Rejected POST bodies have not been read from this keep-alive connection.
+                self.send_header("Connection", "close")
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
@@ -104,7 +109,7 @@ def create_server(
             path = parsed.path
 
             if path == "/health":
-                self._send_json(200, {"ok": True, "service": "safehouse-cloud", "version": "0.1.1"})
+                self._send_json(200, {"ok": True, **SERVICE})
                 return
 
             if not self._check_auth():
@@ -164,9 +169,29 @@ def create_server(
                 self._send_json(400, {"error": "invalid_json"})
                 return
 
-            if path == "/sync/state":
-                updated_ms = store.save_state(body)
-                self._send_json(200, {"ok": True, "updatedAtMs": updated_ms})
+            if path == "/sync/pause":
+                if not isinstance(body, dict) or ("characterId" in body and not (isinstance(body["characterId"], str) and body["characterId"])):
+                    self._send_json(400, {"error": "invalid_character"})
+                    return
+                store.pause(body.get("characterId"))
+                self._send_json(200, {"ok": True, **SERVICE})
+                return
+
+            if path in ("/sync/state", "/sync/world"):
+                try:
+                    if not isinstance(body, dict):
+                        raise ValueError("invalid state")
+                    if path == "/sync/world":
+                        updated_ms = store.update_world(body.get("characterId", ""), body.get("world"), body.get("languagePrompt"))
+                    else:
+                        updated_ms = store.save_state(body)
+                except ValueError:
+                    self._send_json(400, {"error": "invalid_settings"})
+                    return
+                except LookupError:
+                    self._send_json(409, {"error": "sync_rules_first"})
+                    return
+                self._send_json(200, {"ok": True, "updatedAtMs": updated_ms, **SERVICE})
                 return
 
             if path == "/sync/ack":

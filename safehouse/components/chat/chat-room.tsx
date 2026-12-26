@@ -1,4 +1,6 @@
 "use client";
+import { autoTranslateMessages } from "@/lib/chat-auto-translate";
+import { chatLanguageSettings } from "@/lib/chat-language";
 import { isTransientMessage } from "./chat-message-window";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -16,7 +18,7 @@ import {
     resolveChatBackgroundImage,
     resolveChatUserAvatar,
 } from "@/lib/chat-storage";
-import { MediaDetailModal, prewarmStickerCache } from "./message-bubble";
+import { MediaDetailModal } from "./message-bubble";
 import { GeneratedImageErrorDialog } from "./generated-image-error-dialog";
 import { PhotoInputModal, TextPhotoModal, VoiceRecordModal, RedPacketModal, LocationInputModal, SystemInstructionModal } from "./rich-input-modals";
 import { getStatusRegionConfig, isCustomStatusRegionActive, STATUS_REGION_UPDATED_EVENT } from "@/lib/chat-status-region";
@@ -24,6 +26,7 @@ import { useChatBottomReserve } from "./use-chat-bottom-reserve";
 import { createPortal } from "react-dom";
 import { CHARACTERS_UPDATED_EVENT, loadCharacters } from "@/lib/character-storage";
 import { Character } from "@/lib/character-types";
+import { HistoryHeader } from "@/features/chat-history/interaction";
 import { SafehouseChatSettings } from "@/features/chat-settings/chat-settings-view";
 import { loadChatSettings } from "@/features/chat-settings/store";
 import { CallHost, useCallHost } from "@/features/phone-call/call-host";
@@ -106,6 +109,15 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [imageGenerationFailure, setImageGenerationFailure] = useState<string | null>(null);
     const [showPlusMenu, setShowPlusMenu] = useState(false);
     const [showSettings, setShowSettings] = useState(false);
+    const openedForTranslation = useRef("");
+    useEffect(() => {
+        if (openedForTranslation.current === session.id || messages.at(-1)?.sessionId !== session.id) return;
+        openedForTranslation.current = session.id;
+        autoTranslateMessages(session.id, messages.slice(-12));
+    }, [messages, session.id]);
+    const expandTranslation = useMemo(() => chatLanguageSettings(
+        loadChatSessions().find(s => s.id === session.id) ?? session
+    ).autoExpandTranslate, [session, showSettings]);
     const [userIdentity, setUserIdentity] = useState<UserIdentity | null>(null);
 
     const [chatAppSettingsRevision, setChatAppSettingsRevision] = useState(0);
@@ -244,6 +256,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         }
     }, []);
 
+    useEffect(() => onAppEvent("sticker-vision-error", detail => {
+        if (detail.sessionId === session.id) showChatToast(detail.message, 4000);
+    }), [session.id, showChatToast]);
+
     const showPersistentChatToast = useCallback((text: string) => {
         clearTimeout(chatToastTimer.current);
         setChatToast(text);
@@ -301,17 +317,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         resetTransientMessages();
         setActiveMessageId(null);
 
-        // Prewarm sticker cache for all relevant characters, then load messages
         const msgs = prepareInitialWindow();
-        let cancelled = false;
-        const charIds = session.isGroup && session.participantIds
-            ? session.participantIds
-            : [session.contactId];
-        Promise.all(charIds.map(id => prewarmStickerCache(id))).then(() => {
-            if (cancelled) return;
-
-            showInitialWindow(msgs);
-        });
+        showInitialWindow(msgs);
 
         // If a background generation is still in progress, show loading indicator.
         // Old or expired locks are cleared so the room cannot stay frozen forever.
@@ -358,7 +365,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             kvRemove(pendingKey);
             void runManagedGeneration({ history: msgs, onDecline: triggerReply });
         }
-        return () => { cancelled = true; };
+
     }, [session.id]);
 
     // Sync current session+messages to debug store for DebugPromptPanel
@@ -694,7 +701,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     } : undefined;
 
     return (
-        <div ref={wrapperRef} className={`session-${session.id} chat-room-wrapper im-chat-room page-shell inset-0 flex flex-col z-20`} style={chatRoomBackgroundStyle} {...(!session.isGroup ? { "data-imessage-private": "" } : {})} {...(bgLoading ? { "data-loading": "" } : {})} {...(bgImageResolved ? { "data-has-bg-image": "" } : {})} {...(showSettings ? { "data-settings-open": "" } : {})}>
+        <div ref={wrapperRef} className={`session-${session.id} chat-room-wrapper im-chat-room page-shell inset-0 flex flex-col z-20`} style={chatRoomBackgroundStyle} {...(!session.isGroup ? { "data-imessage-private": "" } : {})} {...(bgLoading ? { "data-loading": "" } : {})} {...(bgImageResolved ? { "data-has-bg-image": "" } : {})} {...(timeline.historyDay ? { "data-history-open": "" } : {})} {...(showSettings && !timeline.historyDay ? { "data-settings-open": "" } : {})}>
             {/* CSS priority: session > global chat info > homepage appearance CSS. */}
             {globalChatCSS && (
                 <SessionCustomCSS css={globalChatCSS} scope={`.session-${session.id}`} />
@@ -703,15 +710,21 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 <SessionCustomCSS css={liveCSS} scope={`.session-${session.id}`} />
             )}
 
-            <ChatRoomHeader
+            {timeline.historyDay ? <HistoryHeader day={timeline.historyDay} sessionId={session.id} error={timeline.historyError}
+                characterId={session.isGroup ? "group:" + session.id : character?.id || session.contactId}
+                onBack={showSettings ? timeline.leaveHistory : undefined}
+                onLatest={() => { setShowSettings(false); timeline.leaveHistory(); }}/>
+              : <ChatRoomHeader
+                onJump={jumpToStoredMessage}
                 session={session} character={character} isGenerating={isGenerating}
                 showCallMenu={showCallMenu} setShowCallMenu={setShowCallMenu}
                 setActiveCall={setActiveCall} confirmDial={calls.confirmDial} toggleConfirm={calls.toggleConfirm} onBack={onBack}
                 onSettings={() => setShowSettings(true)}
                 onHistory={() => calls.openHistory()}
-            />
+            />}
 
             <ChatStage
+                expandTranslation={expandTranslation}
                 session={session} character={character} userIdentity={userIdentity}
                 display={display} projection={projection} timeline={timeline} menu={menu}
                 activeMessageId={activeMessageId} editingMessageId={editor.editingMessageId}
@@ -783,13 +796,13 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 onSendText={handleSendText}
                 onStopGeneration={clearStuckGeneration}
                 onTriggerAIResponse={triggerAIResponse}
-                onSendSticker={(name, url) => { setShowStickerPanel(false); sendRichMessage("sticker", { label: name, stickerUrl: url }); }}
+                onSendSticker={(name, url, stickerId) => { setShowStickerPanel(false); sendRichMessage("sticker", { label: name, stickerUrl: url, stickerId }); }}
             />
             )}
 
             {/* Settings Panel — portaled outside session-scoped CSS, preserves chat room mount */}
             {showSettings && wrapperRef.current?.parentElement && createPortal(
-                <div className="chat-settings-layer absolute inset-0 z-50">
+                <div className="chat-settings-layer absolute inset-0 z-50" style={{display: timeline.historyDay ? "none" : undefined}}>
                     <SafehouseChatSettings
                         session={session}
                         onClose={() => {
@@ -797,10 +810,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             // Reload messages in case history was cleared
                             syncMessagesFromStorage();
                         }}
-                        onJumpToMessage={(messageId) => {
-                            setShowSettings(false);
-                            jumpToStoredMessage(messageId);
-                        }}
+                        onJumpToMessage={jumpToStoredMessage}
                         onToolHistoryCleared={syncMessagesFromStorage}
                         onDeleteFriend={() => onBack()}
                         onSessionDeleted={() => {

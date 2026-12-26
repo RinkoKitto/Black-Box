@@ -5,38 +5,8 @@ import { Eye } from "lucide-react";
 import { Toggle } from "@/components/ui/form";
 import { Input } from "@/components/ui/form";
 import { loadApiConfigs } from "@/lib/settings-storage";
-import { kvGet, kvSet, registerKvMigration } from "@/lib/kv-db";
-
-const VISION_API_KEY = "safehouse_vision_api_v1";
-registerKvMigration(VISION_API_KEY);
-
-export type VisionApiConfig = {
-    enabled: boolean;
-    mode: "preset" | "custom";
-    presetId: string;
-    baseUrl: string;
-    apiKey: string;
-    model: string;
-};
-
-const DEFAULT_VISION: VisionApiConfig = {
-    enabled: false,
-    mode: "preset",
-    presetId: "",
-    baseUrl: "",
-    apiKey: "",
-    model: "gpt-4o-mini",
-};
-
-export function loadVisionApiConfig(): VisionApiConfig {
-    const raw = kvGet(VISION_API_KEY);
-    if (!raw) return DEFAULT_VISION;
-    try {
-        return { ...DEFAULT_VISION, ...(JSON.parse(raw) as Partial<VisionApiConfig>) };
-    } catch {
-        return DEFAULT_VISION;
-    }
-}
+import { kvSet } from "@/lib/kv-db";
+import { loadVisionApiConfig, VISION_API_KEY, type VisionApiConfig } from "@/lib/vision-api-storage";
 
 export function VisionApiSettings({ onNotice }: { onNotice?: (msg: string) => void }) {
     const [config, setConfig] = useState<VisionApiConfig>(() => loadVisionApiConfig());

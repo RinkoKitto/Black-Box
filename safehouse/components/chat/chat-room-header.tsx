@@ -1,5 +1,7 @@
 "use client";
 
+import { InteractionBadge } from "@/features/chat-history/interaction";
+import type { JumpToHistory } from "@/features/chat-history/use-history";
 import { ChatSession } from "@/lib/chat-storage";
 
 import { Character } from "@/lib/character-types";
@@ -20,11 +22,12 @@ type HeaderProps = {
     onBack: () => void;
     onSettings: () => void;
     onHistory: () => void;
+    onJump: JumpToHistory;
 };
 
 export function ChatRoomHeader({
     session, character, isGenerating, showCallMenu, setShowCallMenu,
-    setActiveCall, confirmDial, toggleConfirm, onBack, onSettings, onHistory,
+    setActiveCall, confirmDial, toggleConfirm, onBack, onSettings, onHistory, onJump,
 }: HeaderProps) {
     return !session.isGroup ? (
             <header className="im-header chat-room-main-pane" data-ui="header">
@@ -37,29 +40,27 @@ export function ChatRoomHeader({
                     <ChevronLeft size={21} strokeWidth={2.3} />
                 </button>
 
-                <button
-                    type="button"
-                    onClick={() => { setShowCallMenu(false); onSettings(); }}
-                    className="im-center-profile"
-                    title="点击打开聊天设置"
-                >
-                    <div className="im-center-avatar">
+                <div className="im-center-profile">
+                    <button type="button" className="im-center-avatar" aria-label="聊天设置"
+                        onClick={() => { setShowCallMenu(false); onSettings(); }}>
                         {character?.avatar ? (
                             <img src={character.avatar} alt={session.alias || character.name} />
                         ) : (
                             <span>{(session.alias || character?.name || "C").slice(0, 1)}</span>
                         )}
-                    </div>
-                    <span className="im-center-name im-glass-pill">
-                        <span className="truncate max-w-[140px]">
+                    </button>
+                    <span className="im-center-name im-glass-pill max-w-[72vw]">
+                        <button type="button" className="truncate max-w-[140px] min-h-7"
+                            onClick={() => { setShowCallMenu(false); onSettings(); }}>
                             {session.alias || character?.name || `User_${session.contactId.slice(-4)}`}
-                        </span>
+                        </button>
+                        <InteractionBadge key={session.id} sessionId={session.id} characterId={character?.id || session.contactId} onJump={onJump} />
                         <ChevronRight size={13} strokeWidth={2.2} className="opacity-55 shrink-0" />
                     </span>
                     {isGenerating && (
                         <span className="im-header-typing">对方正在输入...</span>
                     )}
-                </button>
+                </div>
 
                 <div className="im-call-anchor">
                     <button
@@ -124,6 +125,7 @@ export function ChatRoomHeader({
                     </button>
                     <span className="page-title" style={{ position: 'relative' }}>
                         {`${session.groupName || "群聊"}(${(session.participantIds?.length || 0) + (session.isSpectator ? 0 : 1)})`}
+                        <InteractionBadge key={session.id} sessionId={session.id} characterId={"group:" + session.id} onJump={onJump} />
                         {isGenerating && (
                             <span className="chat-typing-indicator">
                                 对方正在输入<span className="chat-typing-dots"><i/><i/><i/></span>

@@ -7,6 +7,7 @@ import type { IconId } from "@/lib/desktop-config";
 export interface SafehouseEventMap {
   "open-app": { appId: IconId | string; subPage?: string };
   "safehouse-achievement-unlocked": { id: string; title: string; description?: string };
+  "chat-history-changed": void;
   "chat-messages-updated": { sessionId: string };
   "chat-message-pushed": { sessionId: string; messageId?: string };
   "chat-request-reply": { sessionId: string };
@@ -14,7 +15,9 @@ export interface SafehouseEventMap {
   "custom-apps-updated": void;
   "moments-updated": void;
   "memory-updated": { characterId?: string };
+  "sticker-vision-error": { sessionId: string; message: string };
   "chat-settings-updated": { characterId: string };
+  "world-sync-status": { characterId: string };
   "message-actions-updated": { sessionId: string; systemMessage?: unknown };
   "chat-token-usage": {
     sessionId?: string;

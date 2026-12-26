@@ -113,7 +113,7 @@ export function isHashMediaId(id: string): boolean {
     return HASH_ID_RE.test(id);
 }
 
-function sha256Hex(bytes: Uint8Array | ArrayBuffer): Promise<string> {
+export function sha256Hex(bytes: Uint8Array | ArrayBuffer): Promise<string> {
     const buf = bytes instanceof Uint8Array ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) : bytes;
     return crypto.subtle.digest("SHA-256", buf as ArrayBuffer).then((digest) =>
         Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("")

@@ -11,28 +11,19 @@ import type { UserIdentity } from "@/components/settings/user-identity";
 import { buildGroupAdminNoticeText } from "@/lib/group-admin";
 import { isTransientMessage } from "./chat-message-window";
 
-// ── Call system message detection ──────────────────────────
-// Call messages are stored with user/assistant role for correct prompt alternation,
-// but should render as centered system notifications in the UI.
-const CALL_SYS_RE = /\[我(?:向.+)?(?:发起了|挂断了|拒绝了|取消了)(?:群?(?:语音|视频)通话)/;
+import { CALL_NOTICE, isSystemAction } from "@/features/chat-history/model";
+
 function messageText(content: unknown): string {
     return typeof content === "string" ? content : "";
 }
-function isCallSysMsg(msg: ChatMessage): boolean {
-    return CALL_SYS_RE.test(messageText(msg.content));
-}
-/** Returns the effective UI role: call messages render as "system" regardless of stored role */
-const ACTION_MEDIA_TYPES = new Set(["poke", "accept_red_packet", "decline_red_packet", "accept_transfer", "decline_transfer", "accept_payment_request", "decline_payment_request", "group_admin_notice"]);
 // 拍一拍/群管理通知/通话留痕渲染成灰色系统小字，没有 💭 面板入口——
 // 状态栏/内心独白/状态值挂上去会被显示层吞掉，挂载时必须跳过它们
 export function canCarryFoldedPanel(part: { content?: string; mediaType?: ChatMessage["mediaType"] }): boolean {
     if (part.mediaType === "poke" || part.mediaType === "group_admin_notice") return false;
-    return !CALL_SYS_RE.test(part.content || "");
+    return !CALL_NOTICE.test(part.content || "");
 }
 export function uiRole(msg: ChatMessage): string {
-    if (msg.role === "system" || ACTION_MEDIA_TYPES.has(msg.mediaType || "")) return "system";
-    if (isCallSysMsg(msg)) return "system";
-    return msg.role;
+    return isSystemAction(msg) ? "system" : msg.role;
 }
 
 const CHAT_VISUAL_MEDIA_TYPES = new Set([

@@ -1,4 +1,5 @@
 export type CharacterTimeContext = {
+  promptClock?: { instant: Date; zone: string } | null;
   systemTime: string;
   systemWeekday: string;
   systemTimeZone: string;
@@ -49,7 +50,7 @@ export function normalizeTimeZone(value: unknown): string | undefined {
   }
 }
 
-function getDateParts(date: Date, timeZone: string): DateParts {
+export function getDateParts(date: Date, timeZone: string): DateParts {
   const formatter = new Intl.DateTimeFormat("en-US", {
     timeZone,
     year: "numeric",
@@ -59,7 +60,6 @@ function getDateParts(date: Date, timeZone: string): DateParts {
     minute: "2-digit",
     second: "2-digit",
     hourCycle: "h23",
-    hour12: false,
   });
   const values: Partial<DateParts> = {};
   for (const part of formatter.formatToParts(date)) {
@@ -245,8 +245,7 @@ export function hasTimeZoneDifference(date: Date, characterTimeZone: string, sys
     || systemParts.minute !== characterParts.minute;
 }
 
-export function buildCharacterTimeContext(timeZone?: string | null, now = new Date()): CharacterTimeContext {
-  const systemTimeZone = getSystemTimeZone();
+export function buildCharacterTimeContext(timeZone?: string | null, now = new Date(), systemTimeZone = getSystemTimeZone()): CharacterTimeContext {
   const systemTime = formatZonedChineseDateTime(now, systemTimeZone);
   const systemWeekday = getZonedWeekday(now, systemTimeZone);
   const normalizedTimeZone = normalizeTimeZone(timeZone);

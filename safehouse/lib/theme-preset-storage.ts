@@ -10,6 +10,7 @@ import {
 } from "@/lib/desktop-layout-storage";
 import { kvGet, kvRemove, kvSet, registerKvMigration } from "@/lib/kv-db";
 import { normalizeThemeProfile, type ThemeProfile } from "@/lib/theme-types";
+import { validRect } from "./widget-geometry";
 import { GRID_COLS, GRID_ROWS, WIDGET_SIZE_CELLS, type WidgetInstance, type WidgetSize } from "@/lib/widget-types";
 
 const THEME_PRESETS_STORAGE_KEY = "ai_phone_theme_presets_v1";
@@ -70,12 +71,13 @@ function normalizePresetWidgets(raw: unknown): WidgetInstance[] {
     }
 
     const [rows, cols] = WIDGET_SIZE_CELLS[size];
-    if (
+    const bounds = validRect(candidate.bounds) ? candidate.bounds : undefined;
+    if (!bounds && (
       candidate.row < 1
       || candidate.col < 1
       || candidate.row + rows - 1 > GRID_ROWS
       || candidate.col + cols - 1 > GRID_COLS
-    ) {
+    )) {
       return [];
     }
 
@@ -87,8 +89,9 @@ function normalizePresetWidgets(raw: unknown): WidgetInstance[] {
       type: candidate.type,
       size,
       page: candidate.page,
-      row: candidate.row,
-      col: candidate.col,
+      row: bounds ? Math.floor(bounds.y) + 1 : candidate.row,
+      col: bounds ? Math.floor(bounds.x) + 1 : candidate.col,
+      ...(bounds ? { bounds } : {}),
       ...(config ? { config } : {}),
     }];
   });

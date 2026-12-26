@@ -1,12 +1,13 @@
 "use client";
 
-// features/message-actions/message-action-sheet.tsx — 三段式毛玻璃长按面板（可滑动贴表情栏 + 长按改 emoji + 严格 6 项竖排菜单）
+// features/message-actions/message-action-sheet.tsx — 三段式毛玻璃长按面板（可滑动贴表情栏 + 长按改 emoji + 竖排菜单）
 
 import { useRef, useState } from "react";
 import {
     CheckSquare,
     Copy,
     Forward,
+    Languages,
     Pencil,
     RotateCcw,
     Star,
@@ -25,6 +26,7 @@ export type MessageActionSheetProps = {
     onClose: () => void;
     onToggleReaction: (emoji: string) => void;
     onCopy: () => void;
+    onTranslate?: () => void;
     onForward: () => void;
     onToggleFavorite: () => void;
     onEdit: () => void;
@@ -39,6 +41,7 @@ export function MessageActionSheet({
     onClose,
     onToggleReaction,
     onCopy,
+    onTranslate,
     onForward,
     onToggleFavorite,
     onEdit,
@@ -171,12 +174,18 @@ export function MessageActionSheet({
                     </div>
                 )}
 
-                {/* 3. 下方圆角白卡竖排 6 项菜单（严格按顺序） */}
+                {/* 3. 下方圆角白卡竖排菜单 */}
                 <div className="w-full rounded-[22px] bg-white/85 backdrop-blur-xl shadow-[0_12px_36px_rgba(15,23,42,0.16)] overflow-hidden py-1.5">
                     <button type="button" onClick={() => { onCopy(); onClose(); }} className="im-sheet-row">
                         <Copy className="w-[18px] h-[18px] text-slate-700" />
                         <span>复制</span>
                     </button>
+                    {onTranslate && (
+                        <button type="button" onClick={() => { onTranslate(); onClose(); }} className="im-sheet-row">
+                            <Languages className="w-[18px] h-[18px] text-slate-700" />
+                            <span>翻译</span>
+                        </button>
+                    )}
                     <button type="button" onClick={() => { onForward(); onClose(); }} className="im-sheet-row">
                         <Forward className="w-[18px] h-[18px] text-slate-700" />
                         <span>转发</span>

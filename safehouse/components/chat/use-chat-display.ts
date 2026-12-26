@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { ChatSession } from "@/lib/chat-storage";
+import { ChatSession, loadStickerContext } from "@/lib/chat-storage";
 import { type ParsedMessagePart } from "@/lib/rich-message-parser";
-import { isKnownStickerLabel } from "@/lib/sticker-data";
+import { filterAssistantStickers } from "@/features/stickers/policy";
 
 import { loadCharacters } from "@/lib/character-storage";
 import { Character } from "@/lib/character-types";
@@ -103,15 +103,8 @@ export function useChatDisplay(
         });
     }, [activeRegexes, displayRegexMacroEngine, getRegexActiveTags]);
 
-    // 「丢弃角色输出的无效表情包」开关：滤除名称不在角色表情包/内置表情中的 sticker part
-    const stripInvalidStickerParts = useCallback((parts: ParsedMessagePart[], senderCharacterId?: string): ParsedMessagePart[] => {
-        if (session.discardInvalidStickers !== true) return parts;
-        const characterIds = senderCharacterId
-            ? [senderCharacterId]
-            : (session.isGroup ? (session.participantIds ?? []) : [session.contactId]);
-        return parts.filter(part => part.mediaType !== "sticker"
-            || isKnownStickerLabel(part.mediaData?.label || "", characterIds));
-    }, [session.discardInvalidStickers, session.isGroup, session.participantIds, session.contactId]);
+    const stripInvalidStickerParts = useCallback((parts: ParsedMessagePart[], senderCharacterId?: string) =>
+        filterAssistantStickers(session, parts, senderCharacterId, loadStickerContext(session.id)), [session]);
 
     return { groupCharMap, groupCharacters, renderDisplayText, applyEditTextRegex, stripInvalidStickerParts };
 }

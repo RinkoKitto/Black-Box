@@ -8,10 +8,13 @@ import {
     loadChatMessages,
     compareChatMessages,
 } from "@/lib/chat-storage";
+import { readWindow } from "@/features/chat-history/index";
+import { historyRow, localDay } from "@/features/chat-history/model";
+import { chatDb } from "@/lib/chat-db";
 import { useLoadMoreOnScroll } from "./use-load-more-on-scroll";
 
 import { scrollElementWithinContainer } from "@/lib/dom-scroll";
-import { TRANSIENT_MESSAGE_PREFIX, isTransientMessage, selectStoredMessageWindow } from "./chat-message-window";
+import { TRANSIENT_MESSAGE_PREFIX, selectStoredMessageWindow } from "./chat-message-window";
 
 type ScrollAnchorSnapshot = {
     messageId: string;
@@ -28,6 +31,12 @@ export function useChatTimeline(sessionId: string) {
     const [transientMessages, setTransientMessages] = useState<ChatMessage[]>([]);
     const [highlightMessageId, setHighlightMessageId] = useState<string | null>(null);
     const [hasMore, setHasMore] = useState(false);
+    const [historyDay, setHistoryDay] = useState<string>();
+    const [hasNewer, setHasNewer] = useState(false);
+    const historical = useRef(false);
+    const historyRequest = useRef(0);
+    const newerSentinelRef = useRef<HTMLButtonElement | null>(null);
+    const [historyError, setHistoryError] = useState("");
     const INITIAL_LOAD = CHAT_INITIAL_VISIBLE_MESSAGE_COUNT;
     const LOAD_MORE_COUNT = CHAT_LOAD_MORE_MESSAGE_COUNT;
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -44,6 +53,7 @@ export function useChatTimeline(sessionId: string) {
     }, []);
 
     const applyStoredMessageWindow = useCallback((allMsgs: ChatMessage[]) => {
+        if (historical.current) return;
         const { nextMessages, nextHasMore } = selectStoredMessageWindow(
             allMsgs, visibleMessagesRef.current, hasMoreRef.current, INITIAL_LOAD,
         );
@@ -51,15 +61,24 @@ export function useChatTimeline(sessionId: string) {
     }, [replaceWindow]);
 
     const syncMessagesFromStorage = useCallback(() => {
+        if (historical.current) {
+            const current = visibleMessagesRef.current;
+            void chatDb.messages.bulkGet(current.map(m => m.id)).then(rows => {
+                if (historical.current && current === visibleMessagesRef.current) {
+                    replaceWindow(rows.filter((m): m is ChatMessage => !!m && m.sessionId === sessionId), hasMoreRef.current);
+                }
+            }).catch(() => setHistoryError("读取失败，请重新定位"));
+            return;
+        }
         applyStoredMessageWindow(loadChatMessages(sessionId));
-    }, [applyStoredMessageWindow, sessionId]);
+    }, [applyStoredMessageWindow, replaceWindow, sessionId]);
 
     const appendMessages = useCallback((...items: ChatMessage[]) => {
-        setMessages(prev => [...prev, ...items]);
+        if (!historical.current) setMessages(prev => [...prev, ...items]);
     }, []);
 
     const appendSavedMessage = useCallback((message: ChatMessage) => {
-        setMessages(prev => prev.some(item => item.id === message.id) ? prev : [...prev, message]);
+        if (!historical.current) setMessages(prev => prev.some(item => item.id === message.id) ? prev : [...prev, message]);
     }, []);
 
     const updateMessage = useCallback((id: string, update: (message: ChatMessage) => ChatMessage) => {
@@ -258,8 +277,42 @@ export function useChatTimeline(sessionId: string) {
         initialScrollPinCleanupRef.current = cancel;
     }, []);
 
+    const shiftHistory = useCallback(async (forward: boolean) => {
+        if (loadingMoreRef.current || !historical.current) return;
+        const current = visibleMessagesRef.current;
+        const focus = forward ? current.at(-1) : current[0];
+        if (!focus) return;
+        loadingMoreRef.current = true;
+        const request = ++historyRequest.current;
+        try {
+            const window = await readWindow(sessionId, focus.id,
+                forward ? INITIAL_LOAD : LOAD_MORE_COUNT, forward ? LOAD_MORE_COUNT : INITIAL_LOAD);
+            if (request !== historyRequest.current) return;
+            if (!window) {
+                setHistoryError("消息已删除，请返回刷新");
+                return;
+            }
+            stopLoadMoreAnchorTracking();
+            const el = scrollRef.current;
+            if (el) {
+                loadMoreAnchorRef.current = captureScrollAnchor();
+                loadMoreScrollRestoreRef.current = { scrollHeight: el.scrollHeight, scrollTop: el.scrollTop };
+            }
+            setHasNewer(window.newer);
+            replaceWindow(window.messages, window.older);
+        } catch {
+            setHistoryError("读取失败，请重新定位");
+        } finally {
+            if (request === historyRequest.current) loadingMoreRef.current = false;
+        }
+    }, [captureScrollAnchor, replaceWindow, sessionId, stopLoadMoreAnchorTracking]);
+
+    const loadNewer = useCallback(() => void shiftHistory(true), [shiftHistory, messages]);
+    useLoadMoreOnScroll({rootRef: scrollRef, sentinelRef: newerSentinelRef, enabled: hasNewer, onLoadMore: loadNewer});
+
     const loadMore = useCallback(() => {
         if (!hasMore || loadingMoreRef.current) return;
+        if (historical.current) return void shiftHistory(false);
         stopLoadMoreAnchorTracking();
         loadingMoreRef.current = true;
         initialScrollVersionRef.current += 1;
@@ -271,8 +324,8 @@ export function useChatTimeline(sessionId: string) {
                 scrollTop: el.scrollTop,
             };
         }
-        const allMsgs = loadChatMessages(sessionId);
         const currentCount = messages.length;
+        const allMsgs = loadChatMessages(sessionId, currentCount + LOAD_MORE_COUNT + 1);
         const nextCount = Math.min(currentCount + LOAD_MORE_COUNT, allMsgs.length);
         if (nextCount <= currentCount) {
             hasMoreRef.current = false;
@@ -285,7 +338,7 @@ export function useChatTimeline(sessionId: string) {
         const nextMessages = allMsgs.slice(-nextCount);
         const nextHasMore = nextCount < allMsgs.length;
         replaceWindow(nextMessages, nextHasMore);
-    }, [captureScrollAnchor, hasMore, messages.length, sessionId, replaceWindow, stopLoadMoreAnchorTracking]);
+    }, [captureScrollAnchor, hasMore, messages, sessionId, replaceWindow, stopLoadMoreAnchorTracking, shiftHistory]);
     // 滚到接近顶部时自动加载更早的消息（按钮仍然保留，可点可滚）
     useLoadMoreOnScroll({
         rootRef: scrollRef,
@@ -297,6 +350,7 @@ export function useChatTimeline(sessionId: string) {
     // useLayoutEffect: runs synchronously after DOM mutation, before browser paint
     // Prevents flash of wrong scroll position, works reliably under transform: scale()
     const displayMessages = useMemo(() => {
+        if (historyDay) return messages;
         return [...messages, ...transientMessages]
             .map((msg, index) => ({ msg, index }))
             .sort((a, b) => {
@@ -304,7 +358,7 @@ export function useChatTimeline(sessionId: string) {
                 return orderDiff !== 0 ? orderDiff : a.index - b.index;
             })
             .map(item => item.msg);
-    }, [messages, transientMessages]);
+    }, [messages, transientMessages, historyDay]);
 
     useLayoutEffect(() => {
         const el = scrollRef.current;
@@ -330,7 +384,10 @@ export function useChatTimeline(sessionId: string) {
             const target = targetId ? document.getElementById(`message-${targetId}`) as HTMLElement | null : null;
             if (targetId && target) {
                 pendingSearchJumpRef.current = null;
-                scrollElementWithinContainer(el, target, { behavior: "smooth", block: "center" });
+                scrollElementWithinContainer(el, target, { behavior: "instant", block: "center" });
+                const snapshot = { messageId: targetId, offsetDelta: target.offsetTop - el.scrollTop };
+                loadMoreAnchorRef.current = snapshot;
+                watchLoadMoreAnchorImages(snapshot);
                 flashMessageHighlight(targetId);
             } else {
                 pendingSearchJumpRef.current = null;
@@ -367,30 +424,23 @@ export function useChatTimeline(sessionId: string) {
                     img.addEventListener("error", onDone, { once: true });
                 }
             }
-        } else if (displayMessages.length > prevMsgCountRef.current && el) {
+        } else if (!historical.current && displayMessages.length > prevMsgCountRef.current && el) {
             el.scrollTop = el.scrollHeight;
         }
         prevMsgCountRef.current = displayMessages.length;
     }, [displayMessages, flashMessageHighlight, restoreScrollAnchor, watchLoadMoreAnchorImages, pinScrollToBottomUntilSettled]);
-    const jumpToStoredMessage = useCallback((messageId: string) => {
-        const allMsgs = loadChatMessages(sessionId);
-        const targetIndex = allMsgs.findIndex(msg => msg.id === messageId);
-        if (targetIndex < 0) return;
-
-        let nextCount = Math.min(INITIAL_LOAD, allMsgs.length);
-        while (allMsgs.length - nextCount > targetIndex) {
-            nextCount = Math.min(allMsgs.length, nextCount + LOAD_MORE_COUNT);
-        }
-        const computedStartIndex = Math.max(0, allMsgs.length - nextCount);
-        const currentFirstVisibleId = visibleMessagesRef.current.find(msg => !isTransientMessage(msg))?.id;
-        const currentStartIndex = currentFirstVisibleId
-            ? allMsgs.findIndex(msg => msg.id === currentFirstVisibleId)
-            : -1;
-        const startIndex = currentStartIndex >= 0
-            ? Math.min(computedStartIndex, currentStartIndex)
-            : computedStartIndex;
-        const nextMessages = allMsgs.slice(startIndex);
-        const targetMsg = allMsgs[targetIndex];
+    const jumpToStoredMessage = useCallback(async (messageId: string) => {
+        const request = ++historyRequest.current;
+        const window = await readWindow(sessionId, messageId, 25, 25);
+        if (request !== historyRequest.current || !window) return false;
+        const nextMessages = window.messages;
+        const targetMsg = nextMessages.find(m => m.id === messageId);
+        if (!targetMsg || !historyRow(targetMsg)) return false;
+        historical.current = true;
+        initialScrollPinCleanupRef.current?.();
+        setHistoryDay(localDay(new Date(targetMsg.createdAt)));
+        setHistoryError("");
+        setHasNewer(window.newer);
         const batchKey = targetMsg?.role === "assistant" && targetMsg.responseBatchId && targetMsg.rawResponseText?.trim()
             ? `${targetMsg.responseRoundId || ""}\x1f${targetMsg.responseBatchId}\x1f${targetMsg.rawResponseText}`
             : "";
@@ -413,11 +463,20 @@ export function useChatTimeline(sessionId: string) {
             ...(fallbackMessageId && fallbackMessageId !== messageId ? { fallbackMessageId } : {}),
         };
 
-        replaceWindow(nextMessages, startIndex > 0);
+        replaceWindow(nextMessages, window.older);
+        return true;
     }, [sessionId, replaceWindow, stopLoadMoreAnchorTracking]);
 
     function prepareInitialWindow() {
-        const all = loadChatMessages(sessionId);
+        historyRequest.current++;
+        loadingMoreRef.current = false;
+        historical.current = false;
+        setHistoryDay(undefined);
+        setHasNewer(false);
+        setHistoryError("");
+        setHighlightMessageId(null);
+        pendingSearchJumpRef.current = null;
+        const all = loadChatMessages(sessionId, INITIAL_LOAD + 1);
         const initial = all.length > INITIAL_LOAD ? all.slice(-INITIAL_LOAD) : all;
         hasMoreRef.current = all.length > INITIAL_LOAD;
         setHasMore(hasMoreRef.current);
@@ -425,13 +484,23 @@ export function useChatTimeline(sessionId: string) {
     }
 
     function showInitialWindow(initial: ChatMessage[]) {
+        if (historical.current) return;
         needsInitialScrollRef.current = true;
         prevMsgCountRef.current = 0;
         visibleMessagesRef.current = initial;
         setMessages(initial);
     }
 
+    useEffect(() => () => { historyRequest.current++; }, [sessionId]);
+
+    function leaveHistory() {
+        stopLoadMoreAnchorTracking();
+        loadMoreScrollRestoreRef.current = null;
+        showInitialWindow(prepareInitialWindow());
+    }
+
     return {
+        historyDay, historyError, leaveHistory, newerSentinelRef, hasNewer, loadNewer,
         messages, displayMessages, hasMore, scrollRef, loadMore, loadMoreSentinelRef,
         highlightMessageId, jumpToStoredMessage, prepareInitialWindow, showInitialWindow,
         syncMessagesFromStorage, applyStoredMessageWindow, appendMessages, appendSavedMessage,

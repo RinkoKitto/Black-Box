@@ -10,6 +10,7 @@ import { forModel } from "@/lib/ai-history";
 import {
     loadChatSessions,
     loadChatMessages,
+    loadStickerContext,
     pushChatMessage,
     saveChatSessions,
     loadAllFollowUpSchedules,
@@ -39,7 +40,7 @@ import { autoTranslateUnbilingualReplies } from "./chat-auto-translate";
 import { loadFollowUpConfig } from "./settings-storage";
 import { parseAIResponse } from "./rich-message-parser";
 import type { ParsedMessagePart } from "./rich-message-parser";
-import { isKnownStickerLabel } from "./sticker-data";
+import { filterAssistantStickers } from "@/features/stickers/policy";
 import { loadCharacters } from "./character-storage";
 import { bgSetInterval, bgSetTimeout } from "./bg-timer";
 import { dispatchChatMessageNotice } from "./chat-notification-events";
@@ -1075,13 +1076,8 @@ export async function parseAndSaveResponse(
     };
 
     const filteredParts: ParsedMessagePart[] = [];
-    for (const p of parts) {
-        if (p.mediaType === "voice_call" || p.mediaType === "video_call") { continue; }
-        // 「丢弃角色输出的无效表情包」开关（主动消息路径）
-        if (p.mediaType === "sticker" && sess?.discardInvalidStickers === true) {
-            const senderIds = sess.isGroup ? (sess.participantIds ?? []) : [sess.contactId];
-            if (!isKnownStickerLabel(p.mediaData?.label || "", senderIds)) continue;
-        }
+    for (const p of filterAssistantStickers(sess, parts, options?.senderCharacterId, loadStickerContext(sessionId))) {
+        if (p.mediaType === "voice_call" || p.mediaType === "video_call") continue;
         if (p.mediaType === "accept_red_packet" || p.mediaType === "decline_red_packet"
             || p.mediaType === "accept_transfer" || p.mediaType === "decline_transfer"
             || p.mediaType === "accept_payment_request" || p.mediaType === "decline_payment_request") {
