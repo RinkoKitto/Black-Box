@@ -5,6 +5,7 @@
 import { lazy } from "react";
 import { registerApp, type SafehouseAppHostProps } from "./app-registry";
 import { registerMusicFeature } from "@/features/music";
+import { calendarApp } from "@/features/calendar";
 
 let registered = false;
 
@@ -12,18 +13,9 @@ export function ensureBuiltinAppsRegistered(): void {
   if (registered) return;
   registered = true;
 
-  // Pluggable feature modules (UI + read-only Chat Context)
+  // Pluggable feature modules (UI + read-only Chat Context + AI Tools)
   registerMusicFeature();
-
-  registerApp({
-    id: "calendar",
-    label: "日历",
-    Component: lazy(() =>
-      import("@/components/life-hub/calendar/phone-calendar-ios").then((m) => ({
-        default: m.PhoneCalendarIos,
-      })),
-    ) as React.ComponentType<SafehouseAppHostProps>,
-  });
+  calendarApp.register();
 
   registerApp({
     id: "cinema",

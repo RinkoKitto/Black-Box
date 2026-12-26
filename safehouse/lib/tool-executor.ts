@@ -5,6 +5,7 @@
 // - lib/tools/rest-executor.ts    (REST template engine & HTTP/ZIP executor)
 // - lib/tools/toolbox-manager.ts  (AI toolbox CRUD)
 // - features/music/tools.ts       (Music control tools via lib/core/tool-registry)
+// - features/calendar/tools.ts    (Calendar / Todo / Medication tools via lib/core/tool-registry)
 
 import type {
     CompositeToolConfig,
@@ -23,7 +24,6 @@ import {
 import { characterWorkspace, agentComputerRequest, isAgentComputerConfigured } from "./agent-computer";
 import {
     AGENT_COMPUTER_CAPABILITY_ID,
-    CALENDAR_MANAGEMENT_CAPABILITY_ID,
     LOCAL_DATA_LIBRARY_CAPABILITY_ID,
     MEMORY_MANAGE_CAPABILITY_ID,
     MEMORY_WRITE_CAPABILITY_ID,
@@ -37,25 +37,6 @@ import { executeRegisteredTool, isMainlineMemoryWriteBlocked } from "./core/tool
 import type { MemoryEntry } from "./memory-types";
 import { loadCharacters } from "./character-storage";
 import {
-    clockForCalendarOwner,
-    deleteCalendarScheduleItem,
-    loadCalendarWeekPlan,
-    loadOwnerCalendarPlans,
-    upsertCalendarScheduleItem,
-} from "./calendar-storage";
-import type { CalendarOwnerType, CalendarScheduleItem } from "./calendar-types";
-import {
-    formatIsoDate,
-    getWeekDates,
-    getWeekStartIso,
-    getWeekdayLabel,
-    isCalendarTimeRangeAllowed,
-    normalizeTime,
-    parseIsoDate,
-    sanitizeScheduleEmoji,
-    sortScheduleItems,
-} from "./calendar-utils";
-import {
     inspectLocalDataFields,
     listLocalDataDirectory,
     readLocalDataFile,
@@ -64,11 +45,6 @@ import {
 } from "./local-data-fs";
 import { makeTimedWakeId, saveTimedWakeSchedule } from "./timed-wake-storage";
 import { resolveUserIdentity } from "./settings-storage";
-import {
-    addTodoItem,
-    completeTodoByKeyword,
-    markMedicationTakenByKeyword,
-} from "./life-hub/storage";
 import { isAbortError, throwIfAborted } from "./abort-utils";
 import { storeMediaBlob } from "./media-cache-storage";
 import {
@@ -682,7 +658,6 @@ function normalizeInternalToolResult(result: ToolResult): ToolResult {
 }
 
 async function executeInternalTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult | null> {
-    if (isCalendarToolName(call.name)) return executeCalendarTool(call, context);
     if (isLocalDataToolName(call.name)) return executeLocalDataTool(call);
     if (isToolboxManagementToolName(call.name)) return executeToolboxManagementTool(call);
     if (call.name === "发送文件") return executeSendFileTool(call);
@@ -705,16 +680,6 @@ async function executeInternalTool(call: ToolCall, context?: ToolExecutionContex
     }
 
     return executeMemoryWriteTool(call.args, capability, context);
-}
-
-function isCalendarToolName(name: string): boolean {
-    return name === "查看日程"
-        || name === "添加日程"
-        || name === "修改日程"
-        || name === "取消日程"
-        || name === "添加待办"
-        || name === "完成待办"
-        || name === "打卡吃药";
 }
 
 function isLocalDataToolName(name: string): boolean {
@@ -791,112 +756,6 @@ async function executeLocalDataTool(call: ToolCall): Promise<ToolResult> {
             userNotice: `${call.name}失败：${message}`,
         };
     }
-}
-
-
-async function executeCalendarTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
-    const capability = getInternalCapability(CALENDAR_MANAGEMENT_CAPABILITY_ID);
-    if (!capability || !capability.enabled || capability.mode === "off") {
-        return {
-            name: call.name,
-            success: false,
-            error: "日历管理能力未启用",
-            continueConversation: false,
-            persistToHistory: false,
-            userNotice: "日历管理能力未启用",
-        };
-    }
-
-    if (!isSupportedChatToolContext(context)) {
-        return {
-            name: call.name,
-            success: false,
-            error: "当前场景暂不支持日历管理动作",
-            continueConversation: false,
-            persistToHistory: false,
-            userNotice: "当前场景暂不支持日历管理动作",
-        };
-    }
-
-    try {
-        switch (call.name) {
-            case "查看日程":
-                return executeCalendarListTool(call.args, context.characterId);
-            case "添加日程":
-                return executeCalendarAddTool(call.args, context.characterId);
-            case "修改日程":
-                return executeCalendarUpdateTool(call.args, context.characterId);
-            case "取消日程":
-                return executeCalendarDeleteTool(call.args, context.characterId);
-            case "添加待办": {
-                const text = typeof call.args.text === "string" ? call.args.text.trim() : "";
-                if (!text) return { name: call.name, success: false, error: "待办内容不能为空" };
-                const owner = call.args.owner === "character" ? "character" : "user";
-                const charName = loadCharacters().find(c => c.id === context.characterId)?.name;
-                const item = addTodoItem({
-                    ownerType: owner,
-                    ownerId: owner === "user" ? "self" : context.characterId,
-                    text,
-                    createdBy: "character",
-                    createdByName: charName,
-                });
-                return {
-                    name: call.name,
-                    success: true,
-                    data: `已记录到${owner === "user" ? "用户" : "角色"}待办清单：「${item.text}」`,
-                    userNotice: `已帮你记入待办：${item.text}`,
-                };
-            }
-            case "完成待办": {
-                const keyword = typeof call.args.keyword === "string" ? call.args.keyword.trim() : "";
-                if (!keyword) return { name: call.name, success: false, error: "请提供待办关键词" };
-                const owner = call.args.owner === "character" ? "character" : "user";
-                const charName = loadCharacters().find(c => c.id === context.characterId)?.name;
-                const matched = completeTodoByKeyword(owner, owner === "user" ? "self" : context.characterId, keyword, charName);
-                if (!matched) {
-                    return { name: call.name, success: false, error: `未找到包含「${keyword}」的未完成待办` };
-                }
-                return {
-                    name: call.name,
-                    success: true,
-                    data: `已将待办「${matched.text}」打勾完成`,
-                    userNotice: `已帮你打勾待办：${matched.text}`,
-                };
-            }
-            case "打卡吃药": {
-                const keyword = typeof call.args.keyword === "string" ? call.args.keyword.trim() : "";
-                const res = markMedicationTakenByKeyword(keyword);
-                if (!res.matched) {
-                    return { name: call.name, success: false, error: "今日没有待打卡的吃药提醒" };
-                }
-                return {
-                    name: call.name,
-                    success: true,
-                    data: `已为「${res.medName}」完成今日吃药打卡`,
-                    userNotice: `已帮你打卡吃药：${res.medName}`,
-                };
-            }
-        }
-    } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        return {
-            name: call.name,
-            success: false,
-            error: message,
-            continueConversation: false,
-            persistToHistory: false,
-            userNotice: `${call.name}失败：${message}`,
-        };
-    }
-
-    return {
-        name: call.name,
-        success: false,
-        error: "未知日历管理动作",
-        continueConversation: false,
-        persistToHistory: false,
-        userNotice: "未知日历管理动作",
-    };
 }
 
 function isMemoryManageToolName(name: string): boolean {
@@ -977,225 +836,10 @@ async function executeMemoryManageTool(call: ToolCall, context?: ToolExecutionCo
     }
 }
 
-function executeCalendarListTool(args: Record<string, unknown>, characterId: string): ToolResult {
-    const explicit = normalizeCalendarDate(args.date ?? args.weekDate ?? args.week_date, { fallbackToToday: false });
-    const date = explicit || clockForCalendarOwner("character", characterId).dateIso;
-    if (!date) return calendarToolFailure("查看日程", "日期格式无效，请使用 YYYY-MM-DD", "日期格式无效");
-    const weekStart = getWeekStartIso(parseIsoDate(date));
-    const plan = loadCalendarWeekPlan("character", characterId, weekStart);
-    return {
-        name: "查看日程",
-        success: true,
-        data: truncate(JSON.stringify({
-            ownerType: "character",
-            ownerId: characterId,
-            weekStart,
-            dates: getWeekDates(weekStart),
-            items: sortScheduleItems(plan?.items ?? []).map(formatCalendarItemForTool),
-        })),
-        continueConversation: true,
-        persistToHistory: true,
-        userNotice: "已查看日程",
-    };
-}
-
-function executeCalendarAddTool(args: Record<string, unknown>, characterId: string): ToolResult {
-    const parsed = parseCalendarDraft(args);
-    if (!parsed.ok) return calendarToolFailure("添加日程", parsed.error, parsed.notice);
-
-    const weekStart = getWeekStartIso(parseIsoDate(parsed.item.date));
-    const plan = upsertCalendarScheduleItem("character", characterId, weekStart, parsed.item);
-    const saved = plan.items.find(item => item.title === parsed.item.title && item.date === parsed.item.date && item.startTime === parsed.item.startTime);
-    dispatchCalendarUpdated();
-    return {
-        name: "添加日程",
-        success: true,
-        data: `日程添加成功：${formatCalendarItemSummary(saved ?? parsed.item)}`,
-        continueConversation: false,
-        persistToHistory: false,
-        userNotice: "已添加日程",
-    };
-}
-
-function executeCalendarUpdateTool(args: Record<string, unknown>, characterId: string): ToolResult {
-    const found = findCalendarItemByArgs(args, "character", characterId);
-    if (!found) return calendarToolFailure("修改日程", "未找到匹配的日程", "未找到要修改的日程");
-
-    const parsed = parseCalendarDraft(args);
-    if (!parsed.ok) return calendarToolFailure("修改日程", parsed.error, parsed.notice);
-
-    const nextWeekStart = getWeekStartIso(parseIsoDate(parsed.item.date));
-    if (found.weekStart !== nextWeekStart) {
-        deleteCalendarScheduleItem("character", characterId, found.weekStart, found.item.id);
-    }
-    upsertCalendarScheduleItem("character", characterId, nextWeekStart, {
-        ...parsed.item,
-        id: found.item.id,
-        createdAt: found.item.createdAt,
-    });
-    dispatchCalendarUpdated();
-    return {
-        name: "修改日程",
-        success: true,
-        data: `日程修改成功：${formatCalendarItemSummary(parsed.item)}`,
-        continueConversation: false,
-        persistToHistory: false,
-        userNotice: "已修改日程",
-    };
-}
-
-function executeCalendarDeleteTool(args: Record<string, unknown>, characterId: string): ToolResult {
-    const found = findCalendarItemByArgs(args, "character", characterId);
-    if (!found) return calendarToolFailure("取消日程", "未找到匹配的日程", "未找到要取消的日程");
-
-    deleteCalendarScheduleItem("character", characterId, found.weekStart, found.item.id);
-    dispatchCalendarUpdated();
-    return {
-        name: "取消日程",
-        success: true,
-        data: `日程已取消：${formatCalendarItemSummary(found.item)}`,
-        continueConversation: false,
-        persistToHistory: false,
-        userNotice: "已取消日程",
-    };
-}
-
-
 function numberArg(value: unknown, min: number, max: number, fallback: number): number {
     const parsed = typeof value === "number" ? value : Number(value);
     if (!Number.isFinite(parsed)) return fallback;
     return Math.max(min, Math.min(max, Math.round(parsed)));
-}
-
-type CalendarDraftParseResult =
-    | { ok: true; item: Omit<CalendarScheduleItem, "id" | "weekday" | "colorKey" | "createdAt" | "updatedAt"> }
-    | { ok: false; error: string; notice: string };
-
-function parseCalendarDraft(args: Record<string, unknown>): CalendarDraftParseResult {
-    const date = normalizeCalendarDate(args.date, { fallbackToToday: false });
-    if (!date) return { ok: false, error: "缺少有效日期，请使用 YYYY-MM-DD", notice: "日期格式无效" };
-
-    const startTime = normalizeTime(cleanToolString(args.startTime ?? args.start_time ?? args.start, 16));
-    const endTime = normalizeTime(cleanToolString(args.endTime ?? args.end_time ?? args.end, 16));
-    if (!startTime || !endTime || !isCalendarTimeRangeAllowed(startTime, endTime)) {
-        return { ok: false, error: "时间无效，需使用 HH:MM 且开始时间早于结束时间", notice: "日程时间无效" };
-    }
-
-    const title = cleanToolString(args.title ?? args.task ?? args.content, 120);
-    if (!title) return { ok: false, error: "缺少 title 参数", notice: "日程事项为空" };
-
-    const location = cleanToolString(args.location ?? args.place, 80) || "无";
-    const emoji = sanitizeScheduleEmoji(cleanToolString(args.emoji ?? args.icon, 16));
-    return {
-        ok: true,
-        item: {
-            date,
-            startTime,
-            endTime,
-            location,
-            title,
-            emoji,
-            source: "generated",
-        },
-    };
-}
-
-function normalizeCalendarDate(value: unknown, options?: { fallbackToToday?: boolean }): string | null {
-    const rawInput = cleanToolString(value, 24);
-    const raw = rawInput || (options?.fallbackToToday ? formatIsoDate(new Date()) : "");
-    if (!raw) return null;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
-    const date = parseIsoDate(raw);
-    if (Number.isNaN(date.getTime())) return null;
-    return formatIsoDate(date) === raw ? raw : null;
-}
-
-function findCalendarItemByArgs(
-    args: Record<string, unknown>,
-    ownerType: CalendarOwnerType,
-    ownerId: string,
-): { weekStart: string; item: CalendarScheduleItem } | null {
-    const itemId = cleanToolString(args.itemId ?? args.item_id ?? args.id, 120);
-    const keyword = cleanToolString(args.keyword ?? args.query ?? args.title, 120);
-    const date = normalizeCalendarDate(args.date, { fallbackToToday: false });
-
-    if (itemId) {
-        for (const plan of loadOwnerCalendarPlans(ownerType, ownerId)) {
-            const found = plan.items.find(item => item.id === itemId);
-            if (found) return { weekStart: plan.weekStart, item: found };
-        }
-    }
-
-    if (!keyword) return null;
-    for (const weekStart of getCalendarSearchWeekStarts(date)) {
-        const plan = loadCalendarWeekPlan(ownerType, ownerId, weekStart);
-        if (!plan) continue;
-        const found = plan.items.find(item => calendarKeywordMatch(keyword, item.title, item.location));
-        if (found) return { weekStart, item: found };
-    }
-    return null;
-}
-
-function getCalendarSearchWeekStarts(dateHint: string | null): string[] {
-    const starts = new Set<string>();
-    if (dateHint) starts.add(getWeekStartIso(parseIsoDate(dateHint)));
-    const now = new Date();
-    for (let offset = -4; offset <= 4; offset++) {
-        const d = new Date(now);
-        d.setDate(d.getDate() + offset * 7);
-        starts.add(getWeekStartIso(d));
-    }
-    return [...starts];
-}
-
-function calendarKeywordMatch(keyword: string, title: string, location?: string): boolean {
-    const kw = keyword.replace(/\s+/g, "");
-    const t = title.replace(/\s+/g, "");
-    if (!kw || !t) return false;
-    if (t.includes(kw) || kw.includes(t)) return true;
-    if (location && location !== "无") {
-        const loc = location.replace(/\s+/g, "");
-        const combined1 = loc + t;
-        const combined2 = t + loc;
-        if (kw.includes(combined1) || combined1.includes(kw)) return true;
-        if (kw.includes(combined2) || combined2.includes(kw)) return true;
-    }
-    return false;
-}
-
-function formatCalendarItemForTool(item: CalendarScheduleItem): Record<string, unknown> {
-    return {
-        itemId: item.id,
-        date: item.date,
-        weekday: item.weekday || getWeekdayLabel(item.date),
-        startTime: item.startTime,
-        endTime: item.endTime,
-        location: item.location,
-        title: item.title,
-        emoji: item.emoji || "",
-        source: item.source,
-    };
-}
-
-function formatCalendarItemSummary(item: Pick<CalendarScheduleItem, "date" | "startTime" | "endTime" | "location" | "title">): string {
-    return `${item.date} ${item.startTime}-${item.endTime} @${item.location || "无"} ${item.title}`;
-}
-
-function calendarToolFailure(name: string, error: string, userNotice: string): ToolResult {
-    return {
-        name,
-        success: false,
-        error,
-        continueConversation: false,
-        persistToHistory: false,
-        userNotice,
-    };
-}
-
-function dispatchCalendarUpdated(): void {
-    if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("calendar-updated"));
-    }
 }
 
 // ── 角色电脑（角色自己的云端小电脑）───────────────

@@ -140,3 +140,48 @@ test("Stage 2: app-navigation supports openApp params, back stack, closeApp, and
   unsub();
   nav.resetNavigationForTests();
 });
+
+test("Stage 4: Calendar feature owns all 7 tools with effect metadata and cleanly tears down on removal", async () => {
+  const mod = await loadVirtualModule(`
+    export * from "@/lib/core/app-registry";
+    export * from "@/lib/core/tool-registry";
+    export * from "@/lib/core/app-chat-context";
+    export { CALENDAR_TOOLS } from "@/features/calendar/tools";
+    export { CALENDAR_CHAT_CONTEXT } from "@/features/calendar/chat-context";
+  `);
+
+  const toolMap = new Map(mod.CALENDAR_TOOLS.map((t) => [t.name, t]));
+  assert.equal(toolMap.size, 7);
+  assert.equal(toolMap.get("查看日程")?.effect, "read");
+  assert.equal(toolMap.get("添加日程")?.effect, "write");
+  assert.equal(toolMap.get("修改日程")?.effect, "write");
+  assert.equal(toolMap.get("取消日程")?.effect, "delete");
+  assert.equal(toolMap.get("添加待办")?.effect, "write");
+  assert.equal(toolMap.get("完成待办")?.effect, "write");
+  assert.equal(toolMap.get("打卡吃药")?.effect, "write");
+
+  const calHandle = mod.defineApp({
+    id: "calendar",
+    label: "日历",
+    Component: () => null,
+    chatContext: mod.CALENDAR_CHAT_CONTEXT,
+    tools: mod.CALENDAR_TOOLS,
+  });
+
+  calHandle.register();
+  for (const name of toolMap.keys()) {
+    assert.equal(mod.hasRegisteredTool(name), true, `expected ${name} to be registered`);
+  }
+  assert.ok(mod.listAppChatContextProviders().some((p) => p.appId === "calendar"));
+
+  // Removal drill: unregister removes all 7 tools + chatContext + UI without touching tool-executor
+  calHandle.unregister();
+  for (const name of toolMap.keys()) {
+    assert.equal(mod.hasRegisteredTool(name), false, `expected ${name} to be unregistered`);
+  }
+  assert.equal(mod.listAppChatContextProviders().some((p) => p.appId === "calendar"), false);
+
+  // Also verify tool-executor.ts has zero direct calendar-storage imports
+  const executorSrc = fs.readFileSync(path.join(safehouseDir, "lib/tool-executor.ts"), "utf8");
+  assert.equal(/calendar-storage|calendar-utils|life-hub\/storage/.test(executorSrc), false);
+});
