@@ -3,7 +3,7 @@ import { forModel } from "@/lib/ai-history";
 // lib/group-chat-engine.ts
 // Group chat engine: single API call for all characters.
 
-import { ChatSession, ChatMessage, loadChatAppSettings, createResponseBatchId, createResponseRoundId, createToolExecutionId, loadChatSessions, getLatestCharacterStateValues, resolveVisionImagePromptLimit } from "./chat-storage";
+import { ChatSession, ChatMessage, loadChatAppSettings, createResponseBatchId, createResponseRoundId, createToolExecutionId, loadChatSessions, getLatestCharacterStateValues, resolveVisionImagePromptLimit, loadStickerContext } from "./chat-storage";
 import { extractTextToolDirectiveText } from "./text-tool-protocol";
 import type { ApiConfig, PresetConfig, RegexConfig } from "./settings-types";
 import { loadCharacters } from "./character-storage";
@@ -68,7 +68,8 @@ import { groupMessageInvolvesCharacter, textMentionsCharacter } from "./group-me
 import { prepareShortTermContext, prepareGroupShortTermContext } from "./short-term-assembler";
 import { collapseRepeatedAssistantMessages } from "./prompt-dedupe";
 import { parseActionTags, dispatchActions } from "./action-parser";
-import { getCustomStickerExample, loadCustomStickers } from "./custom-sticker-storage";
+import { stickerPrompt } from "@/features/stickers/policy";
+import { prepareStickerHistory } from "@/features/stickers/vision";
 import { findEnabledToolForSchema, getEnabledTools } from "./tool-storage";
 import { formatToolsForPrompt, formatGroupToolsForPrompt, formatToolSchema } from "./tool-prompt";
 import { parseToolCalls, parseToolFetches, executeToolCalls, formatToolResults, type ToolCall } from "./tool-executor";
@@ -316,6 +317,8 @@ function scheduleGroupMemorySummarization(
  * Shared prompt builder for group chat — used by both generate and preview.
  */
 export type GroupChatPromptBuildOptions = {
+    recognizeStickers?: boolean;
+    signal?: AbortSignal;
     forceEnableTools?: boolean;
     appTags?: string[];
     excludeOfflineSessionId?: string;
@@ -462,7 +465,7 @@ async function buildGroupChatPromptMessages(
         promptTimestampOptions: groupPromptTimestampOptions,
     });
     const promptHistory = applyVisionImagePromptLimit(
-        truncatedAnnotatedHistory.map(msg => ({ ...msg })),
+        await prepareStickerHistory(session, truncatedAnnotatedHistory, config, options?.recognizeStickers, options?.signal),
         resolveVisionImagePromptLimit(session),
     );
     if (config.enableImageRecognition) {
@@ -471,15 +474,10 @@ async function buildGroupChatPromptMessages(
         }
     }
 
-    const stickerRows = members.map(m => {
-        const names = loadCustomStickers(m.character.id).map(sticker => sticker.name).filter(Boolean);
-        return `${m.character.name}：${names.length > 0 ? names.join("，") : "无"}`;
-    });
-    const hasAnySticker = stickerRows.some(row => !row.endsWith("：无"));
-    const allStickerNames = hasAnySticker
-        ? `每个角色只能使用自己名下的表情包：\n${stickerRows.join("\n")}`
-        : "无可用表情包，该功能不可用";
-    const firstExample = members.map(m => getCustomStickerExample(m.character.id)).find(Boolean) || "";
+    const stickerHistory = loadStickerContext(session.id);
+    const memberStickers = members.map(m => stickerPrompt(m.character.id, session.id, stickerHistory));
+    const allStickerNames = members.map((m, index) => m.character.name + "：" + memberStickers[index].customStickerNames).join("\n");
+    const firstExample = memberStickers.find(row => row.customStickerExample)?.customStickerExample || "";
     const appMacros = collectAppChatMacros({
         characterId: members[0]?.character.id ?? "",
         sessionId: session.id,
@@ -869,6 +867,8 @@ export async function generateGroupChatCompletion(
     options?: GroupChatPromptBuildOptions & { signal?: AbortSignal; skipMemorySummarization?: boolean },
 ): Promise<{ characterId: string; characterName: string; responseText: string }[]> {
     const { llmMessages, config, preset, regexes, nameToId, memberNames, enabledTools, userName, appTags } = await buildGroupChatPromptMessages(session, history, {
+        recognizeStickers: true,
+        signal: options?.signal,
         appTags: options?.appTags,
         disableTools: options?.disableTools,
         forceEnableTools: options?.forceEnableTools,

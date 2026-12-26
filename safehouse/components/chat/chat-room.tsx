@@ -18,7 +18,7 @@ import {
     resolveChatBackgroundImage,
     resolveChatUserAvatar,
 } from "@/lib/chat-storage";
-import { MediaDetailModal, prewarmStickerCache } from "./message-bubble";
+import { MediaDetailModal } from "./message-bubble";
 import { GeneratedImageErrorDialog } from "./generated-image-error-dialog";
 import { PhotoInputModal, TextPhotoModal, VoiceRecordModal, RedPacketModal, LocationInputModal, SystemInstructionModal } from "./rich-input-modals";
 import { getStatusRegionConfig, isCustomStatusRegionActive, STATUS_REGION_UPDATED_EVENT } from "@/lib/chat-status-region";
@@ -256,6 +256,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         }
     }, []);
 
+    useEffect(() => onAppEvent("sticker-vision-error", detail => {
+        if (detail.sessionId === session.id) showChatToast(detail.message, 4000);
+    }), [session.id, showChatToast]);
+
     const showPersistentChatToast = useCallback((text: string) => {
         clearTimeout(chatToastTimer.current);
         setChatToast(text);
@@ -313,17 +317,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         resetTransientMessages();
         setActiveMessageId(null);
 
-        // Prewarm sticker cache for all relevant characters, then load messages
         const msgs = prepareInitialWindow();
-        let cancelled = false;
-        const charIds = session.isGroup && session.participantIds
-            ? session.participantIds
-            : [session.contactId];
-        Promise.all(charIds.map(id => prewarmStickerCache(id))).then(() => {
-            if (cancelled) return;
-
-            showInitialWindow(msgs);
-        });
+        showInitialWindow(msgs);
 
         // If a background generation is still in progress, show loading indicator.
         // Old or expired locks are cleared so the room cannot stay frozen forever.
@@ -370,7 +365,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             kvRemove(pendingKey);
             void runManagedGeneration({ history: msgs, onDecline: triggerReply });
         }
-        return () => { cancelled = true; };
+
     }, [session.id]);
 
     // Sync current session+messages to debug store for DebugPromptPanel
@@ -801,7 +796,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 onSendText={handleSendText}
                 onStopGeneration={clearStuckGeneration}
                 onTriggerAIResponse={triggerAIResponse}
-                onSendSticker={(name, url) => { setShowStickerPanel(false); sendRichMessage("sticker", { label: name, stickerUrl: url }); }}
+                onSendSticker={(name, url, stickerId) => { setShowStickerPanel(false); sendRichMessage("sticker", { label: name, stickerUrl: url, stickerId }); }}
             />
             )}
 

@@ -113,6 +113,11 @@ export function createDefaultChatSettings(): SafehouseChatSettingsData {
 
         stickersEnabled: true,
         stickerScope: "all",
+        stickerReadAll: false,
+        stickerGroups: "all",
+        stickerSuggestions: true,
+        stickerVision: false,
+        stickerVisionName: false,
         useMyStickers: true,
         allowStealMyStickers: true,
         stickerVisionCache: true,

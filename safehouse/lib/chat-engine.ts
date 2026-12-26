@@ -10,6 +10,7 @@ import { buildCharacterMoneyHint } from "./character-currency";
 import {
     ChatSession,
     ChatMessage,
+    loadStickerContext,
     loadFollowUpSchedule,
     loadChatAppSettings,
     getMaxToolRounds,
@@ -82,7 +83,8 @@ import { findEnabledToolForSchema, getEnabledTools, type EnabledTool } from "./t
 import { formatToolsForPrompt, formatToolSchema } from "./tool-prompt";
 import { parseToolCalls, parseToolFetches, executeToolCalls, formatToolResults } from "./tool-executor";
 import type { ToolCall, ToolResult } from "./tool-executor";
-import { getCustomStickerNames, getCustomStickerExample } from "./custom-sticker-storage";
+import { stickerPrompt } from "@/features/stickers/policy";
+import { prepareStickerHistory } from "@/features/stickers/vision";
 import { getActiveAppTags } from "./content-tag-utils";
 import { collectAppChatMacros } from "./core/app-chat-context";
 import { emitAppEvent } from "@/lib/core/event-bus";
@@ -289,19 +291,6 @@ async function resolveVisionImageRefForApi(imageRef: string): Promise<VisionImag
 }
 
 export async function prepareVisionPromptImageMessage(msg: ChatMessage): Promise<void> {
-    if (msg.mediaType === "sticker") {
-        if (msg.role !== "user") return;
-        const stickerUrl = msg.mediaData?.stickerUrl?.trim();
-        if (!stickerUrl) return;
-        const result = await resolveVisionImageRefForApi(stickerUrl);
-        if ("url" in result) {
-            msg.mediaData = { ...(msg.mediaData ?? {}), stickerUrl: result.url };
-        } else if ("drop" in result) {
-            msg.mediaData = { ...(msg.mediaData ?? {}), stickerUrl: undefined };
-        }
-        return;
-    }
-
     if (!isVisionPromptImageMessage(msg) || !msg.mediaUrl) return;
     const result = await resolveVisionImageRefForApi(msg.mediaUrl);
     if ("url" in result) {
@@ -313,27 +302,7 @@ export async function prepareVisionPromptImageMessage(msg: ChatMessage): Promise
 
 function isVisionPromptImageMessage(msg: ChatMessage): boolean {
     return msg.mediaType === "image"
-        || (msg.role === "user" && msg.mediaType === "sticker" && Boolean(msg.mediaData?.stickerUrl))
         || (msg.mediaType === "media_file" && msg.mediaData?.fileType === "image");
-}
-
-function hasVisionPromptImageData(msg: ChatMessage): boolean {
-    return msg.mediaType === "sticker"
-        ? Boolean(msg.mediaData?.stickerUrl)
-        : Boolean(msg.mediaUrl);
-}
-
-function stripVisionPromptImageData(msg: ChatMessage): ChatMessage {
-    if (msg.mediaType === "sticker") {
-        return {
-            ...msg,
-            mediaData: {
-                ...(msg.mediaData ?? {}),
-                stickerUrl: undefined,
-            },
-        };
-    }
-    return { ...msg, mediaUrl: undefined };
 }
 
 export function applyVisionImagePromptLimit(history: ChatMessage[], limitValue: unknown): ChatMessage[] {
@@ -342,12 +311,12 @@ export function applyVisionImagePromptLimit(history: ChatMessage[], limitValue: 
 
     for (let index = history.length - 1; index >= 0; index -= 1) {
         const msg = history[index];
-        if (!isVisionPromptImageMessage(msg) || !hasVisionPromptImageData(msg)) continue;
+        if (!isVisionPromptImageMessage(msg) || !msg.mediaUrl) continue;
         if (remaining > 0) {
             remaining -= 1;
             continue;
         }
-        history[index] = stripVisionPromptImageData(msg);
+        history[index] = { ...msg, mediaUrl: undefined };
     }
 
     return history;
@@ -387,6 +356,8 @@ export type DebugPromptRequestOptions = {
 };
 
 type ChatPromptBuildOptions = {
+    recognizeStickers?: boolean;
+    signal?: AbortSignal;
     followUpCount?: number;
     followUpDelay?: number;
     timedWakeElapsedMinutes?: number;
@@ -1737,8 +1708,9 @@ export async function buildChatPromptMessages(
         excludeOfflineSessionId: options?.excludeOfflineSessionId,
         promptTimestampOptions,
     });
+    const preparedHistory = await prepareStickerHistory(session, truncatedHistory, config, options?.recognizeStickers, options?.signal);
     const promptHistory = applyVisionImagePromptLimit(
-        truncatedHistory.map(msg => ({ ...msg })),
+        preparedHistory,
         resolveVisionImagePromptLimit(session),
     );
 
@@ -1824,8 +1796,7 @@ export async function buildChatPromptMessages(
         activateAllWorldBooks: options?.activateAllWorldBooks,
         recentBlocks,
         unifiedRecentItems,
-        customStickerNames: getCustomStickerNames(character.id),
-        customStickerExample: getCustomStickerExample(character.id),
+        ...stickerPrompt(character.id, session.id, loadStickerContext(session.id)),
         musicLocal,
         musicCloud,
         musicOnlineHint,
@@ -2261,7 +2232,7 @@ async function generateChatCompletionCore(
     options: (ChatPromptBuildOptions & { signal?: AbortSignal }) | undefined,
     callbacks: ChatCompletionCallbacks | undefined,
 ): Promise<ChatCompletionResult> {
-    const { llmMessages, character, config, preset, regexes, userIdentity, toolsEnabled } = await buildChatPromptMessages(session, history, options);
+    const { llmMessages, character, config, preset, regexes, userIdentity, toolsEnabled } = await buildChatPromptMessages(session, history, { ...options, recognizeStickers: true });
     const requestAppTags = withSessionStateTags(mergeAppTags(options?.appTags, options?.promptProfile?.appTags, options?.appId ?? "chat"), session);
 
     if (toolsEnabled && nativeToolProtocolForConfig(config) && getEnabledTools(options?.appId ?? "chat").length > 0) {

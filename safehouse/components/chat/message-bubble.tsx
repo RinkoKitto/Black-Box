@@ -1534,27 +1534,19 @@ function PokeBubble({ msg, charName, userName }: { msg: ChatMessage; charName?: 
 // In-memory cache: assetId/name → resolved URL (survives re-renders, cleared on page reload)
 const _stickerUrlCache = new Map<string, string>();
 
-/** Pre-populate sticker cache for a character. Call before rendering messages. */
-export async function prewarmStickerCache(characterId: string): Promise<void> {
-    const { resolveCustomStickerMap } = await import("@/lib/custom-sticker-storage");
-    const map = await resolveCustomStickerMap(characterId);
-    for (const [name, url] of Object.entries(map)) {
-        _stickerUrlCache.set(`${characterId}:${name}`, url);
-    }
-}
-
 function StickerBubble({ msg, characterId }: { msg: ChatMessage; characterId?: string }) {
     const d = msg.mediaData;
     const label = d?.label || "";
 
     // Check pre-resolved URL or memory cache first
-    const cacheKey = `${characterId || ""}:${label}`;
+    const cacheKey = d?.stickerAssetId ? "asset:" + d.stickerAssetId : `${characterId || ""}:${label}`;
+    const builtin = d?.stickerSource === "builtin" || d?.stickerId?.startsWith("builtin:");
     const stickerRef = d?.stickerUrl;
     const stickerIsMediaRef = stickerRef ? isMediaStoreRef(stickerRef) : false;
     // media-store 引用不直接喂 <img>：缓存里按 ref 解析过的显示 URL
     const cachedUrl = stickerIsMediaRef
         ? _stickerUrlCache.get(`ref:${stickerRef}`)
-        : stickerRef || _stickerUrlCache.get(cacheKey);
+        : stickerRef || (builtin ? undefined : _stickerUrlCache.get(cacheKey));
     const [resolvedUrl, setResolvedUrl] = useState<string | null>(cachedUrl || null);
 
     useEffect(() => {
@@ -1570,7 +1562,8 @@ function StickerBubble({ msg, characterId }: { msg: ChatMessage; characterId?: s
             return () => { cancelled = true; };
         }
         if (resolvedUrl || d?.stickerUrl || !label || !characterId) return;
-        const custom = findCustomStickerByName(characterId, label);
+        const custom = d?.stickerAssetId ? { assetId: d.stickerAssetId, externalUrl: undefined }
+            : builtin ? undefined : findCustomStickerByName(characterId, label);
         if (!custom) return;
         if (custom.externalUrl) {
             _stickerUrlCache.set(cacheKey, custom.externalUrl);
@@ -1590,7 +1583,7 @@ function StickerBubble({ msg, characterId }: { msg: ChatMessage; characterId?: s
             }
         });
         return () => { cancelled = true; };
-    }, [label, characterId, d?.stickerUrl]);
+    }, [label, characterId, d?.stickerUrl, d?.stickerAssetId, builtin]);
 
     const imgUrl = stickerIsMediaRef ? resolvedUrl : (d?.stickerUrl || resolvedUrl);
     if (imgUrl) {

@@ -1,3 +1,4 @@
+import { canForwardEmoji } from "@/features/stickers/policy";
 import { forModel } from "@/lib/ai-history";
 // features/phone-call/call-engine.ts — 电话专用对话引擎（复用主 API/音色/近期聊天/心情/关系网 + 沉默自然接话 + AI 主动挂断）
 
@@ -85,7 +86,7 @@ function buildCallSystemPrompt(params: {
             : "",
         [
             "【通话回复要求】",
-            "仅当对方本轮明确要求你给聊天发表情时，在口头回复末尾加 [CHAT_EMOJI:😊]，替换成你选的一个 emoji。系统会先发送再说话。没带该标记时不要声称已发送。",
+            canForwardEmoji(character.id) ? "仅当对方本轮明确要求你给聊天发表情时，在口头回复末尾加 [CHAT_EMOJI:😊]，替换成你选的一个 emoji。系统会先发送再说话。没带该标记时不要声称已发送。" : "本聊天已关闭表情发送。",
             "1. 像真实打电话一样口语化、自然简短（通常 1~3 句）；如果一句话说完有自然停顿想接着补一句，可以用换行分成多条短句，不要写长篇大论、不要用 Markdown 列表、不要加舞台括号动作描写。",
             hasVideoFrame ? "2. 对方打开了摄像头，你可以自然结合画面里看到的内容回应，但不用像机器人一样逐项报景。" : "",
             allowAiHangup

@@ -80,7 +80,7 @@ export interface AssemblerInput {
     timeContext?: CharacterTimeContext;     // precomputed system/character local time context
     promptTimestampOptions?: PromptTimestampOptions; // chat-history timestamp display options
     timeAware?: boolean;                   // when true, inject timestamps into chat history
-    enableVision?: boolean;                // when true, image/sticker messages can send actual image data to LLM
+    enableVision?: boolean;                // when true, image messages can send actual image data to LLM
     vnScenes?: string;                     // comma-separated VN scene names for {{vnScenes}} macro
     vnSprites?: string;                    // comma-separated VN sprite keys for {{vnSprites}} macro
     vnBeats?: string;                      // formatted beats outline for {{vnBeats}} macro
@@ -187,15 +187,10 @@ function getPromptVisionImageUrl(msg: ChatMessage): string | undefined {
     if (((msg.mediaType === "image") || (msg.mediaType === "media_file" && msg.mediaData?.fileType === "image")) && msg.mediaUrl) {
         return msg.mediaUrl;
     }
-    if (msg.role === "user" && msg.mediaType === "sticker") {
-        const stickerUrl = msg.mediaData?.stickerUrl?.trim();
-        return stickerUrl || undefined;
-    }
     return undefined;
 }
 
-function formatDirectVisionBody(msg: ChatMessage, userName: string, charName: string): string {
-    if (msg.mediaType === "sticker") return formatRichMediaForHistory(msg, userName, charName);
+function formatDirectVisionBody(msg: ChatMessage): string {
     return isImageGenerationMediaMessage(msg)
         ? formatImageGenerationDirective(msg)
         : formatPhotoDirective(msg);
@@ -208,9 +203,6 @@ function getAnnotatedSenderPrefix(body: string, msg: ChatMessage): string {
 
 function formatAnnotatedVisionBody(msg: ChatMessage, body: string): string {
     const prefix = getAnnotatedSenderPrefix(body, msg);
-    if (msg.mediaType === "sticker") {
-        return `${prefix}${formatRichMediaForHistory(msg, "", "", true)}`;
-    }
     return isImageGenerationMediaMessage(msg)
         ? formatImageGenerationDirective(msg, prefix)
         : prefix;
@@ -623,7 +615,7 @@ function pushChronologicalShortTermBlocks(params: {
         if (msg.mediaType) {
             const visionImageUrl = visionEnabled ? getPromptVisionImageUrl(msg) : undefined;
             if (visionImageUrl) {
-                body = formatDirectVisionBody(msg, resolvedUserName, characterName);
+                body = formatDirectVisionBody(msg);
                 imageUrl = visionImageUrl;
             } else {
                 body = formatRichMediaForHistory(msg, resolvedUserName, characterName);
@@ -1216,7 +1208,7 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
             if (msg.mediaType) {
                 const visionImageUrl = visionEnabled ? getPromptVisionImageUrl(msg) : undefined;
                 if (visionImageUrl) {
-                    body = formatDirectVisionBody(msg, resolvedUserName, character?.name || "对方");
+                    body = formatDirectVisionBody(msg);
                     imageUrl = visionImageUrl;
                 } else {
                     body = formatRichMediaForHistory(msg, resolvedUserName, character?.name || "对方");
@@ -1339,7 +1331,7 @@ export function formatRichMediaForHistory(msg: ChatMessage, userName: string, ch
             return `[我拍了拍${pokeTarget}]`;
         }
         case "sticker":
-            return `[表情包:${d?.label ?? "表情"}]`;
+            return `[表情包:${d?.label ?? "表情"}]${d?.stickerSummary || ""}`;
         case "quote":
             return `[引用:${d?.quotePreview ?? ""}]${msg.content}`;
         case "music": {

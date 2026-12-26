@@ -188,6 +188,11 @@ export type SafehouseChatSettingsData = {
     // 11. 表情包库
     stickersEnabled: boolean;
     stickerScope: "all" | "exclusive" | "shared";
+    stickerReadAll: boolean;
+    stickerGroups: "all" | string[];
+    stickerSuggestions: boolean;
+    stickerVision: boolean;
+    stickerVisionName: boolean;
     useMyStickers: boolean;
     allowStealMyStickers: boolean;
     stickerVisionCache: boolean;

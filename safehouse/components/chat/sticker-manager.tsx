@@ -16,7 +16,6 @@ import {
     updateStickerPackInfo,
     STICKER_PACK_NAME_MAX,
     STICKER_PACK_NOTE_MAX,
-    renameStickerInPack,
     removeStickerFromPack,
     getPackAssignments,
     togglePackAssignment,
@@ -26,9 +25,13 @@ import {
 } from "@/lib/custom-sticker-storage";
 import { loadChatContacts } from "@/lib/chat-storage";
 import { PageShell } from "@/components/ui/page-shell";
+import { StickerDetail } from "@/features/stickers/detail";
 import { ConfirmDialog } from "@/components/ui/modal";
 
-export function StickerManager({ onBack }: { onBack: () => void }) {
+type ManagerProps = { characterId: string; sessionId: string; onBack: () => void };
+const scopeNames = { exclusive: "角色专属", shared: "通用分组", ungrouped: "通用 · 未分组", personal: "我的表情包库" };
+
+export function StickerManager({ characterId, sessionId, onBack }: ManagerProps) {
     const contactIds = new Set(loadChatContacts().map(c => c.characterId));
     const characters = loadCharacters().filter(c => contactIds.has(c.id));
     const [packs, setPacks] = useState<StickerPack[]>([]);
@@ -49,7 +52,7 @@ export function StickerManager({ onBack }: { onBack: () => void }) {
     if (editingPack) {
         return (
             <PackEditor
-                pack={editingPack}
+                characterId={characterId} sessionId={sessionId} pack={editingPack}
                 onBack={() => { setEditingPack(null); refresh(); }}
             />
         );
@@ -60,7 +63,7 @@ export function StickerManager({ onBack }: { onBack: () => void }) {
             <div className="px-5 pt-4 pb-8 h-full overflow-y-auto">
                 <div className="grid grid-cols-2 gap-4">
                     {packs.map((pack, i) => {
-                        const assignedIds = getPackAssignments(pack.id);
+                        const assignedIds = pack.scope && pack.scope !== "exclusive" ? [] : getPackAssignments(pack.id);
                         const assignedNames = characters.filter(c => assignedIds.includes(c.id)).map(c => c.name);
                         
                         // Pick a dynamic gradient based on index so the grid looks vibrant
@@ -86,7 +89,7 @@ export function StickerManager({ onBack }: { onBack: () => void }) {
                                 
                                 <div className="flex flex-col w-full gap-0.5">
                                     <span className="ts-16 text-[var(--c-text-title)] font-bold truncate max-w-full leading-tight">{pack.name}</span>
-                                    <span className="ts-12 text-[var(--c-text)] opacity-70">{pack.stickers.length === 0 ? "空相册" : `${pack.stickers.length} 个表情`}</span>
+                                    <span className="ts-12 text-[var(--c-text)] opacity-70">{scopeNames[pack.scope ?? "exclusive"]} · {pack.stickers.length === 0 ? "空相册" : `${pack.stickers.length} 个表情`}</span>
                                     {pack.note?.trim() && (
                                         <span className="ts-11 text-[var(--c-text)] opacity-50 truncate mt-1">{pack.note.trim()}</span>
                                     )}
@@ -255,22 +258,14 @@ function CreatePackDialog({
 type StickerCardProps = {
     sticker: StickerItem;
     imageUrl?: string;
-    isEditing: boolean;
-    editingValue: string;
     onStartEdit: (sticker: StickerItem) => void;
-    onEditingValueChange: (value: string) => void;
-    onCommitName: (stickerId: string) => void;
     onRemove: (sticker: StickerItem) => Promise<void>;
 };
 
 const StickerCard = memo(function StickerCard({
     sticker,
     imageUrl,
-    isEditing,
-    editingValue,
     onStartEdit,
-    onEditingValueChange,
-    onCommitName,
     onRemove,
 }: StickerCardProps) {
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -290,11 +285,13 @@ const StickerCard = memo(function StickerCard({
     return (
         <div className="flex flex-col items-center gap-2 relative group cursor-pointer">
             <div className="w-full aspect-square rounded-[20px] overflow-hidden bg-black/5 dark:bg-white/5 flex items-center justify-center relative p-1 transition-transform group-active:scale-95">
+                <button type="button" aria-label={"编辑表情 " + sticker.name} onClick={() => onStartEdit(sticker)} className="h-full w-full">
                 {imageUrl ? (
                     <img src={imageUrl} alt={sticker.name} className="w-full h-full object-contain drop-shadow-sm" />
                 ) : (
                     <span className="ts-12 font-medium text-[var(--c-text)] opacity-40">...</span>
                 )}
+                </button>
                 <button
                     type="button"
                     aria-label={`删除表情 ${sticker.name}`}
@@ -303,22 +300,7 @@ const StickerCard = memo(function StickerCard({
                 ><Trash2 size={12} /></button>
             </div>
             <div className="w-full px-1">
-                {isEditing ? (
-                    <input
-                        className="ts-13 font-medium text-center text-[var(--c-text-title)] bg-transparent border-b-2 border-[var(--c-icon-active)] outline-none max-w-full p-0 w-full"
-                        value={editingValue}
-                        onChange={e => onEditingValueChange(e.target.value)}
-                        onBlur={() => onCommitName(sticker.id)}
-                        onKeyDown={e => { if (e.key === "Enter") onCommitName(sticker.id); }}
-                        autoFocus
-                        autoComplete="off"
-                    />
-                ) : (
-                    <span
-                        className="ts-13 text-[var(--c-text)] font-medium truncate w-full block text-center transition-colors hover:text-[var(--c-icon-active)] select-none"
-                        onClick={() => onStartEdit(sticker)}
-                    >{sticker.name}</span>
-                )}
+                <button type="button" className="ts-13 text-[var(--c-text)] truncate w-full" onClick={() => onStartEdit(sticker)}>{sticker.name}</button>
             </div>
 
             {showDeleteConfirm && createPortal(
@@ -340,7 +322,7 @@ const StickerCard = memo(function StickerCard({
 
 // ── Pack Editor (sub-page) ──
 
-function PackEditor({ pack, onBack }: { pack: StickerPack; onBack: () => void }) {
+function PackEditor({ pack, onBack, characterId, sessionId }: ManagerProps & { pack: StickerPack }) {
     const characters = loadCharacters();
     const [currentPack, setCurrentPack] = useState(pack);
     const [urlMap, setUrlMap] = useState<Record<string, string>>({});
@@ -359,14 +341,7 @@ function PackEditor({ pack, onBack }: { pack: StickerPack; onBack: () => void })
         const fresh = loadStickerPacks().find(p => p.id === pack.id);
         if (fresh) {
             setCurrentPack(fresh);
-            resolvePackStickerMap(fresh).then((nameMap) => {
-                const next: Record<string, string> = {};
-                fresh.stickers.forEach(sticker => {
-                    const url = nameMap[sticker.name];
-                    if (url) next[sticker.id] = url;
-                });
-                setUrlMap(next);
-            });
+            void resolvePackStickerMap(fresh).then(setUrlMap);
         }
     }, [pack.id]);
 
@@ -384,22 +359,7 @@ function PackEditor({ pack, onBack }: { pack: StickerPack; onBack: () => void })
         refreshPack();
     };
 
-    const [editingNameId, setEditingNameId] = useState<string | null>(null);
-    const [editingNameValue, setEditingNameValue] = useState("");
-
-    const handleStartNameEdit = useCallback((sticker: StickerItem) => {
-        setEditingNameId(sticker.id);
-        setEditingNameValue(sticker.name);
-    }, []);
-
-    const handleNameCommit = useCallback((stickerId: string) => {
-        const trimmed = editingNameValue.trim();
-        if (trimmed) {
-            renameStickerInPack(pack.id, stickerId, trimmed);
-            refreshPack();
-        }
-        setEditingNameId(null);
-    }, [editingNameValue, pack.id, refreshPack]);
+    const [editingSticker, setEditingSticker] = useState<StickerItem | null>(null);
 
     const handleRemoveSticker = useCallback(async (sticker: StickerItem) => {
         await removeStickerFromPack(pack.id, sticker.id);
@@ -413,11 +373,7 @@ function PackEditor({ pack, onBack }: { pack: StickerPack; onBack: () => void })
             delete next[sticker.id];
             return next;
         });
-        if (editingNameId === sticker.id) {
-            setEditingNameId(null);
-            setEditingNameValue("");
-        }
-    }, [editingNameId, pack.id]);
+    }, [pack.id]);
 
     const handleToggleChar = (charId: string) => {
         togglePackAssignment(pack.id, charId);
@@ -520,8 +476,16 @@ function PackEditor({ pack, onBack }: { pack: StickerPack; onBack: () => void })
                     )}
                 </div>
 
-                {/* Character assignment section */}
-                <div className="px-6 pt-4 pb-2 shrink-0">
+                <label className="px-6 pt-3 flex shrink-0 items-center justify-between gap-3 text-sm">
+                    <span className="shrink-0">图集归属</span>
+                    <select className="ui-select min-w-0" value={currentPack.scope ?? "exclusive"} onChange={e => {
+                        updateStickerPackInfo(pack.id, { scope: e.target.value as StickerPack["scope"] });
+                        refreshPack();
+                    }}>
+                        {Object.entries(scopeNames).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
+                    </select>
+                </label>
+                {(!currentPack.scope || currentPack.scope === "exclusive") && <div className="px-6 pt-4 pb-2 shrink-0 max-h-[22dvh] overflow-auto">
                     <div className="text-[calc(12px*var(--app-text-scale,1))] font-bold text-[var(--c-text)] opacity-60 uppercase mb-3 px-1 tracking-[0.1em]">智能角色绑定</div>
                     <div className="flex flex-wrap gap-2.5 px-1">
                         {characters.map(c => {
@@ -538,7 +502,7 @@ function PackEditor({ pack, onBack }: { pack: StickerPack; onBack: () => void })
                             );
                         })}
                     </div>
-                </div>
+                </div>}
 
                 {/* Sticker grid canvas */}
                 <div className="flex-1 mt-4 bg-[var(--c-card)] rounded-t-[32px] p-6 shadow-[0_-8px_32px_rgba(0,0,0,0.02)] border-t border-[var(--c-card-border)]/30 min-h-0 overflow-y-auto">
@@ -560,11 +524,7 @@ function PackEditor({ pack, onBack }: { pack: StickerPack; onBack: () => void })
                                 key={s.id}
                                 sticker={s}
                                 imageUrl={urlMap[s.id]}
-                                isEditing={editingNameId === s.id}
-                                editingValue={editingNameValue}
-                                onStartEdit={handleStartNameEdit}
-                                onEditingValueChange={setEditingNameValue}
-                                onCommitName={handleNameCommit}
+                                onStartEdit={setEditingSticker}
                                 onRemove={handleRemoveSticker}
                             />
                         ))}
@@ -582,6 +542,12 @@ function PackEditor({ pack, onBack }: { pack: StickerPack; onBack: () => void })
                 </div>
             </div>
 
+            {editingSticker && createPortal(
+                <StickerDetail sticker={editingSticker} url={urlMap[editingSticker.id]} packId={pack.id}
+                    characterId={characterId} sessionId={sessionId}
+                    onClose={() => { setEditingSticker(null); refreshPack(); }} />,
+                document.querySelector(".phone-shell") ?? document.body
+            )}
             {showAddDialog && createPortal(
                 <AddStickerDialog
                     packId={pack.id}

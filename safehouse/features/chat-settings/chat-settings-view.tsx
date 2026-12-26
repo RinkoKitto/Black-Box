@@ -4,6 +4,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { chatLanguageSettings } from "@/lib/chat-language";
+import { stickerPreset } from "@/features/stickers/settings";
+import { StickerManager } from "@/components/chat/sticker-manager";
 import { ChevronLeft, Search, X, Download, Upload, Trash2, Sparkles, User, Users } from "lucide-react";
 import {
     type ChatMessage,
@@ -110,7 +112,7 @@ const SECTION_METAS: Record<ChatSettingsSectionId, SectionMeta> = {
         id: "stickers",
         title: "表情包库 (Sticker Library)",
         keywords: "表情包 偷用 识图 缓存",
-        getSubtitle: () => "允许发送表情包",
+        getSubtitle: d => d.stickersEnabled ? "允许发送表情包" : "已关闭角色发送",
         getQuickToggle: (d) => d.stickersEnabled,
         setQuickToggle: (_, v) => ({ stickersEnabled: v }),
     },
@@ -207,6 +209,7 @@ export function SafehouseChatSettings({
     const [toast, setToast] = useState("");
 
     // Modals
+    const [showStickerManager, setShowStickerManager] = useState(false);
     const [showPresetsModal, setShowPresetsModal] = useState(false);
     const [presetNameInput, setPresetNameInput] = useState("");
     const [showSearchModal, setShowSearchModal] = useState(false);
@@ -432,7 +435,7 @@ export function SafehouseChatSettings({
             case "scenario": return <ScenarioSection {...playProps} />;
             case "autonomy": return <AutonomySection {...playProps} />;
             case "streak": return <StreakSection {...playProps} sessionId={session.id} />;
-            case "stickers": return <StickersSection {...playProps} />;
+            case "stickers": return <StickersSection {...playProps} sessionId={session.id} openManager={() => setShowStickerManager(true)} />;
             case "listen": return <ListenSection {...playProps} />;
             case "translation": return <TranslationSection {...playProps} />;
             case "world": return <WorldSection {...playProps} />;
@@ -443,8 +446,10 @@ export function SafehouseChatSettings({
         }
     };
 
+    if (showStickerManager) return <StickerManager characterId={characterId} sessionId={session.id} onBack={() => setShowStickerManager(false)} />;
+
     // 分类子页
-    if (!session.isGroup && activeCategory) {
+    if (!session.isGroup && activeCategory && !showPresetsModal) {
         const meta = SECTION_METAS[activeCategory];
         return (
             <PageShell className="bg-[#f4f6fa] flex flex-col h-full">
@@ -453,6 +458,7 @@ export function SafehouseChatSettings({
                         <ChevronLeft className="w-5 h-5" /> 返回
                     </button>
                     <div className="text-[15px] font-semibold text-slate-800 truncate">{meta.title}</div>
+                    {(activeCategory === "world" || activeCategory === "stickers") && <button type="button" className="text-[13px] text-[#405782] px-2 py-1" onClick={() => setShowPresetsModal(true)}>预设</button>}
                     <button type="button" onClick={onClose} className="text-[14px] font-medium text-[#576b95] px-2 py-1">完成</button>
                 </div>
                 <div className="flex-1 overflow-y-auto p-3.5 pb-12">
@@ -752,7 +758,7 @@ export function SafehouseChatSettings({
                                 onClick={() => {
                                     const name = presetNameInput.trim();
                                     if (!name) return;
-                                    updateUiState({ ...uiState, presets: [{ id: `cp_${Date.now().toString(36)}`, name, savedAt: new Date().toISOString(), data }, ...uiState.presets] });
+                                    updateUiState({ ...uiState, presets: [{ id: `cp_${Date.now().toString(36)}`, name, savedAt: new Date().toISOString(), data: activeCategory === "stickers" ? stickerPreset(data) : data }, ...uiState.presets] });
                                     setPresetNameInput("");
                                     showNotice(`已保存预设「${name}」`);
                                 }}
@@ -769,7 +775,7 @@ export function SafehouseChatSettings({
                                     <div key={p.id} className="flex items-center justify-between bg-slate-50 rounded-xl px-3 py-2">
                                         <span className="text-[13px] font-medium text-slate-700 truncate">{p.name}</span>
                                         <div className="flex items-center gap-2 shrink-0">
-                                            <button type="button" onClick={() => { updateData(p.data); setShowPresetsModal(false); showNotice(`已套用预设「${p.name}」`); }} className="text-[12px] text-[#576b95] font-medium">套用</button>
+                                            <button type="button" onClick={() => { updateData(activeCategory === "stickers" ? stickerPreset(p.data) : p.data); setShowPresetsModal(false); showNotice(`已套用预设「${p.name}」`); }} className="text-[12px] text-[#576b95] font-medium">套用</button>
                                             <button type="button" onClick={() => updateUiState({ ...uiState, presets: uiState.presets.filter((x) => x.id !== p.id) })} className="text-slate-400 hover:text-rose-500"><Trash2 className="w-3.5 h-3.5" /></button>
                                         </div>
                                     </div>

@@ -17,6 +17,7 @@ import {
     dbBulkPutMessages,
 } from "./chat-db";
 import { validRecordTime } from "@/features/chat-history/model";
+import { filterAssistantStickers } from "@/features/stickers/policy";
 import { resolveUserIdentity } from "./settings-storage";
 import { loadCharacters, saveCharacters } from "./character-storage";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
@@ -164,6 +165,10 @@ export type ChatMessage = {
         quoteMessageId?: string;  // 引用消息 ID
         quotePreview?: string;    // 引用消息预览文本
         quoteRole?: ChatMessageRole; // 引用消息的 role
+        stickerId?: string;
+        stickerAssetId?: string;
+        stickerSummary?: string; // Prompt-only, never persisted by recognition.
+        stickerSource?: "exclusive" | "shared" | "personal" | "borrowed" | "builtin";
         stickerUrl?: string;      // 表情包图片路径
         diceFace?: number;        // 骰子点数（1-6），气泡翻滚后定格并与全屏动效一致
         pokeSender?: string;      // 拍一拍发起人名字
@@ -826,6 +831,7 @@ let _msgIndexRef: ChatMessage[] | null = null;
 let _msgIndexLen = -1;
 let _msgIndexVersion = -1;
 let _sessionMsgIndex: Map<string, ChatMessage[]> | null = null;
+const userStickers = new Map<string, ChatMessage[]>();
 
 function touchMessages(): void {
     _messagesMutationVersion++;
@@ -840,7 +846,12 @@ function getSessionMessageIndex(): Map<string, ChatMessage[]> {
         return _sessionMsgIndex;
     }
     const index = new Map<string, ChatMessage[]>();
+    userStickers.clear();
     for (const msg of cache) {
+        if (msg.role === "user" && msg.mediaType === "sticker" && !msg.isRetracted) {
+            const sent = userStickers.get(msg.sessionId);
+            if (sent) sent.push(msg); else userStickers.set(msg.sessionId, [msg]);
+        }
         const arr = index.get(msg.sessionId);
         if (arr) arr.push(msg); else index.set(msg.sessionId, [msg]);
     }
@@ -1435,9 +1446,14 @@ export function reassignChatSessionMessages(fromSessionId: string, toSessionId: 
 // ── CRUD for Messages ─────────────────────────
 export function loadChatMessages(sessionId: string, limit?: number): ChatMessage[] {
     if (!_hydrated && typeof window !== "undefined") void hydrateChatStorage();
-    const all = getSortedSessionMessages(sessionId);
-    if (limit && limit < all.length) return all.slice(-limit);
-    return all;
+    if (limit && limit > 0) return getSessionMessageIndex().get(sessionId)?.slice(-limit) ?? [];
+    return getSortedSessionMessages(sessionId);
+}
+
+/** Reuse the session index; no full-history clone or scan per generation or sticker. */
+export function loadStickerContext(sessionId: string): ChatMessage[] {
+    const recent = loadChatMessages(sessionId, 10);
+    return [...(userStickers.get(sessionId) ?? []), ...recent];
 }
 
 function createMessageId(): string {
@@ -1475,6 +1491,12 @@ export function pushChatMessage(msg: Omit<ChatMessage, "id" | "createdAt" | "sta
     // 聊天页生成、后台兜底回复、follow-up 等所有落库路径全覆盖。
     if (newMsg.role === "assistant") {
         const sessionForBlock = _sessionsCache.find(s => s.id === newMsg.sessionId);
+        if (newMsg.mediaType === "sticker") {
+            // A delayed draft may have lost permission since parsing.
+            const [allowed] = filterAssistantStickers(sessionForBlock, [newMsg], newMsg.senderCharacterId, loadStickerContext(newMsg.sessionId));
+            if (!allowed) return { ...newMsg, mediaType: undefined, mediaData: undefined, content: "", status: "rejected" };
+            newMsg.mediaData = allowed.mediaData;
+        }
         if (sessionForBlock && !sessionForBlock.isGroup && sessionForBlock.isBlacklisted) {
             newMsg.status = "rejected";
         }

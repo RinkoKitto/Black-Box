@@ -4,12 +4,17 @@
 // 点击直接发送（复用 onSendSticker 的 sticker 消息通道）。
 // 数据源 = 内置表情包（sticker-data，emoji 兜底）+ 当前会话角色绑定的自定义贴纸包（IndexedDB 解析出 url）。
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { loadChatSettings } from "@/features/chat-settings/store";
+import { stickerFields } from "@/features/stickers/cache";
 import { STICKER_PACKS } from "@/lib/sticker-data";
-import { loadStickerPacksForCharacters, resolvePackStickerMap } from "@/lib/custom-sticker-storage";
+import { loadStickerPacksForCharacters, resolveCustomStickerUrl } from "@/lib/custom-sticker-storage";
 
 export type StickerSearchItem = {
   key: string;
+  id?: string;
+  description?: string;
+  assetId?: string;
   name: string;
   /** 自定义贴纸解析出的图片地址（dataUrl / externalUrl） */
   url?: string;
@@ -18,12 +23,13 @@ export type StickerSearchItem = {
 };
 
 type StickerSearchSuggestProps = {
+  sessionId?: string;
   /** 当前输入框的原始文本 */
   query: string;
   /** 会话相关的角色 id（单聊=[contactId]，群聊=participantIds） */
   characterIds: string[];
   /** 发送：与 ChatTextInputBar 的 onSendSticker 一致（name, url?） */
-  onSend: (name: string, url?: string) => void;
+  onSend: (name: string, url?: string, stickerId?: string) => void;
   /** 关闭联想（发送后 / ESC / 失焦由父组件控制，这里只负责发送后收起） */
   onClose: () => void;
 };
@@ -31,7 +37,7 @@ type StickerSearchSuggestProps = {
 const DEBOUNCE_MS = 300;
 const MAX_RESULTS = 12;
 
-export function StickerSearchSuggest({ query, characterIds, onSend, onClose }: StickerSearchSuggestProps) {
+export function StickerSearchSuggest({ query, sessionId, characterIds, onSend, onClose }: StickerSearchSuggestProps) {
   // ── 防抖：输入停止 300ms 后再匹配 ──
   const [debouncedQuery, setDebouncedQuery] = useState("");
   useEffect(() => {
@@ -39,48 +45,32 @@ export function StickerSearchSuggest({ query, characterIds, onSend, onClose }: S
     return () => window.clearTimeout(timer);
   }, [query]);
 
-  // ── 加载自定义贴纸（按会话角色绑定的包），解析出 name → url ──
-  const [customItems, setCustomItems] = useState<StickerSearchItem[]>([]);
-  const loadSeqRef = useRef(0);
-  useEffect(() => {
-    const seq = ++loadSeqRef.current;
-    let cancelled = false;
-    (async () => {
-      const packs = loadStickerPacksForCharacters(characterIds).filter((pack) => pack.stickers.length > 0);
-      const urlByName: Record<string, string> = {};
-      for (const pack of packs) {
-        const map = await resolvePackStickerMap(pack);
-        for (const [name, url] of Object.entries(map)) {
-          if (url) urlByName[name] = url;
-        }
-      }
-      if (cancelled) return;
-      const items: StickerSearchItem[] = [];
-      for (const pack of packs) {
-        for (const sticker of pack.stickers) {
-          items.push({ key: `custom:${pack.id}:${sticker.id}`, name: sticker.name, url: urlByName[sticker.name] });
-        }
-      }
-      setCustomItems(items);
-    })();
-    return () => {
-      cancelled = true;
-      // 只清理最后一次加载，避免竞态时旧结果覆盖新结果
-      if (loadSeqRef.current === seq) setCustomItems([]);
-    };
-  }, [characterIds]);
+  const customItems = useMemo(() => {
+    const canUseCache = characterIds.every(id => {
+      const settings = loadChatSettings(id);
+      return settings.stickerVision && settings.stickerVisionCache;
+    });
+    return loadStickerPacksForCharacters(characterIds).flatMap(pack => pack.stickers.map(sticker => {
+      const fields = stickerFields(sticker, canUseCache ? sessionId : undefined);
+      return {
+        key: pack.id + ":" + sticker.id, id: sticker.id, name: sticker.name,
+        description: [fields.text, fields.description].filter(Boolean).join(" "),
+        url: sticker.externalUrl, assetId: sticker.assetId,
+      };
+    }));
+  }, [characterIds, sessionId]);
 
   // ── 内置表情包（emoji 兜底） ──
   const builtinItems = useMemo<StickerSearchItem[]>(
     () =>
       STICKER_PACKS.flatMap((pack) =>
-        pack.stickers.map((sticker) => ({ key: `builtin:${sticker.name}`, name: sticker.name, emoji: sticker.emoji })),
+        pack.stickers.map((sticker) => ({ key: `builtin:${sticker.name}`, id: `builtin:${sticker.name}`, name: sticker.name, emoji: sticker.emoji })),
       ),
     [],
   );
 
-  // ── 模糊匹配 + 排序（前缀优先，再包含；同名去重，自定义优先） ──
-  const results = useMemo(() => {
+  // ── 模糊匹配 + 排序（名称优先，再匹配说明；同名不同图独立显示） ──
+  const matches = useMemo<StickerSearchItem[]>(() => {
     const q = debouncedQuery.toLowerCase();
     if (!q) return [];
     const rank = (name: string): number => {
@@ -90,22 +80,31 @@ export function StickerSearchSuggest({ query, characterIds, onSend, onClose }: S
       if (n.includes(q)) return 2;
       return -1;
     };
-    const scored = [...customItems, ...builtinItems]
-      .map((item) => ({ item, rank: rank(item.name) }))
+    const items: StickerSearchItem[] = [...customItems, ...builtinItems];
+    const scored = items.map(item => {
+        const order = rank(item.name);
+        return { item, rank: order < 0 && item.description?.toLowerCase().includes(q) ? 3 : order };
+      })
       .filter((entry) => entry.rank >= 0)
       .sort((a, b) => a.rank - b.rank || a.item.name.length - b.item.name.length);
-    const seen = new Set<string>();
-    const out: StickerSearchItem[] = [];
-    for (const { item } of scored) {
-      if (seen.has(item.name)) continue;
-      seen.add(item.name);
-      out.push(item);
-      if (out.length >= MAX_RESULTS) break;
-    }
-    return out;
+    return scored.slice(0, MAX_RESULTS).map(entry => entry.item);
   }, [debouncedQuery, builtinItems, customItems]);
 
-  if (!debouncedQuery || results.length === 0) return null;
+  const [results, setResults] = useState<StickerSearchItem[]>([]);
+  useEffect(() => {
+    let active = true;
+    setResults([]);
+    Promise.all(matches.map(async item => {
+      if (!item.assetId) return item;
+      const url = await resolveCustomStickerUrl(item.assetId).catch(() => null);
+      return url ? { ...item, url } : null;
+    })).then(items => {
+      if (active) setResults(items.filter((item): item is StickerSearchItem => item !== null));
+    });
+    return () => { active = false; };
+  }, [matches]);
+
+  if (!debouncedQuery || debouncedQuery !== query.trim() || results.length === 0) return null;
 
   return (
     <div
@@ -130,12 +129,12 @@ export function StickerSearchSuggest({ query, characterIds, onSend, onClose }: S
             key={item.key}
             type="button"
             onClick={() => {
-              onSend(item.name, item.url);
+              onSend(item.name, item.url, item.id);
               onClose();
             }}
             className="shrink-0 flex flex-col items-center gap-1 px-2 py-1.5 rounded-xl bg-transparent border-none cursor-pointer transition-transform active:scale-95"
             style={{ minWidth: 52 }}
-            title={item.name}
+            title={item.description || item.name}
           >
             <span className="w-10 h-10 flex items-center justify-center overflow-hidden">
               {item.url ? (
@@ -146,7 +145,8 @@ export function StickerSearchSuggest({ query, characterIds, onSend, onClose }: S
                 <span className="ts-10 text-[var(--c-text)] w-full text-center truncate">{item.name}</span>
               )}
             </span>
-            <span className="ts-10 text-[var(--c-text)] opacity-75 max-w-[56px] truncate leading-tight">{item.name}</span>
+            <span className="ts-10 text-[var(--c-text)] opacity-75 max-w-[72px] truncate leading-tight">{item.name}</span>
+            {item.description && <span className="ts-10 text-[var(--c-text)] max-w-[72px] truncate">{item.description}</span>}
           </button>
         ))}
       </div>

@@ -133,28 +133,7 @@ export function StreakSection({ data, onChange, sessionId }: PlaySectionProps & 
     );
 }
 
-export function StickersSection({ data, onChange }: PlaySectionProps) {
-    return (
-        <>
-            <SettingSwitchRow label="允许发送表情包" checked={data.stickersEnabled} onChange={(v) => onChange({ stickersEnabled: v })} />
-            {data.stickersEnabled && (
-                <>
-                    <div className="px-4 py-3 flex items-center justify-between">
-                        <span className="text-[13.5px] font-medium text-slate-800">读取范围</span>
-                        <select value={data.stickerScope} onChange={(e) => onChange({ stickerScope: e.target.value as SafehouseChatSettingsData["stickerScope"] })} className="text-[12.5px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
-                            <option value="all">全部读取</option>
-                            <option value="exclusive">只用角色专属</option>
-                            <option value="shared">仅通用分组</option>
-                        </select>
-                    </div>
-                    <SettingSwitchRow label="使用我的表情包库" checked={data.useMyStickers} onChange={(v) => onChange({ useMyStickers: v })} />
-                    <SettingSwitchRow label="允许偷用我发过的表情包" checked={data.allowStealMyStickers} onChange={(v) => onChange({ allowStealMyStickers: v })} />
-                    <SettingSwitchRow label="表情包识图并缓存结果" checked={data.stickerVisionCache} onChange={(v) => onChange({ stickerVisionCache: v })} />
-                </>
-            )}
-        </>
-    );
-}
+export { StickersSection } from "@/features/stickers/settings";
 
 export function ListenSection({ data, onChange }: PlaySectionProps) {
     return (
