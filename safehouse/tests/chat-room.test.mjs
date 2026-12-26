@@ -163,3 +163,13 @@ for (const isGroup of [false, true]) {
         assert.deepEqual(locks, [true, false, true, false]);
     });
 }
+
+const { getDeleteTargets } = loadChatModule("chat-delete-targets");
+
+test("multi-delete includes intervening events only between adjacent selected rows", () => {
+    const stored = rows("before", "a", "event1", "b", "event2", "c", "after");
+    const visible = ["a", "b", "c"];
+    assert.deepEqual(getDeleteTargets(stored, visible, new Set(["a", "c"])), ["a", "c"]);
+    assert.deepEqual(getDeleteTargets(stored, visible, new Set(["a", "b", "missing"])), ["a", "b", "event1"]);
+    assert.deepEqual(getDeleteTargets(stored, visible, new Set()), []);
+});
