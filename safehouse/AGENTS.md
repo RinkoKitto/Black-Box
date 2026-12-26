@@ -2,13 +2,13 @@
 
 Instructions for coding agents working in `safehouse/`.
 
-> **强制架构规范**：在 `safehouse/` 内新增、修改或删除任何功能前，必须先阅读仓库根目录 [`../AGENTS.md`](../AGENTS.md) 与 [`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md)（接口示例只维护在架构文档里）。
+> **小手机开发守则 V2.0** · 开工先读 [仓库规则](../AGENTS.md) 与 [架构边界](../docs/ARCHITECTURE.md)。新增应用按 [App 接入](../docs/APP_DEVELOPMENT.md)，改动与交付按 [代码与验收](../docs/CODE_RULES.md)，下线按 [功能移除](../docs/FEATURE_REMOVAL.md)。下文 Pneuma 的发布流程仅用于明确向上游贡献，不适用于本仓库日常提交。
 
 ## 新功能开发常驻守则
 
 1. **先定义用户能验证的结果。** 开工前用三句话写清入口与结果、会读写或发送什么、关闭或移除后保留什么。小改动直接写在任务里，不新建方案文件。
 2. **每项业务有唯一归属。** 独立应用放在 `features/<id>/`，既有功能就近修改。模块负责自己的界面、业务、数据、样式及清理；应用组装入口（`lib/core/builtin-apps.ts`）负责注册。外部只使用公开接口，`lib/` 公共层不反向导入具体业务页面。
-3. **为具体需求选择最小接入面。** 桌面用 `app-registry`，聊天读取用 `app-chat-context` 只读快照，操作用 `tool-registry`，提示词用 `prompt-pipeline`。只接用到的接口；纯界面功能不需要工具、全局事件或存储。避免在 `chat-room.tsx`、`desktop-shell.tsx` 或 `tool-executor.ts` 增加应用专属分支。
+3. **为具体需求选择最小接入面。** 桌面用 `defineApp`，跳转用 `app-navigation`，权限用 `app-permissions`，聊天读取用 `app-chat-context` 只读快照，操作用 `tool-registry`，提示词用 `prompt-pipeline`。只接用到的接口；纯界面功能不需要工具、全局事件或存储。避免在 `chat-room.tsx`、`desktop-shell.tsx` 或 `tool-executor.ts` 增加应用专属分支。
 4. **每条业务规则只维护一次。** 手动操作、AI 工具和后台任务共用权限判断及写入规则。新增抽象前指出真实重复点。文件超过 600 行或跨三个以上外部文件时，评审职责和依赖方向；行数本身不作为拆分或拒绝合并的唯一理由。
 5. **读写分开，默认最小权限。** 上下文提供者只读、无副作用。敏感写入在真正执行的位置校验；主线记忆写入要求明确的 `memoryWriteScope === "main"` 且非隔离分支，隔离、只读、缺失或冲突时一律拒绝。私聊/群聊可见范围与主线写权限分开命名（`MemoryWriteScope`）。普通同步不得夹带 API Key，发送凭据前必须明确触发条件。
 6. **存储按一致性需求选择。** 简单偏好用 KV（`lib/core/kv-store.ts`）；消息、回执和关联状态使用事务（Dexie IndexedDB）。持久化成功后才确认和通知；热路径避免无理由读取全部历史；删除功能不默认清除用户数据。
@@ -43,7 +43,7 @@ Instructions for coding agents working in `safehouse/`.
 | Path | Role |
 |------|------|
 | `entries/` | Vite multi-page entry points: `main.tsx` (phone), `characters.tsx` (standalone character page). |
-| `lib/core/` | **Generic foundation**: `app-registry.ts`, `builtin-apps.ts`, `interaction-engine.ts`, `tool-registry.ts`, `prompt-pipeline.ts`, `kv-store.ts`, `event-bus.ts`. |
+| `lib/core/` | **Generic foundation**: `app-registry.ts`, `app-navigation.ts`, `app-permissions.ts`, `app-chat-context.ts`, `builtin-apps.ts`, `interaction-engine.ts`, `tool-registry.ts`, `prompt-pipeline.ts`, `kv-store.ts`, `event-bus.ts`. |
 | `components/` | React UI tree — chat, desktop, settings, character (`roster-app.tsx`), theme (`appearance-home.tsx`), life-hub/calendar, memory-palace, music, reading, diary, cinema. |
 | `lib/` | Business logic layer: Dexie/IndexedDB stores, LLM adapter, prompt assembler, engines (chat/group-chat/memory-palace/music/reading/calendar), importer, backup. |
 | `styles/` | Design tokens (`tokens.css`), shared component styles (`components.css`), and per-feature styles. Prefer scoped classes / CSS Modules for new features. |

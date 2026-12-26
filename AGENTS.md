@@ -1,7 +1,8 @@
 # Safehouse & Black Box · 仓库协作与开发规则
 
-本仓库包含两个**严格解耦**的子系统，共同服务于 Simon Riley 的独立陪伴生态：
+本仓库包含三个**严格解耦**的子系统，共同服务于 Simon Riley 的独立陪伴生态：
 - **`blackbox/`**：Black Box（黑匣子）独立长期记忆服务端（Python 3.11+ / SQLite / MCP HTTP / HAOS 盒子部署）。
+- **`cloud/`**：独立的后台主动消息与同步服务。
 - **`safehouse/`**：Safehouse（安全屋）安卓小手机客户端（基于 `shiaho777/pneuma-android` / Vite + React + Capacitor 7，遵循 AGPL-3.0-only）。
 
 把每次改动都当成下个月还要你维护的代码：模块分家、有用的接到底、被替代的当场删、改到的地方自己收尾。
@@ -12,6 +13,10 @@
 - 更新日志：[CHANGELOG.md](CHANGELOG.md)
 
 ---
+
+## Safehouse 开发守则 V2.0
+
+修改小手机先读 [子目录约定](safehouse/AGENTS.md) 和 [架构边界](docs/ARCHITECTURE.md)。按任务查阅 [App 接入](docs/APP_DEVELOPMENT.md)、[代码与验收](docs/CODE_RULES.md)、[功能移除](docs/FEATURE_REMOVAL.md)。这些规则适用于人工和 AI 开发者，服务端沿用各自约定。
 
 ## 0. 规则优先级
 
@@ -34,12 +39,9 @@
 2. **严格模块化分家，大文件不回潮（核心红线）**
    - **`blackbox/` 与 `safehouse/` 物理隔离**：两者仅通过标准 **MCP / HTTP 接口**通信，绝不互相直接引用内部文件，改记忆库绝不破坏小手机，改小手机绝不破坏 H618 盒子部署。
    - **`safehouse/` 必须走通用底座（`safehouse/lib/core/`），严禁新旧并存与硬编码耦合**：
-     - 桌面 App 走 `lib/core/app-registry.ts` + `builtin-apps.ts` 注册，不改 `desktop-shell.tsx`；
-     - 拍一拍/改昵称/双向拉黑/续火花/成就等社交互动走 `lib/core/interaction-engine.ts` 声明式注册，不硬塞进 `chat-room.tsx`；
-     - LLM 工具走 `lib/core/tool-registry.ts`（内置 IF 线写隔离拦截），不膨胀 `tool-executor.ts`；
-     - 上下文注入走 `lib/core/prompt-pipeline.ts`，存储走 `lib/core/kv-store.ts`，跨模块事件走 `lib/core/event-bus.ts`；
-     - **新旧绝不并存**：新版上线当场删旧版，不留 `Legacy*` 死代码；**删任何功能只需删 1 个目录 + 删 1~2 行注册**。
-     - 底座里原本就很大的文件**只准变瘦，不准继续长胖**；详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+     - 独立 App 用 `defineApp` 组装，由 `builtin-apps.ts` 注册。导航、只读感知、AI 操作各自独立，按需接入。
+     - 禁止把 App 专属逻辑塞进公共核心。复用现有导航、工具、权限、提示词和事件接口，验证从真实调用方到结果的完整路径。
+     - 迁移完成即删除重复执行路径。保留旧消息展示、旧备份导入和必要的数据迁移，移除功能时验证其余模块可用。
 
 3. **极简优先，走完整闭环**
    - 只用能稳定跑通闭环的最短路径实现，不为“以后可能用到”提前加开关、空壳或复杂抽象层。
@@ -81,7 +83,6 @@
 | `blackbox/deploy/haos/` | H618 HAOS 盒子打包与部署脚本 | 见 `blackbox/deploy/haos/README.md` |
 | `safehouse/components/` & `safehouse/lib/` | 安全屋小手机前端界面与业务逻辑 | `cd safehouse && npx tsc --noEmit && npm run build` |
 | `safehouse/android/` | Capacitor 7 安卓工程与原生特权插件 | `cd safehouse && npm run build:apk` |
-| `safehouse/custom-apps/` | SDK 应用市场与自定义小 App | `cd safehouse && npm run check:sdk` |
 
 ---
 
