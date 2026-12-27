@@ -104,8 +104,6 @@ export async function organize(id: string, force = false) {
       },
     );
     failures.delete(id);
-    if (created)
-      void import("./sync").then((m) => m.syncNote(created!)).catch((err) => failures.set(id, String(err)));
     if (more) scheduleNotes(id);
   } catch (error) {
     failures.set(id, String(error));
@@ -127,14 +125,14 @@ export function readableSessions(target: ChatSession, all: ChatSession[]) {
   });
 }
 
-export async function localPrompt(target: ChatSession, all: ChatSession[]) {
+export async function localPrompt(target: ChatSession, all: ChatSession[], preview = false) {
   const parts: string[] = [];
   for (const scope of readableSessions(target, all).sort(
     (a, b) => Number(b.id === target.id) - Number(a.id === target.id),
   )) {
     if (parts.length >= 4) break;
     try {
-      await organize(scope.id);
+      if (!preview) await organize(scope.id);
       const notes = await chatDb.localNotes
         .where("[sessionId+at]")
         .between([scope.id, ""], [scope.id, "\uffff"])

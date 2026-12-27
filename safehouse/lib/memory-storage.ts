@@ -54,12 +54,23 @@ function runRequest<T>(req: IDBRequest<T>): Promise<T> {
 
 // ── Long-term Entry CRUD ──
 
-export async function saveMemoryEntry(entry: MemoryEntry): Promise<void> {
+export async function saveMemoryEntry(entry: MemoryEntry, options?: { restoring?: boolean }): Promise<void> {
     const db = await openDb();
     if (!db) throw new Error("本地记忆存储不可用");
     try {
         const tx = db.transaction(STORE_NAME, "readwrite");
-        tx.objectStore(STORE_NAME).put(entry);
+        const store = tx.objectStore(STORE_NAME);
+        if (options?.restoring) {
+            const request = store.get(entry.id);
+            request.onsuccess = () => {
+                const current = request.result as MemoryEntry | undefined;
+                if (current && (current.characterId !== entry.characterId || current.metadata?.palaceStatus === "locked" || current.metadata?.protected === true)) {
+                    tx.abort();
+                    return;
+                }
+                store.put(entry);
+            };
+        } else store.put(entry);
         await new Promise<void>((res, rej) => {
             tx.oncomplete = () => res();
             tx.onabort = tx.onerror = () => rej(tx.error ?? new Error("本地记忆事务中断"));
@@ -237,3 +248,23 @@ registerDynamicPrefix(LAST_SUMMARY_TS_PREFIX);
 registerDynamicPrefix(CORE_COUNTER_PREFIX);
 registerDynamicPrefix(LAST_CORE_SUMMARY_TS_PREFIX);
 registerDynamicPrefix(LAST_CONSOLIDATION_TS_PREFIX);
+
+/** Only patch a matching live version; never resurrect a deleted or edited entry. */
+export async function saveUploadReceipt(source: MemoryEntry, receipt: Record<string, string>) {
+    const db = await openDb();
+    if (!db) throw Error("记忆库不可用");
+    try {
+        const tx = db.transaction(STORE_NAME, "readwrite");
+        const store = tx.objectStore(STORE_NAME);
+        const request = store.get(source.id);
+        request.onsuccess = () => {
+            const live = request.result as MemoryEntry | undefined;
+            if (live?.characterId === source.characterId && live.updatedAt === source.updatedAt && live.content === source.content)
+                store.put({ ...live, metadata: { ...live.metadata, ...receipt } });
+        };
+        await new Promise<void>((resolve, reject) => {
+            tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error ?? Error("回执未保存，请重试"));
+        });
+    } finally { db.close(); }
+}

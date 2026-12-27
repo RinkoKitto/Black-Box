@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { estimateTokens } from "@/lib/token-counter";
 import { copyTextToClipboard } from "@/lib/clipboard";
-import { catalog, macros, type Entry } from "./catalog";
+import { loadPresets } from "@/lib/settings-storage";
+import { saveTemplate, catalog, macros, type Entry } from "./catalog";
 import { readModule, saveModule } from "./store";
 import "./studio.css";
 
@@ -14,8 +15,20 @@ export function CopyButton({ text }: { text: string }) {
 
 function Detail({ item, refresh }: { item: Entry; refresh: () => void }) {
     const saved = item.edit && readModule(item.edit);
-    const [text, setText] = useState(saved?.text ?? item.current);
+    const [text, setText] = useState(saved?.text ?? item.template?.content ?? item.current);
     const [enabled, setEnabled] = useState(saved?.enabled ?? true);
+    const [error, setError] = useState("");
+    const [busy, setBusy] = useState(false);
+    const save = async (value: string) => {
+        setBusy(true);
+        try {
+            await saveTemplate(item, value);
+            refresh();
+        } catch (e) {
+            setError(String(e));
+            setBusy(false);
+        }
+    };
     const plain = item.id === "history.reminder";
     const keys = new Set([...((item.edit && !item.id.startsWith("history.")) ? ["char","user","timeContext"] : []),
         ...Array.from((plain ? "" : text + item.raw).matchAll(/{{([^{}]+)}}/g), m => m[1])]);
@@ -32,6 +45,13 @@ function Detail({ item, refresh }: { item: Entry; refresh: () => void }) {
             <summary>默认已更新 · 保存时的默认值与当前版本</summary>
             <del>{item.previous}</del><br/><ins>{item.raw}</ins>
         </details>}
+        {item.template && <>
+            <small>修改会影响所有使用此预设的会话。请保留需要的宏和格式标记。</small>
+            <textarea aria-label="预设正文" rows={9} value={text} onChange={e => setText(e.target.value)}/>
+            <button disabled={busy || !text.trim() || text === item.template.content} onClick={() => void save(text)}>保存</button>
+            {item.template.builtin && item.raw && <button disabled={busy} onClick={() => void save(item.raw)}>恢复默认</button>}
+            {error && <p role="alert">{error}</p>}
+        </>}
         {item.edit && <>
             <label><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} /> 启用</label>
             {item.id !== "history.collapse" && <textarea aria-label="覆盖内容" rows={5} value={text} onChange={e => setText(e.target.value)}/>}
@@ -40,17 +60,20 @@ function Detail({ item, refresh }: { item: Entry; refresh: () => void }) {
             <button onClick={() => update(true)}>恢复默认</button></div>
         </>}
         {!!keys.size && <p>{Array.from(keys, k => "{{" + k + "}} " + (macros[k] || "按场景解析")).join(" · ")}</p>}
-        {[["当前模板", item.current], ["程序默认", item.raw]].map(([label, value]) => <details key={label} open={label === "当前模板"}>
+        {[["当前模板", item.current], ...(item.template && !item.template.builtin ? [] : [["程序默认", item.raw]])].map(([label, value]) => <details key={label} open={label === "当前模板"}>
             <summary>{label} · {value.length} 字符 · 约 {estimateTokens(value)} tokens</summary>
             {value ? <><CopyButton text={value}/><pre>{value}</pre></> : <p>无静态文本</p>}
         </details>)}
     </section>;
 }
 
-export function Studio({ initial = "", close }: { initial?: string; close: () => void }) {
+export function Studio({ initial = "", presetId, onSaved, close }: { initial?: string; presetId?: string; onSaved?: () => void; close: () => void }) {
     const dialog = useRef<HTMLDialogElement>(null);
     const [revision, setRevision] = useState(0);
-    const list = useMemo(catalog, [revision]);
+    const presets = useMemo(() => loadPresets(), [revision]);
+    const [chosen, choose] = useState(presetId);
+    const active = presets.find(p => p.id === chosen) ?? presets.find(p => p.builtIn);
+    const list = useMemo(() => catalog(active?.id), [revision, active?.id]);
     const [query, setQuery] = useState("");
     const [group, setGroup] = useState("");
     const [id, setId] = useState(initial);
@@ -64,7 +87,10 @@ export function Studio({ initial = "", close }: { initial?: string; close: () =>
     }, []);
     return createPortal(<dialog ref={dialog} className="sh-studio" onCancel={close} onPointerDown={e => e.stopPropagation()}>
         <header><strong>Prompt Studio</strong><button onClick={close}>关闭</button></header>
-        <p>内置指令与只读协议 · 自定义预设在原页面管理。保存后下次组装生效。</p>
+        <p>保存后下次组装生效。动态数据与工具协议只读。</p>
+        <select aria-label="编辑预设" value={active?.id} onChange={e => { choose(e.target.value); setGroup(""); setQuery(""); setId(""); }}>
+            {presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
         <input type="search" placeholder="搜索名称、正文、覆盖状态" value={query} onChange={e => setQuery(e.target.value)}/>
         <select aria-label="分类" value={group} onChange={e => setGroup(e.target.value)}>
             <option value="">全部分类</option>
@@ -74,6 +100,6 @@ export function Studio({ initial = "", close }: { initial?: string; close: () =>
             {matches.map(m => <option key={m.id} value={m.id}>{m.title} · {m.state}</option>)}
         </select>
         {revision > 0 && <small role="status">已更新本地设置</small>}
-        {item ? <Detail key={item.id + revision} item={item} refresh={() => setRevision(r => r+1)}/> : <p>没有匹配模块</p>}
+        {item ? <Detail key={JSON.stringify([active?.id, item.id, revision])} item={item} refresh={() => { setRevision(r => r+1); onSaved?.(); }}/> : <p>没有匹配模块</p>}
     </dialog>, document.body);
 }

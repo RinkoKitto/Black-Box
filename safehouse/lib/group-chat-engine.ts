@@ -6,7 +6,7 @@ import { forModel } from "@/lib/ai-history";
 // lib/group-chat-engine.ts
 // Group chat engine: single API call for all characters.
 
-import { ChatSession, ChatMessage, loadChatAppSettings, createResponseBatchId, createResponseRoundId, createToolExecutionId, loadChatSessions, getLatestCharacterStateValues, resolveVisionImagePromptLimit, loadStickerContext } from "./chat-storage";
+import { ChatSession, ChatMessage, loadChatAppSettings, createResponseBatchId, createResponseRoundId, createToolExecutionId, loadChatSessions, peekChatSessions, getLatestCharacterStateValues, resolveVisionImagePromptLimit, loadStickerContext } from "./chat-storage";
 import { extractTextToolDirectiveText } from "./text-tool-protocol";
 import type { ApiConfig, PresetConfig, RegexConfig } from "./settings-types";
 import { loadCharacters } from "./character-storage";
@@ -272,6 +272,7 @@ export function buildEditableGroupRoundText(
  * Shared prompt builder for group chat — used by both generate and preview.
  */
 export type GroupChatPromptBuildOptions = {
+    preview?: boolean;
     recognizeStickers?: boolean;
     signal?: AbortSignal;
     forceEnableTools?: boolean;
@@ -369,7 +370,7 @@ async function buildGroupChatPromptMessages(
                 session.groupLinks?.shareMemory ? retrieveCoreMemoriesForPrompt(charId, memConfig) : [],
                 // surface: "group" —— 群聊只注入"在这类场合可以提起"的条目：
                 // 私聊记忆不得自动出现在群聊可传播上下文里（scope 不含 group 的一律排除）。
-                retrieveMemoriesForPrompt(charId, wbActivationContext, memConfig, { surface: "group" }),
+                retrieveMemoriesForPrompt(charId, wbActivationContext, memConfig, { surface: "group", trackSurfacing: !options?.preview }),
             ]);
             coreMemories = formatCoreMemories(coreResults);
             longTermMemories = formatLongTermMemories(results);
@@ -422,10 +423,10 @@ async function buildGroupChatPromptMessages(
         promptTimestampOptions: groupPromptTimestampOptions,
     });
     const promptHistory = applyVisionImagePromptLimit(
-        await prepareStickerHistory(session, truncatedAnnotatedHistory, config, options?.recognizeStickers, options?.signal),
+        options?.preview ? truncatedAnnotatedHistory.map(msg => ({...msg})) : await prepareStickerHistory(session, truncatedAnnotatedHistory, config, options?.recognizeStickers, options?.signal),
         resolveVisionImagePromptLimit(session),
     );
-    if (config.enableImageRecognition) {
+    if (!options?.preview && config.enableImageRecognition) {
         for (const msg of promptHistory) {
             await prepareVisionPromptImageMessage(msg);
         }
@@ -498,7 +499,7 @@ async function buildGroupChatPromptMessages(
         timeContext: groupTimeContext,
         memberTimeContexts,
         promptTimestampOptions: groupPromptTimestampOptions,
-        enableVision: config.enableImageRecognition,
+        enableVision: !options?.preview && config.enableImageRecognition,
         timeAware: loadChatAppSettings().timeAware,
         tools: toolsPrompt,
         groupTools: groupToolsPrompt,
@@ -585,10 +586,10 @@ async function buildGroupChatPromptMessages(
         llmMessages.unshift({ role: "system", _debugMeta: { marker: "群聊工具发现" }, content: groupToolsPrompt });
     }
     if (!isOfflineMode) {
-        const sessions=loadChatSessions();
+        const sessions=peekChatSessions();
         const hint=groupHint(session,sessions);
         if (hint) llmMessages.unshift({role:"system", _debugMeta: { marker: "群聊联系" }, content:hint});
-        const notes = await localPrompt(session, sessions);
+        const notes = await localPrompt(session, sessions, options?.preview);
         if (notes) llmMessages.unshift({ role: "system", _debugMeta: { marker: "本地记忆" }, content: notes });
     }
     return { llmMessages, config, preset, regexes, nameToId, memberNames, enabledTools, userName, appTags: activeAppTags };
@@ -1082,12 +1083,12 @@ export async function previewGroupPromptRequestSnapshot(
     history: ChatMessage[],
     options?: GroupChatPromptBuildOptions,
 ): Promise<DebugPromptSnapshot> {
-    const { llmMessages, config, preset, memberNames, enabledTools, userName, appTags } = await buildGroupChatPromptMessages(session, history, options);
+    const { llmMessages, config, preset, memberNames, enabledTools, userName, appTags } = await buildGroupChatPromptMessages(session, history, { ...options, preview: true });
     const requestMessages = toLlmRequestMessages(llmMessages);
     const meta = { characterName: `群聊:${session.groupName || "群聊"}`, userName };
 
     if (nativeToolProtocolForConfig(config) && enabledTools.length > 0) {
-        const persistedSession = loadChatSessions().find(item => item.id === session.id);
+        const persistedSession = peekChatSessions().find(item => item.id === session.id);
         const expandedSourceIds = normalizeNativeExpandedToolSourceIds(
             persistedSession?.nativeExpandedToolSourceIds || session.nativeExpandedToolSourceIds,
             enabledTools,

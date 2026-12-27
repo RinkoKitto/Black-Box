@@ -14,12 +14,21 @@ def _validate_endpoint(url, *, default_suffix=''):
     if not isinstance(url, str) or not url.strip():
         raise ValueError('invalid endpoint url')
     cleaned = url.strip().rstrip('/')
-    if not (cleaned.startswith('https://')
-            or cleaned.startswith('http://127.0.0.1')
-            or cleaned.startswith('http://localhost')
-            or cleaned.startswith('http://192.168.')
-            or cleaned.startswith('http://10.')):
-        raise ValueError('endpoint must be https or local/LAN http')
+    from urllib.parse import urlsplit
+    from ipaddress import ip_address, ip_network
+    parts = urlsplit(cleaned)
+    host = parts.hostname
+    if not host or parts.username is not None or parts.query or parts.fragment or parts.port == 0:
+        raise ValueError('invalid endpoint url')
+    if parts.scheme != 'https':
+        try:
+            ip = ip_address(host)
+            local = ip.is_loopback or any(ip in ip_network(net) for net in
+                                         ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7'))
+        except ValueError:
+            local = host == 'localhost'
+        if parts.scheme != 'http' or not local:
+            raise ValueError('endpoint must be https or local/LAN http')
     if default_suffix and not cleaned.endswith(default_suffix):
         if cleaned.endswith('/v1'):
             cleaned = cleaned + default_suffix
@@ -33,7 +42,7 @@ class Embedder:
 
     def __init__(self, url, api_key, model, *, timeout_ms=650, index_timeout_ms=5000):
         self.url = _validate_endpoint(url, default_suffix='/embeddings')
-        if not isinstance(api_key, str) or not api_key.strip():
+        if not isinstance(api_key, str):
             raise ValueError('invalid embedding api_key')
         if not isinstance(model, str) or not 0 < len(model.strip()) <= 128:
             raise ValueError('invalid embedding model')
@@ -52,7 +61,7 @@ class Embedder:
             data=payload,
             headers={
                 'Content-Type': 'application/json',
-                'Authorization': f'Bearer {self.api_key}',
+                **({'Authorization': f'Bearer {self.api_key}'} if self.api_key else {}),
             },
             method='POST',
         )
@@ -140,7 +149,8 @@ def schedule_memory_embedding(store, store_lock, embedder, tenant, character, me
                     tenant, character, 'memory', numeric_id, embedder.model, vec,
                     expected_version=expected_version)
         except Exception:
-            pass
+            with store_lock:
+                store.embed_failed(tenant, character)
 
     thread = threading.Thread(target=_worker, daemon=True)
     thread.start()

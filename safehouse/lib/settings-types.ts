@@ -419,10 +419,9 @@ export type McpServerConfig = {
     requireConfirm?: boolean;
     /** 缓存工具结果（5 分钟） */
     cacheResult?: boolean;
-    /** 自动储存总结 */
-    autoSaveSummary?: boolean;
-    /** 自动储存原文对话 */
-    autoSaveRaw?: boolean;
+    /** User-controlled actor access, independent from manual raw backups. */
+    cloudMemorySearch?: boolean;
+    cloudMemoryWrite?: boolean;
     /** 单次回复最多调用几个工具（留空或 0 表示不限） */
     maxCallsPerReply?: number;
     /** 单个工具结果最多几个字（留空或 0 表示不限） */

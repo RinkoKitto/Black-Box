@@ -1,5 +1,6 @@
 "use client";
 
+import { SettingsPromptViewer } from "./debug-prompt-gate";
 import {
   useState,
   useEffect,
@@ -129,6 +130,7 @@ export function PhoneSettingsApp({ onClose, onNotice }: SettingsPageProps) {
   const [subpageTitle, setSubpageTitle] = useState<string | null>(null);
   const [subpageRightActions, setSubpageRightActions] = useState<Record<string, ReactNode>>({});
   const [overrideBack, setOverrideBack] = useState<(() => void) | null>(null);
+  const [viewPrompts, setViewPrompts] = useState(false);
   const [promptViewerEnabled, setPromptViewerEnabled] = useState(false);
   const [quickActionEnabled, setQuickActionEnabled] = useState(false);
   const pageBodyRef = useRef<HTMLDivElement | null>(null);
@@ -212,7 +214,7 @@ export function PhoneSettingsApp({ onClose, onNotice }: SettingsPageProps) {
 
   const showInterfaceGroup =
     !normalizedQuery ||
-    ["界面", "悬浮控制台", "提示词查看器", "桌面排版", "重置桌面"].some((k) =>
+    ["界面", "悬浮控制台", "提示词", "提示词查看器", "预览", "桌面排版", "重置桌面"].some((k) =>
       k.toLowerCase().includes(normalizedQuery),
     );
 
@@ -395,7 +397,15 @@ export function PhoneSettingsApp({ onClose, onNotice }: SettingsPageProps) {
                       <SoftIosRow
                         tone="lavender"
                         icon={<Sparkles size={15} strokeWidth={1.9} />}
-                        label="提示词查看器"
+                        label="提示词预览与编辑"
+                        showChevron
+                        onClick={() => setViewPrompts(true)}
+                      />
+                      {viewPrompts && <SettingsPromptViewer close={() => setViewPrompts(false)} />}
+                      <SoftIosRow
+                        tone="lavender"
+                        icon={<Sparkles size={15} strokeWidth={1.9} />}
+                        label="悬浮提示词查看器"
                         trailing={
                           <SoftIosSwitch
                             checked={promptViewerEnabled}

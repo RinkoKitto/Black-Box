@@ -88,6 +88,9 @@ export async function importBlackBoxBundleText(params: {
         throw new Error("不是有效的黑匣子搬家包（需要 safehouse-blackbox-v1 格式）");
     }
 
+    if (parsed.characterId && parsed.characterId !== params.characterId) {
+        throw Error("搬家包的角色编号与当前角色不符，请切换到原角色再恢复");
+    }
     const existingMap = new Map(params.existingEntries.map(e => [e.id, e]));
     let added = 0;
     let updated = 0;
@@ -128,7 +131,8 @@ export async function importBlackBoxBundleText(params: {
                 palaceLinks: Array.isArray(rec.links) ? rec.links : [],
             },
         };
-        await saveMemoryEntry(entry);
+        await saveMemoryEntry(entry, { restoring: true });
+        existingMap.set(entry.id, entry);
         if (existing) updated += 1;
         else added += 1;
     }

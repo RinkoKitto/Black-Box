@@ -941,6 +941,7 @@ export function saveChatSessions(sessions: ChatSession[]) {
     const redirectedMessages = redirectMessagesToPreferredSessions(normalized.redirects);
     const refreshed = refreshSessionPreviewMetadata(normalized.items);
     _sessionsCache = refreshed.items;
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("chat-sessions-updated"));
     if (!_hydrated && typeof window !== "undefined") {
         console.warn("[ChatStorage] saveChatSessions before hydration; using additive write to avoid replacing existing sessions.");
         dbPutSessions(refreshed.items);

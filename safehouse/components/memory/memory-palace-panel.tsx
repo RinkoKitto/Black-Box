@@ -1,5 +1,7 @@
-import { LocalPanel } from "@/features/memory/LocalPanel";
 "use client";
+
+import { LocalPanel } from "@/features/memory/LocalPanel";
+import { BackupPanel, markExport } from "@/features/memory/BackupPanel";
 
 import { useMemo, useRef, useState, type ChangeEvent } from "react";
 import { Search, Plus, Lock, Snowflake, CheckCircle2, History, Edit3, RotateCcw, Link2, Check, X, Sparkles, Moon, Download, Upload } from "lucide-react";
@@ -55,6 +57,7 @@ export function MemoryPalacePanel({
     onEntriesChanged,
     onNotify,
 }: MemoryPalacePanelProps) {
+    const [useModel, setUseModel] = useState(false);
     const [query, setQuery] = useState("");
     const [statusFilter, setStatusFilter] = useState<PalaceStatus | "all">("all");
     const [layerFilter, setLayerFilter] = useState<PalaceLayer | "all">("all");
@@ -185,7 +188,7 @@ export function MemoryPalacePanel({
                 characterId,
                 characterName,
                 existingEntries: entries,
-                ignoreCursor,
+                ignoreCursor, useModel,
             });
             setProposal(res);
             if (res.rawWarning) {
@@ -257,6 +260,7 @@ export function MemoryPalacePanel({
     const handleExportBundle = () => {
         const bundle = buildBlackBoxBundle({ characterId, characterName, entries });
         triggerDownloadBlackBoxBundle(bundle);
+        markExport(characterId);
         onNotify?.(`已导出 ${bundle.records.length} 条黑匣子搬家包`);
     };
 
@@ -279,6 +283,11 @@ export function MemoryPalacePanel({
 
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 12, paddingBottom: 96 }}>
+            <BackupPanel key={"backup-" + characterId} characterId={characterId} characterName={characterName} entries={entries} refresh={onEntriesChanged}/>
+            <label className="flex items-center gap-2 text-xs p-2">
+                <input type="checkbox" checked={useModel} onChange={e => setUseModel(e.target.checked)}/>
+                使用模型整理（将发送对话给所选 API，默认仅本地摘录）
+            </label>
             <LocalPanel key={characterId} characterId={characterId}/>
             <div
                 style={{
@@ -316,7 +325,7 @@ export function MemoryPalacePanel({
                         }}
                     >
                         <Sparkles size={12} />
-                        <span>{organizing ? "整理中..." : "第一人称整理"}</span>
+                        <span>{organizing ? "整理中..." : useModel ? "第一人称整理" : "本地整理"}</span>
                     </button>
                     <button
                         type="button"

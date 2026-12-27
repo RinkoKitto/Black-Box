@@ -107,13 +107,13 @@ export function LocalPanel({ characterId }: { characterId: string }) {
             <summary>私聊黑匣子同步 · {target ? "已选目标" : "本机保存"}</summary>
             <p>
               只列出已发现 record_memory
-              的记忆服务。确认角色凭据匹配后选择。服务开启自动存总结且无需确认时，新摘录会自动上传。删除本地记录不会删除远端。
+              的记忆服务。确认角色凭据匹配后选择。本地为主，仅在点击同步本条并确认后上传。删除本地记录不会删除远端。
             </p>
             <select
               value={target}
               onChange={(e) => {
                 const value = e.target.value;
-                if (value && !confirm("允许将当前角色的新私聊摘录同步到该服务？请核对目标身份。")) return;
+                if (value && !confirm("将该服务设为手动上传目标？每条摘录仍需单独确认。")) return;
                 bindings.update((map) => ({ ...map, [characterId]: value }));
                 setTarget(value);
               }}

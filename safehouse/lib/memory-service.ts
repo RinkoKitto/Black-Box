@@ -12,16 +12,12 @@ import {
     type MemorySurfacedRecord,
 } from "./memory-types";
 import { loadMemoryEntriesByType, loadMemorySurfacedRecords, markMemorySurfaced } from "./memory-storage";
-import { resolveAuxiliaryApiConfig } from "./settings-storage";
 import {
-    generateEmbedding,
-    resolveEmbeddingModel,
-    cosineSimilarity,
     prepareLexicalQuery,
     lexicalRelevanceScore,
 } from "./memory-embedding";
 import { estimateTokens } from "./token-counter";
-import { isEntryAllowedForAutoRecall, withEmbedTimeout } from "./memory-palace";
+import { isEntryAllowedForAutoRecall } from "./memory-palace";
 
 type MemoryScoreParts = {
     recency: number;
@@ -56,13 +52,13 @@ const NEAR_MISS_LIMIT = 6;
 /**
  * Retrieve relevant long-term memories for prompt injection.
  *
- * **混合检索**：向量语义（可用时）+ 文字相关（永远可用），合并后按四维打分排序。
+ * 本地文字检索，按四维打分排序，不调用外部向量服务。
  *
  *   score = recency·新近 + salience·重要性 + relevance·相关性 + novelty·新鲜度
  *
  * - recency    半衰期 ~7 天：越久远的经历越淡
  * - salience   LLM 评的重要性
- * - relevance  **max(向量余弦, 文字相关)**，文字相关做批内归一化（见下）
+ * - relevance  文字相关，按批次归一化
  * - novelty    刚讲过、反复讲过的降权 → 同一批陈年旧事不会天天霸榜
  *
  * 三条曾经的坑，现在都在这里堵上：
@@ -98,11 +94,6 @@ export async function retrieveMemoriesForPrompt(
     const budget = config.longTermTokenBudget;
     const nowMs = Date.now();
 
-    const embeddingApiConfig = config.vectorRecallEnabled ? resolveAuxiliaryApiConfig("embeddingApiConfigId") : null;
-    const queryEmbedding = embeddingApiConfig && resolveEmbeddingModel(embeddingApiConfig)
-        ? await withEmbedTimeout(generateEmbedding(embeddingText, embeddingApiConfig))
-        : null;
-
     // ── 文字相关（永远可用，不依赖向量服务）──
     const focusTokens = prepareLexicalQuery(focus);
     const backgroundTokens = background ? prepareLexicalQuery(background) : null;
@@ -115,28 +106,21 @@ export async function retrieveMemoriesForPrompt(
 
     const surfacedRecords = loadMemorySurfacedRecords(longTermEntries.map(entry => entry.id));
 
-    // 有向量 → 四维（语义相关性占大头）；没有向量 → 同样四维，只是相关性由文字兜底。
-    // 两条车道都保留 relevance 权重，不再出现"没向量就白丢相关性"的三维归一化。
-    const hybridWeights = { recency: 0.25, salience: 0.2, relevance: 0.35, novelty: 0.2 };
     const lexicalWeights = { recency: 0.3, salience: 0.25, relevance: 0.25, novelty: 0.2 };
 
     const scored = longTermEntries.map((entry, index) => {
-        const entryEmbedding = queryEmbedding && entry.embedding?.length ? entry.embedding : null;
-        const vectorRelevance = entryEmbedding && queryEmbedding
-            ? Math.max(0, cosineSimilarity(queryEmbedding, entryEmbedding))
-            : 0;
         // 批内归一化：这一批里文字上最像的一条记 1.0。长查询的词元覆盖天然偏低，
         // 不归一化的话"关键词命中了"会被 0.1 这类覆盖率稀释成噪声。
         const lexicalRelevance = maxLexical > 0 ? rawLexical[index] / maxLexical : 0;
-        const relevance = Math.max(vectorRelevance, lexicalRelevance);
+        const relevance = lexicalRelevance;
 
-        const weights = entryEmbedding ? hybridWeights : lexicalWeights;
+        const weights = lexicalWeights;
         const parts: MemoryScoreParts = {
             recency: weights.recency * recencyScoreOf(entry, nowMs),
             salience: weights.salience * salienceScoreOf(entry),
             relevance: weights.relevance * relevance,
             novelty: weights.novelty * noveltyScoreOf(surfacedRecords.get(entry.id), nowMs),
-            vectorRelevance,
+            vectorRelevance: 0,
             lexicalRelevance,
         };
         const score = parts.recency + parts.salience + parts.relevance + parts.novelty;
@@ -156,12 +140,12 @@ export async function retrieveMemoriesForPrompt(
     // 输出按时间正序：读起来仍是一段有先后的经历，而不是按分数乱排的清单
     selected.sort((a, b) => memoryOccurredAtOf(a).localeCompare(memoryOccurredAtOf(b)));
 
-    if (config.memoryRecallLogEnabled !== false) {
+    if (options?.trackSurfacing !== false && config.memoryRecallLogEnabled !== false) {
         logRecall({
             characterId,
             focus,
             background,
-            vectorValid: Boolean(queryEmbedding),
+            vectorValid: false,
             scored,
             selected,
             budget,

@@ -1,3 +1,4 @@
+import { allowModelTool, actorArguments } from "@/features/memory/policy";
 import { toolResultBoundary } from "./tool-prompt";
 // lib/tool-executor.ts
 // Pure AI tool call parser, composite orchestrator, and dispatcher.
@@ -316,10 +317,11 @@ async function executeSingleToolCall(
 
     const tryMcp = () => {
         for (const server of mcpServers) {
-            if (!server.enabled) continue;
+            if (!server.enabled || !allowModelTool(server, call.name)) continue;
+            if (context?.isIsolatedBranch && ["record_memory","read_memory","search_memory"].includes(call.name)) continue;
             if (hint.serverId && server.id !== hint.serverId) continue;
-            if (server.scope === "characters" && context?.characterId) {
-                if (!server.allowedCharacterIds?.includes(context.characterId)) continue;
+            if (server.scope === "characters") {
+                if (!context?.characterId || !server.allowedCharacterIds?.includes(context.characterId)) continue;
             }
             if (server.connectionType === "rest") {
                 const ep = (server.restEndpoints || []).find(item => item.name.trim() === call.name);
@@ -335,8 +337,8 @@ async function executeSingleToolCall(
                     }
                     hint.mcpServerCallCounts.set(server.id, prev + 1);
                 }
-                const effectiveArgs = server.injectActor && nameMacroContext.characterName
-                    ? { ...call.args, _actor: nameMacroContext.characterName }
+                const effectiveArgs = server.injectActor
+                    ? actorArguments(call.args, context?.characterId || "", nameMacroContext.userName || "")
                     : call.args;
                 return executeMcpRestEndpoint(server, ep, effectiveArgs, context?.signal);
             }
@@ -356,8 +358,8 @@ async function executeSingleToolCall(
                     }
                     hint.mcpServerCallCounts.set(server.id, prev + 1);
                 }
-                const effectiveArgs = server.injectActor && nameMacroContext.characterName
-                    ? { ...call.args, _actor: nameMacroContext.characterName }
+                const effectiveArgs = server.injectActor
+                    ? actorArguments(call.args, context?.characterId || "", nameMacroContext.userName || "")
                     : call.args;
                 return executeMcpTool(server, call.name, effectiveArgs, context?.signal);
             }

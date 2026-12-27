@@ -243,7 +243,7 @@ class Store:
         self.db.execute('PRAGMA busy_timeout=10000')
         self.db.execute('PRAGMA journal_mode=WAL')
         version = self.db.execute('PRAGMA user_version').fetchone()[0]
-        if version > 5:
+        if version > 6:
             raise ValueError('database version is newer than server')
         if version < 5:
             with self.db:
@@ -274,6 +274,41 @@ class Store:
                         + "INSERT INTO messages_fts(messages_fts) VALUES('rebuild');\n"
                     )
                 self.db.execute('PRAGMA user_version=5')
+
+        self.scan_limit = 3000
+        self.item_limit = 10
+        self.offset_minutes = 480
+        self.embed_fail = {}
+        if version < 6:
+            with self.db:
+                self.db.executescript("""
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE external_memories (
+                        tenant TEXT NOT NULL, character TEXT NOT NULL, local_id TEXT NOT NULL,
+                        memory_id INTEGER NOT NULL UNIQUE REFERENCES memories(id),
+                        content_digest TEXT NOT NULL, updated_ms INTEGER NOT NULL,
+                        payload TEXT NOT NULL, character_name TEXT NOT NULL,
+                        PRIMARY KEY(tenant,character,local_id));
+                    ALTER TABLE organizer_runs ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0;
+                    CREATE INDEX embeddings_recent ON embeddings(tenant,character,owner_type,model,dim,owner_id);
+                    INSERT OR IGNORE INTO messages(batch_id,tenant,character,ordinal,role,content,timestamp_ms,source,fingerprint)
+                        SELECT batch_id,tenant,character,ordinal,role,content,received_ms,source,fingerprint
+                        FROM undated_messages ORDER BY id;
+                    CREATE TRIGGER undated_to_messages AFTER INSERT ON undated_messages BEGIN
+                        INSERT OR IGNORE INTO messages(batch_id,tenant,character,ordinal,role,content,timestamp_ms,source,fingerprint)
+                        VALUES(new.batch_id,new.tenant,new.character,new.ordinal,new.role,new.content,new.received_ms,new.source,new.fingerprint);
+                    END;
+                    PRAGMA user_version=6;
+                """)
+
+    def recover_runs(self):
+        with self.db:
+            self.db.execute("UPDATE organizer_runs SET status='error',finished_ms=? WHERE status='running'",
+                            (int(time.time()*1000),))
+
+    def embed_failed(self, tenant, character):
+        key = (tenant, character)
+        self.embed_fail[key] = self.embed_fail.get(key, 0) + 1
 
     def close(self):
         self.db.close()
@@ -483,7 +518,7 @@ class Store:
             (mid, new_version, text, now, source_message_id))
         # Invalidate stale embeddings so old semantics never match the updated text.
         self.db.execute(
-            'DELETE FROM embeddings WHERE owner_type="memory" AND owner_id=? AND tenant=? AND character=?',
+            "DELETE FROM embeddings WHERE owner_type='memory' AND owner_id=? AND tenant=? AND character=?",
             (mid, tenant, character))
         return new_version
 
@@ -596,6 +631,13 @@ class Store:
                 (owner_type, oid, tenant, character, model, dim, blob, norm, now))
             return True
 
+    def missing_embeddings(self, tenant, character, model):
+        return self.db.execute("""
+            SELECT m.id,m.text,m.version FROM memories m
+            LEFT JOIN embeddings e ON e.owner_type='memory' AND e.owner_id=m.id AND e.model=?
+            WHERE m.tenant=? AND m.character=? AND e.owner_id IS NULL ORDER BY m.id LIMIT 16
+        """, (model, tenant, character)).fetchall()
+
     def vector_search_memories(self, tenant, character, model, query_vector, limit=10, *, include_cold=False, min_score=0.55):
         self.scope(tenant, character)
         qblob, qdim, qnorm = _pack_vector(query_vector)
@@ -606,9 +648,10 @@ class Store:
         rows = self.db.execute(
             f'SELECT m.id, m.text, e.vector, e.norm FROM embeddings e '
             f'JOIN memories m ON m.id = e.owner_id '
-            f'WHERE e.owner_type="memory" AND e.tenant=? AND e.character=? AND e.model=? AND e.dim=? '
-            f'AND m.tenant=? AND m.character=? AND m.status IN ({placeholders})',
-            (tenant, character, model, qdim, tenant, character, *statuses))
+            f"WHERE e.owner_type='memory' AND e.tenant=? AND e.character=? AND e.model=? AND e.dim=? "
+            f'AND m.tenant=? AND m.character=? AND m.status IN ({placeholders}) '
+            'ORDER BY e.owner_id DESC LIMIT ?',
+            (tenant, character, model, qdim, tenant, character, *statuses, self.scan_limit))
 
         # At most one vector per memory/model. On ties the newer ID wins.
         best = []
@@ -635,9 +678,9 @@ class Store:
         rows = self.db.execute(
             f'SELECT id,text,created_ms FROM memories WHERE tenant=? AND character=? '
             f'AND status IN ({placeholders}) '
-            f'AND (text LIKE ? ESCAPE "\\" OR date(created_ms/1000, "unixepoch") LIKE ? ESCAPE "\\") '
+            f"AND (text LIKE ? ESCAPE '\\' OR date(created_ms/1000 + ?, 'unixepoch') LIKE ? ESCAPE '\\') "
             f'ORDER BY created_ms DESC,id DESC LIMIT ?',
-            (tenant, character, *statuses, term, term, limit)).fetchall()
+            (tenant, character, *statuses, term, self.offset_minutes * 60, term, limit)).fetchall()
         # NJJ sends the whole message. Only relax sentence punctuation on a
         # literal miss. Never change stored text, widen scope or match empty terms.
         if not rows and any(ord(c) in SENTENCE_MARKS for c in query):
@@ -667,7 +710,7 @@ class Store:
         self.scope(tenant, character)
         return self.db.execute(
             'SELECT count(*), coalesce(sum(prompt_tokens + completion_tokens), 0) '
-            'FROM organizer_runs WHERE tenant=? AND character=? AND day=? AND status IN ("ok", "error")',
+            'FROM organizer_runs WHERE tenant=? AND character=? AND day=?',
             (tenant, character, day)).fetchone()
 
     def fetch_organizer_batch(self, tenant, character, *, batch_size):
@@ -678,7 +721,7 @@ class Store:
         cursor = prog[0] if prog else 0
         rows = self.db.execute(
             'SELECT m.id, m.role, m.content, m.timestamp_ms, '
-            'm.source || ":" || coalesce(b.conversation_digest, "batch:" || m.batch_id), '
+            "m.source || ':' || coalesce(b.conversation_digest, 'batch:' || m.batch_id), "
             'b.external_id_digest '
             'FROM messages m '
             'LEFT JOIN batch_items b ON b.batch_id = m.batch_id '
@@ -714,7 +757,7 @@ class Store:
         self.scope(tenant, character)
         return self.db.execute(
             'SELECT id, text, status FROM memories WHERE tenant=? AND character=? '
-            'AND status IN ("active", "locked") ORDER BY id DESC LIMIT ?',
+            "AND status IN ('active', 'locked') ORDER BY id DESC LIMIT ?",
             (tenant, character, int(limit))).fetchall()
 
     def begin_organizer_run(self, tenant, character, day, started_ms, input_messages):
@@ -734,7 +777,7 @@ class Store:
         updated_items = []
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
-            for item in memories[:10]:
+            for item in memories[:self.item_limit]:
                 if not isinstance(item, dict):
                     raise TypeError('invalid memory item')
                 raw_text = item.get('text')
@@ -747,13 +790,16 @@ class Store:
                     continue
                 if status not in ('active', 'finished_cold'):
                     status = 'active'
-                req_id = f'org:{run_id}:{src_id}:{len(created_items)}'
+                req_id = f'org:{src_id}:{hashlib.sha256(text.encode()).hexdigest()[:32]}'
+                if self.db.execute('SELECT 1 FROM record_requests WHERE tenant=? AND character=? AND request_digest=?',
+                                   (tenant, character, identity_digest(req_id))).fetchone():
+                    continue
                 mid = self._record_in_tx(
                     tenant, character, text, source_message_id=src_id,
                     request_id=req_id, status=status)
                 created_items.append((mid, text, 1))
 
-            for item in updates[:10]:
+            for item in updates[:self.item_limit]:
                 if not isinstance(item, dict):
                     raise TypeError('invalid update item')
                 mem_id = item.get('memory_id')
@@ -771,7 +817,7 @@ class Store:
                     continue
                 if cur_status == 'locked':
                     continue
-                if text:
+                if text and self.read(tenant, character, mem_id) != (text,):
                     try:
                         new_ver = self._update_memory_in_tx(
                             tenant, character, mem_id, text,
@@ -792,17 +838,17 @@ class Store:
                 'last_message_id=excluded.last_message_id, updated_ms=excluded.updated_ms',
                 (tenant, character, int(last_message_id), done_ms))
             self.db.execute(
-                'UPDATE organizer_runs SET finished_ms=?, status="ok", '
-                'memories_created=?, memories_updated=?, prompt_tokens=?, completion_tokens=? '
+                "UPDATE organizer_runs SET finished_ms=?, status='ok', "
+                'memories_created=?, memories_updated=?, prompt_tokens=?, completion_tokens=?, dropped=? '
                 'WHERE id=?',
                 (done_ms, len(created_items), len(updated_items),
-                 int(prompt_tokens), int(completion_tokens), int(run_id)))
+                 int(prompt_tokens), int(completion_tokens), sum(max(0, len(items)-self.item_limit) for items in (memories, updates)), int(run_id)))
         return created_items, updated_items
 
     def fail_organizer_run(self, run_id, finished_ms):
         with self.db:
             self.db.execute(
-                'UPDATE organizer_runs SET finished_ms=?, status="error" WHERE id=?',
+                "UPDATE organizer_runs SET finished_ms=?, status='error' WHERE id=?",
                 (int(finished_ms), int(run_id)))
 
 
@@ -810,13 +856,15 @@ def copy_database(source, target):
     """Take a complete SQLite snapshot, including committed WAL pages."""
     target = Path(target)
     version = source.execute("PRAGMA user_version").fetchone()[0]
-    if version not in (1, 2, 3, 4, 5):
+    if version not in (1, 2, 3, 4, 5, 6):
         raise ValueError("unsupported Black Box schema")
     required = {"messages", "batches", "memories", "memory_versions"}
     if version >= 2:
         required.update({'batch_items', 'receipts', 'record_requests'})
     if version >= 3:
         required.add('undated_messages')
+    if version >= 6:
+        required.add('external_memories')
     if version >= 4:
         required.update({'embeddings', 'organizer_progress', 'organizer_runs', 'memories_fts', 'messages_fts'})
     tables = {row[0] for row in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}

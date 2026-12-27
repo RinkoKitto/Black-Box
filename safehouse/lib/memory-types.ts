@@ -176,7 +176,6 @@ export type MemoryConfig = {
     autoReflectionEnabled: boolean;
     /** 空闲整理是否允许改写性格并注入下次聊天。默认关：反思可以有，性格覆盖层不自动长。 */
     autoPersonaDriftEnabled: boolean;
-    vectorRecallEnabled: boolean;           // whether vector embedding recall is used for memory retrieval
     /**
      * 记忆检索日志：本地环形缓存，记录每轮召回了哪些记忆、分数怎么来的、谁没入选、
      * 以及各后台任务执行时的开关状态。默认开；只写本机 kv、有限容量、不含 API 密钥。
@@ -425,7 +424,6 @@ export const DEFAULT_MEMORY_CONFIG: MemoryConfig = {
     autoBuildCoreEnabled: true,
     autoReflectionEnabled: false,
     autoPersonaDriftEnabled: false,
-    vectorRecallEnabled: true,
     memoryRecallLogEnabled: true,
     maxLongTermEntries: 500,
     summarizationEventInterval: 80,

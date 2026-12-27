@@ -1,3 +1,17 @@
+# 本地优先验收
+
+1. 关闭 MCP，在黑匣子中按角色查看私聊摘录，使用「本地整理」生成待审阅条目，确认后重新打开，并导出 JSON。模型整理需另行勾选。浏览器可能拒绝持久存储申请，导出时间只能证明已发起下载。
+2. 模型连接使用 actor_token。记忆模式下默认禁用联网查询与角色写入，开启后只能使用三个角色工具。原始归档和导入导出工具不进入模型工具列表。备份请使用另一个绑定相同角色 ID 的 raw_token 直连服务，选记忆模式并发现 import_bundle。核对作用域与写权限。
+3. 选择范围时不发送数据。每次请求最多 100 条且参数不超过 200 KiB，单条过大请用本地文件。中断后用「全部」重试，已确认且无变化的记录不会重传。锁定冲突不得覆盖。对同一角色用 export_bundle 按 next_cursor 取回所有页，或在 blackbox 目录设置 PYTHONPATH=src 后，用 `python scripts/export_bundle.py backup.sqlite test-only test-character restore.json` 从一致性备份生成单文件（输出文件须不存在）。在空白测试设备用相同角色 ID 导入，核对版本、关联和来源。备份不是删除同步。
+4. 时间戳显式为 null 采用方案 A，保留 undated_messages 并将 received_ms 作为排序时间投影至 messages。缺少 timestamp 键仍报错。recent_character 仅召回启用后收到的近期消息；历史投影不绕过该权限。organizer 能读取投影，重复投递不增加行。
+5. 运行 README 中的测试。另在 blackbox 运行 `python -B scripts/benchmark_local.py`，仅使用临时虚构样本；不代表设备或在线向量 API 耗时。检查 blackbox/diagnostics 的 embed_fail 和 dropped。旧数据库先做一致性备份，旧版本回滚需恢复旧库。
+
+## 本次本机验证
+
+Windows 使用虚构数据。Edge 手机尺寸窗口对接本地真实 MCP 与 SQLite，预览上传期间没有请求，确认后取得 mem-1，错误角色被拒绝。模拟下一条消息在零网络请求下包含本地记忆，未写聊天记录。将 SQLite 副本导出后，独立空白浏览器成功恢复 1 条。性能样本为 10000 条 768 维向量、默认扫描上限 3000，20 次查询 P95 约 0.159 秒；88000 条虚构原文的首次近期查询约 0.024 秒。未使用真实用户库、在线模型或 H618。真机重启与实际 token 偏差待验。
+
+## 历史验证记录
+
 # 阶段验收
 
 ## Phase 00

@@ -16,6 +16,7 @@ import { ensureGlobalBindingDefaults } from "@/lib/settings-storage";
  * Returns a dispose function that stops started services and clears background timers.
  */
 export function startDesktopBootstrap(): () => void {
+  void navigator.storage?.persist?.().catch(() => false);
   let cancelled = false;
   const stops: Array<() => void> = [];
 

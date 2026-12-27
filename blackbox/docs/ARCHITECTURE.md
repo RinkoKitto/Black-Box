@@ -1,3 +1,11 @@
+# 当前架构 · SQLite schema 6
+
+手机本地召回不依赖 MCP。服务对同一数据文件使用单写实例，写操作、近期投影和诊断计数串行，查询用独立只读连接，网络向量请求与余弦计算不占写锁。向量按作用域、模型和维数预筛，默认最多扫描最新 3000 条，老记录仍参与全文与文字检索。该上限会影响纯语义匹配覆盖范围。时间偏移默认 +480 分钟，影响日期检索和整理预算。
+
+schema 6 增加 external_memories、整理截断统计、向量索引和无时间消息投影。原始无时间表保留证据，统一 messages.id 作为索引和整理来源。上传事务按 tenant、character、local_id 去重，原样保存搬家包字段，锁定冲突不会更新手机回执。导出返回上次成功备份的副本，不含角色单独写入的云端记忆。
+
+## 历史架构记录
+
 # 技术架构草案
 
 **已验证**　Work Linux x86_64 上 Python 3.12.16 自带 SQLite 3.53.1，可在内存中创建 FTS5 trigram 表。尚无实际检索质量或设备性能结论。
@@ -13,4 +21,4 @@
 
 ## 2026-12-18 · 运行架构
 
-run.py 从 Supervisor 的 /data/options.json 绑定单个租户和角色，raw 和 actor 分权。容器内 18764 的 /mcp 接收 JSON-RPC POST。主机映射默认关闭。/data/blackbox/memory.sqlite 为源码指定路径，非设备文件核验。SQLite WAL，schema 1。batches 和 messages 存原文，memories 与 memory_versions 存主动记录，当前搜索只查后者。不得把摘要当原文。尚无正式迁移和 Dream。
+历史设备环境信息见部署文档。

@@ -1605,6 +1605,18 @@
 }
 
 /* ── Prompt Viewer Panel ── */
+.pv-settings {
+  margin: auto;
+  padding: 0;
+  width: min(96vw, 720px);
+  height: 90dvh;
+  border: 0;
+  border-radius: 16px;
+  color: inherit;
+  background: var(--c-card, #fafbfc);
+}
+.pv-settings::backdrop { background: #0a192b66; }
+.pv-settings .pv-panel { inset: 0; }
 .pv-panel {
   position: absolute;
   left: 8px;
@@ -1644,6 +1656,9 @@
 }
 
 .pv-header-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--c-icon);
   font-size: calc(11px * var(--app-text-scale, 1));
 }

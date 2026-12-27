@@ -23,8 +23,9 @@ export function PhoneResourcesApp({
     const chars = loadCharacters();
     return chars.length === 1 ? chars[0].id : "";
   });
-  const [entries, setEntries] = useState<MemoryEntry[]>([]);
+  const [stored, setEntries] = useState<MemoryEntry[]>([]);
 
+  const entries = stored.filter(entry => entry.characterId === selectedCharId);
   const selectedChar = characters.find((c) => c.id === selectedCharId) ?? null;
 
   const reloadEntries = useCallback(async () => {
@@ -83,7 +84,7 @@ export function PhoneResourcesApp({
             )}
           </div>
         ) : (
-          <MemoryPalacePanel
+          <MemoryPalacePanel key={selectedCharId}
             characterId={selectedCharId}
             characterName={selectedChar?.name}
             entries={entries}

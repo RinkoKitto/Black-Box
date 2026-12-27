@@ -21,7 +21,7 @@ export function targets(actor: string) {
 
 const running = new Set<string>();
 export async function syncNote(note: LocalNote, manual = false) {
-  if (running.has(note.id) || note.receipt || note.disabled) return;
+  if (!manual || running.has(note.id) || note.receipt || note.disabled) return;
   running.add(note.id);
   const update = async (patch: Partial<LocalNote>) => {
     await chatDb.localNotes
@@ -44,7 +44,6 @@ export async function syncNote(note: LocalNote, manual = false) {
     if (!dest) return;
     const server = targets(actor).find((t) => t.id === dest);
     if (!server || !isAppToolEffectAllowed("memory", "write", actor)) throw Error("目标不可用或写入未授权");
-    if (!manual && (!server.autoSaveSummary || server.requireConfirm)) return;
     const current = await chatDb.localNotes.get(note.id);
     if (!current || current.disabled || current.receipt || note.revision !== current.revision) return;
     const rows = await chatDb.messages.bulkGet(note.sources);
@@ -56,6 +55,7 @@ export async function syncNote(note: LocalNote, manual = false) {
         { ...server, cacheResult: false },
         "record_memory",
         {
+          ...(server.injectActor ? { _actor: { characterId: actor } } : {}),
           text: note.text,
           request_id: note.id + "-" + (note.revision || 0),
         },

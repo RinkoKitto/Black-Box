@@ -1,5 +1,6 @@
 import { createBuiltinPreset } from "@/lib/builtin-preset";
 import { loadPresets } from "@/lib/settings-storage";
+import { writePresetsCacheAsync } from "@/lib/settings-db";
 import { groupToolTemplate, toolTemplate, toolResultBoundary } from "@/lib/tool-prompt";
 import { CORE_MEMORY_HEADER, LONG_TERM_MEMORY_HEADER } from "@/lib/memory-injector";
 import { gapTemplate } from "@/lib/prompt-time";
@@ -10,7 +11,7 @@ import { readModule, runtimePrompts, slots } from "./store";
 
 export type Entry = {
     id: string; title: string; category: string; scene: string; source: string;
-    raw: string; current: string; state: string; edit?: ModuleId; previous?: string;
+    raw: string; current: string; state: string; edit?: ModuleId; previous?: string; template?: { presetId: string; content: string; builtin: boolean };
 };
 
 function category(id: string, marker?: boolean) {
@@ -22,9 +23,24 @@ function category(id: string, marker?: boolean) {
     return id.startsWith("chat_") ? "基础聊天" : "其他 App";
 }
 
-export function catalog(): Entry[] {
+export async function saveTemplate(item: Entry, text: string) {
+    const target = item.template;
+    if (!target || !text.trim()) throw new Error("请选择可编辑的非空模板");
+    const presets = loadPresets();
+    const preset = presets.find(p => p.id === target.presetId);
+    const prompt = preset?.prompts.find(p => p.identifier === item.id);
+    if (!preset || !prompt || prompt.marker || prompt.content !== target.content)
+        throw new Error("预设已变化，请重新打开后再编辑");
+    prompt.content = text;
+    preset.updatedAt = Date.now();
+    await writePresetsCacheAsync(presets);
+    window.dispatchEvent(new Event("settings-presets-updated"));
+}
+
+export function catalog(presetId?: string): Entry[] {
     const factory = createBuiltinPreset();
-    const local = loadPresets().find(p => p.builtIn) ?? factory;
+    const presets = loadPresets();
+    const local = presets.find(p => p.id === presetId) ?? presets.find(p => p.builtIn) ?? factory;
     const effective = runtimePrompts(local);
     const entries: Entry[] = (Object.keys(defaults) as ModuleId[]).map(id => {
         const v = readModule(id);
@@ -41,16 +57,21 @@ export function catalog(): Entry[] {
             state: (v.changed ? "已覆盖" : "默认") + (v.enabled ? " · 开启" : " · 关闭") + (present ? "" : " · 上级模板关闭或已改写，未注入"),
         };
     });
-    for (const p of factory.prompts) {
+    if (!local.builtIn) entries.splice(0, entries.length, ...entries.filter(e => e.id.startsWith("history.")));
+    for (const p of local.builtIn ? factory.prompts : local.prompts) {
+        const stored = local.prompts.find(item => item.identifier === p.identifier);
         const actual = effective.find(item => item.identifier === p.identifier);
         const enabled = actual && (local.prompt_order?.find(item => item.identifier === p.identifier)?.enabled ?? actual.enabled);
-        const customized = local.prompts.find(item => item.identifier === p.identifier)?.content !== p.content;
+        const customized = stored?.content !== p.content;
         entries.push({
             id: p.identifier, title: p.name, category: category(p.identifier, p.marker),
             scene: p.tags?.join(" + ") || "按预设顺序与上下文命中",
-            source: "lib/builtin-preset.ts → lib/llm-prompt-assembler.ts · " + (p.marker ? "getMarkerContent" : "buildProcessingOrder"),
+            source: local.name + " → lib/llm-prompt-assembler.ts · " + (p.marker ? "getMarkerContent" : "buildProcessingOrder"),
             raw: p.content, current: enabled ? actual.content : "",
-            state: (p.marker ? "动态数据 · 展开值见请求" : "协议或专用模板 · 只读") +
+            template: stored && !stored.marker && !p.marker ? {
+                presetId: local.id, content: stored.content, builtin: !!local.builtIn,
+            } : undefined,
+            state: (p.marker ? "动态数据 · 展开值见请求" : "预设正文") +
                 (enabled ? " · 按场景" : " · 未启用或缺失") + (customized && actual ? " · 本地编辑" : ""),
         });
     }

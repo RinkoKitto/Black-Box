@@ -1,6 +1,6 @@
 "use client";
 
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, useRef } from "react";
 
 import { CHAT_APP_SETTINGS_UPDATED_EVENT, loadChatAppSettings } from "@/lib/chat-storage";
 
@@ -30,4 +30,18 @@ export function DebugPromptGate() {
             <DebugPromptPanel />
         </Suspense>
     );
+}
+
+export function SettingsPromptViewer({ close }: { close: () => void }) {
+    const dialog = useRef<HTMLDialogElement>(null);
+    useEffect(() => {
+        const el = dialog.current!;
+        el.showModal();
+        return () => el.close();
+    }, []);
+    return <dialog ref={dialog} className="pv-settings" onCancel={close} onPointerDown={e => e.stopPropagation()}>
+        <Suspense fallback={<button onClick={close}>加载中 · 关闭</button>}>
+            <DebugPromptPanel onClose={close}/>
+        </Suspense>
+    </dialog>;
 }

@@ -34,7 +34,7 @@ import { ConfirmDialog } from "@/components/ui/modal";
 
 const MODE_DESCRIPTIONS: Record<"tool" | "memory" | "all", string> = {
     tool: "AI 自行决定何时调用（适合：新闻、查天气、即时搜索）。需要模型支持工具调用。",
-    memory: "作为长期记忆后端使用（如黑匣子 MCP），用于自动检索和归档长期记忆。",
+    memory: "记忆以本机为主。模型用凭据请填 actor_token，不要填 raw_token。备份请另建仅用于上传的 raw 服务。",
     all: "同时开启工具调用与记忆后端能力。",
 };
 
@@ -759,23 +759,18 @@ export function McpManager() {
                             checked={draft.directFetch !== false}
                             onChange={v => setDraft({ ...draft, directFetch: v })}
                         />
-                        <SwitchRow
+                        {draft.mode !== "memory" && <SwitchRow
                             title="缓存工具结果（5 分钟）"
                             desc="5 分钟内相同参数重复查询直接复用缓存，省额度提速。"
                             checked={draft.cacheResult !== false}
                             onChange={v => setDraft({ ...draft, cacheResult: v })}
-                        />
-                        <SwitchRow
-                            title="自动储存总结"
-                            checked={Boolean(draft.autoSaveSummary)}
-                            onChange={v => setDraft({ ...draft, autoSaveSummary: v })}
-                        />
-                        <SwitchRow
-                            title="自动储存原文对话"
-                            desc="每累积多轮对话自动将原文推到此服务（连接外部黑匣子 MCP 时可用）。"
-                            checked={Boolean(draft.autoSaveRaw)}
-                            onChange={v => setDraft({ ...draft, autoSaveRaw: v })}
-                        />
+                        />}
+                        <SwitchRow title="联网查询云端记忆" desc="允许角色调用 search_memory 和 read_memory。默认关闭。"
+                            checked={Boolean(draft.cloudMemorySearch)}
+                            onChange={v => setDraft({ ...draft, cloudMemorySearch: v })} />
+                        <SwitchRow title="允许角色写入云端记忆" desc="仅授权 record_memory。私聊摘录和记忆宫殿仍需手动上传。"
+                            checked={Boolean(draft.cloudMemoryWrite)}
+                            onChange={v => setDraft({ ...draft, cloudMemoryWrite: v })} />
                     </div>
                 </div>
 

@@ -1,45 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { build } from "esbuild";
-import "fake-indexeddb/auto";
-import { fileURLToPath } from "node:url";
-
-const root = fileURLToPath(new URL("../", import.meta.url));
-async function load(contents, stubs = {}) {
-  const result = await build({
-    stdin: { contents, resolveDir: root, loader: "ts" },
-    format: "cjs",
-    platform: "node",
-    bundle: true,
-    packages: "external",
-    write: false,
-    jsx: "automatic",
-    alias: { "@": root },
-    plugins: [
-      {
-        name: "fixtures",
-        setup(b) {
-          b.onResolve({ filter: /.*/ }, (a) => {
-            const key = Object.keys(stubs).find((k) => a.path === k || a.path.endsWith("/" + k));
-            if (key) return { path: key, namespace: "mock" };
-          });
-          b.onLoad({ filter: /.*/, namespace: "mock" }, (args) => ({
-            contents: "module.exports=fixtures[" + JSON.stringify(args.path) + "]",
-          }));
-        },
-      },
-    ],
-  });
-  const mod = { exports: {} };
-  new Function("module", "exports", "require", "fixtures", result.outputFiles[0].text)(
-    mod,
-    mod.exports,
-    createRequire(import.meta.url),
-    stubs,
-  );
-  return mod.exports;
-}
+import { load } from "./load-feature.mjs";
 const direct = { id: "p", contactId: "a" },
   group = { id: "g", isGroup: true, participantIds: ["a"], groupName: "小组" };
 const all = [direct, group, { id: "other", contactId: "b" }];
@@ -64,6 +25,13 @@ test("offline commit → local extraction → next turn, scoped, disabled, repla
     });
     const one = msg("m1", "p", "user", "记住周四画画"),
       two = msg("m2", "p", "assistant", "好呀");
+    // A settings preview must leave pending work for the real chat.
+    await db.messages.bulkPut([one, two]);
+    await db.noteQueue.bulkPut([one, two].map(({ id, sessionId, createdAt }) => ({ id, sessionId, at: createdAt })));
+    assert.equal(await m.localPrompt(direct, all, true), "");
+    assert.equal(await db.noteQueue.count(), 2);
+    await db.noteQueue.clear();
+    await db.messages.clear();
     await m.dbBulkPutMessages([one]);
     assert.equal(await m.localPrompt(direct, all), "");
     await m.dbBulkPutMessages([two]);
@@ -72,6 +40,7 @@ test("offline commit → local extraction → next turn, scoped, disabled, repla
     db.close();
     await db.open();
     assert.match(await m.localPrompt(direct, all), /周四画画/);
+    assert.match(await m.localPrompt(direct, all, true), /周四画画/);
     assert.equal(await m.localPrompt(group, all), "");
     assert.match(await m.localPrompt({ ...group, groupLinks: { shareMemory: true } }, all), /周四画画/);
     await m.dbBulkPutMessages([one, two]);
@@ -294,14 +263,14 @@ test("optional black box sync validates acknowledgements and retries with the or
     await db.sessions.put(direct);
     await db.messages.put({ id: "source", sessionId: "p", role: "user", status: "sent", content: note.text });
     await db.localNotes.put(note);
-    await m.syncNote(note);
+    await m.syncNote(note, true);
     assert.match((await db.localNotes.get(note.id)).syncError, /MCP/);
     allowed = false;
-    await m.syncNote(note);
+    await m.syncNote(note, true);
     assert.equal(requests.length, 1);
     allowed = true;
-    await m.syncNote(note);
-    await m.syncNote(note);
+    await m.syncNote(note, true);
+    await m.syncNote(note, true);
     assert.equal((await db.localNotes.get(note.id)).receipt, "stored");
     assert.deepEqual(requests, ["excerpt:test-0", "excerpt:test-0"]);
   } finally {

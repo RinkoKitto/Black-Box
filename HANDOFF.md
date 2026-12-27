@@ -1,3 +1,9 @@
+## 黑匣子 · 本地优先开发版
+
+以 feat/safehouse-prompt-studio 的 1e04948 为基线，包含此前两个工作树的共同历史及新向量优化。后续只维护仓库内 blackbox/，不要手工在旧工作树间拷贝覆盖。旧补丁仅为历史资料，不要应用。使用 tests/local-first.test.mjs 和 tests/batch2.test.mjs 检查前端边界。
+
+本地自动召回与摘录，手动分片备份、锁定保护及离线提示预览。服务新增 Windows 入口和 schema 6，见 [验收与恢复](blackbox/docs/ACCEPTANCE.md)。尚未部署，正式升级前请备份原库。
+
 ## 2026-12-27 · [Prompt Studio](docs/prompt-studio/README.md)
 
 以 816759e 集成版为基线，已包含 feecf87 的第二批源码。先看审计及逐字变更。下一步用虚构会话在手机核对实际启用的预设、工具授权和长会话窗口。普通私聊原厂预设缺少 tools 宏正文，不要绕过授权。旧交接按历史记录看待。

@@ -2,7 +2,7 @@
 
 为 Simon Riley 打造的独立长期记忆系统与安卓 AI 虚拟互动手机仓库。
 
-本仓库按职责拆分为两个完全解耦的子目录：
+本仓库按职责拆分为三个独立的子目录：
 
 | 目录 | 名称 | 说明 |
 | --- | --- | --- |
@@ -20,6 +20,24 @@
 - **更新日志**：[CHANGELOG.md](CHANGELOG.md)
 
 ---
+
+## 本地运行 Black Box
+
+手机 IndexedDB 是消息、摘录与记忆宫殿的主存储，也是自动召回的唯一来源。无需运行服务即可本地检索、生成摘录、审阅并导出。联网生成角色回复和主动选择的模型整理仍需模型服务。
+
+Windows PowerShell 在仓库根目录运行以下示例。每次执行会生成两枚新的临时测试凭据，服务不会打印凭据。长期使用请通过进程环境配置稳定的独立凭据。
+
+```powershell
+cd blackbox
+$env:PYTHONPATH="src"
+$env:BLACKBOX_ACTOR_TOKEN=python -c "import secrets; print(secrets.token_urlsafe(32))"
+$env:BLACKBOX_RAW_TOKEN=python -c "import secrets; print(secrets.token_urlsafe(32))"
+python -m blackbox --db data/memory.sqlite --tenant test-only --character test-character --origin http://localhost:3001
+```
+
+默认监听 `127.0.0.1:18764/mcp`。`--actor-token` 必填，也可如上使用环境变量。`--raw-token` 可选，不配就没有备份入口。两者须不同，各为 32 至 128 位，字符范围 `[A-Za-z0-9_-]`。`--character` 填手机角色 ID，不能填昵称。其他选项见 `python -m blackbox --help`。环境变量均以 `BLACKBOX_` 开头，参数名转大写、连字符换成下划线。服务只读进程环境，不自动加载 .env 文件。
+
+单实例只接受一个网页来源。网页开发用 `http://localhost:3001`，APK 用 `https://localhost`，按客户端二选一。未配置 origin 时，带 Origin 的请求和预检都返回 403；不带 Origin 的客户端仍需 Bearer 认证。电脑回环地址仅本机可用。HAOS 使用其独立的 options 配置。见 [手机与备份验收](blackbox/docs/ACCEPTANCE.md)。
 
 ## 快速验证
 

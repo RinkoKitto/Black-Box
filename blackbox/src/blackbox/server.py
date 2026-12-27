@@ -1,39 +1,22 @@
 """Bearer-scoped JSON-RPC MCP endpoint. Standard-library-only production subset."""
 from collections import Counter
+from contextlib import closing, nullcontext
+from copy import copy
 import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
+import sqlite3
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from .core import Store, classify_timestamp_batch
+
+from .bundle import transfer
+from .core import Store, classify_timestamp_batch, sentence_form
 from .embed import hybrid_search, schedule_memory_embedding
 from .organizer import OrganizerLoop
 from .recent import Recent
+from .schemas import ACTOR_TOOLS, RAW_TOOLS
 
 VERSIONS = ('2025-03-26', '2025-06-18', '2025-11-25')
-
-
-def tool(name, fields):
-    return {'name': name, 'description': name.replace('_', ' '), 'inputSchema': {'type': 'object', 'properties': fields, 'additionalProperties': True}}
-
-
-RAW_TOOLS = [
-    tool('ingest_raw', {
-        'messages': {'type': 'array', 'items': {'type': 'object', 'properties': {
-            'id': {'type': ['string', 'integer', 'null']},
-        }}},
-        'source': {'type': 'string'},
-        'conversation_id': {'type': ['string', 'integer', 'null']},
-    }),
-]
-ACTOR_TOOLS = [
-    tool('record_memory', {'text': {'type': 'string'},
-                           'status': {'type': 'string', 'enum': ['active', 'finished_cold', 'locked']},
-                           'request_id': {'type': ['string', 'integer', 'null'],
-                                          'description': 'Unique per new write. Reuse only for retries.'}}),
-    tool('read_memory', {'id': {'type': 'string'}}),
-    tool('search_memory', {'query': {'type': 'string'}, 'question': {'type': 'string'}, 'limit': {'type': 'integer'}, 'top_k': {'type': 'integer'}, 'n_results': {'type': 'integer'}, 'include_cold': {'type': 'boolean'}}),
-]
 
 
 def failure_key(name, error):
@@ -87,7 +70,10 @@ class Server(ThreadingHTTPServer):
                     actor_scopes.append(scope)
                     if item.get('recent') is True:
                         self.recent[scope] = Recent(self.store, *scope, new_only=True)
+            for recent in self.recent.values():
+                recent.run(force=True, bounded=True)
             super().__init__(address, Handler)
+            self.store.recover_runs()
             if self.organizer is not None and actor_scopes:
                 self.organizer_loop = OrganizerLoop(
                     self.organizer, actor_scopes, interval_sec=organizer_interval_sec)
@@ -103,14 +89,15 @@ class Server(ThreadingHTTPServer):
         super().server_close()
 
     def observed_call(self, identity, name, args):
-        # Called under store_lock. Only fixed categories, never caller-supplied keys.
+        # Only search may release the writer lock; counters are updated under it.
         counts = self.outcomes[id(identity)]
         try:
             value = self.dispatch(identity, name, args)
         except (PermissionError, ValueError, TypeError, KeyError, LookupError) as exc:
-            counts['denied' if isinstance(exc, PermissionError) else 'invalid'] += 1
             key = failure_key(name, exc)
-            counts[key] += 1
+            with self.store_lock:
+                counts['denied' if isinstance(exc, PermissionError) else 'invalid'] += 1
+                counts[key] += 1
             if key == 'ingest_raw.timestamp_type' and isinstance(args.get('messages'), list):
                 detail, partial = classify_timestamp_batch(args['messages'])
                 counts[f'ingest_raw.timestamp_type.{detail}'] += 1
@@ -118,7 +105,8 @@ class Server(ThreadingHTTPServer):
                     counts['ingest_raw.timestamp_type.partial'] += 1
             raise
         except Exception:
-            counts['internal'] += 1
+            with self.store_lock:
+                counts['internal'] += 1
             raise
         if name == 'ingest_raw':
             counts['added' if (value['inserted'] or value.get('undated_inserted')) else 'no_new_rows'] += 1
@@ -132,15 +120,22 @@ class Server(ThreadingHTTPServer):
                         tag = role if role in ('user', 'assistant', 'system') else 'other'
                         counts[f'ingest_raw.undated_role.{tag}'] += 1
         elif name == 'search_memory':
-            counts['hit' if value else 'empty'] += 1
+            with self.store_lock:
+                counts['hit' if value else 'empty'] += 1
         return value
 
     def dispatch(self, identity, name, args):
         tenant, character = identity['tenant'], identity['character']
         actor = args.get('_actor')
-        if actor is not None:
-            if not isinstance(actor, dict) or actor.get('characterId') != character:
+        if '_actor' in args:
+            if not isinstance(actor, dict) or not actor.get('characterId'):
+                raise PermissionError('actor must be an object with characterId')
+            if actor['characterId'] != character:
                 raise PermissionError('actor mismatch')
+        if name in ('import_bundle', 'export_bundle'):
+            if identity['permission'] != 'raw':
+                raise PermissionError('raw capability required')
+            return transfer(self.store, tenant, character, name, args)
         if name == 'ingest_raw':
             if identity['permission'] != 'raw' and not identity.get('allow_ingest'):
                 raise PermissionError('raw capability required')
@@ -167,14 +162,21 @@ class Server(ThreadingHTTPServer):
             query = args.get('query', args.get('question'))
             limit = args.get('limit', args.get('top_k', args.get('n_results', 5)))
             include_cold = bool(args.get('include_cold', False))
-            hits, embed_state = hybrid_search(
-                self.store, tenant, character, query, limit,
-                embedder=self.embedder, include_cold=include_cold)
-            if embed_state in ('ok', 'timeout', 'error'):
-                self.outcomes[id(identity)][f'search_memory.embed_{embed_state}'] += 1
-            recent = self.recent.get((tenant, character))
-            if identity.get('recent') is True and recent and len(hits) < limit:
-                hits.extend(recent.context(query, limit - len(hits)))
+            reader = copy(self.store)
+            with closing(sqlite3.connect(self.store.path)) as reader.db:
+                reader.db.execute('PRAGMA query_only=ON')
+                reader.db.create_function('sentence_form', 1, sentence_form, deterministic=True)
+                hits, embed_state = hybrid_search(
+                    reader, tenant, character, query, limit,
+                    embedder=self.embedder, include_cold=include_cold)
+            with self.store_lock:
+                if embed_state in ('ok', 'timeout', 'error'):
+                    self.outcomes[id(identity)][f'search_memory.embed_{embed_state}'] += 1
+                    if embed_state != 'ok':
+                        self.store.embed_failed(tenant, character)
+                recent = self.recent.get((tenant, character))
+                if identity.get('recent') is True and recent and len(hits) < limit:
+                    hits.extend(recent.context(query, limit - len(hits)))
             return '\n'.join(hits)
         raise ValueError('unknown tool')
 
@@ -224,11 +226,13 @@ class Handler(BaseHTTPRequestHandler):
         if len(length) != 1 or not length[0].isdigit() or int(length[0]) > 262144 or self.headers.get_content_type() != 'application/json':
             return self.respond(400, origin=cors)
         request = None
+        code = -32600
         try:
             request = json.loads(self.rfile.read(int(length[0])))
             if not isinstance(request, dict) or request.get('jsonrpc') != '2.0' or not isinstance(request.get('method'), str):
                 raise ValueError('invalid request')
             method, params = request['method'], request.get('params', {})
+            code = -32602
             if not isinstance(params, dict):
                 raise ValueError('invalid params')
             ident = request.get('id')
@@ -239,13 +243,20 @@ class Handler(BaseHTTPRequestHandler):
             elif method == 'blackbox/diagnostics':
                 with self.server.store_lock:
                     result = dict(self.server.outcomes[id(identity)])
+                    scope = identity['tenant'], identity['character']
+                    if self.server.embedder:
+                        result['embed_fail'] = self.server.store.embed_fail.get(scope, 0)
+                    dropped = self.server.store.db.execute(
+                        'SELECT sum(dropped) FROM organizer_runs WHERE tenant=? AND character=?', scope).fetchone()[0]
+                    if dropped:
+                        result['dropped'] = dropped
             elif method == 'tools/list':
                 with self.server.store_lock:
                     self.server.outcomes[id(identity)]['listed'] += 1
                 if raw:
                     tools = RAW_TOOLS
                 elif identity.get('allow_ingest'):
-                    tools = ACTOR_TOOLS + RAW_TOOLS
+                    tools = ACTOR_TOOLS + RAW_TOOLS[:1]
                 else:
                     tools = ACTOR_TOOLS
                 result = {'tools': tools}
@@ -253,16 +264,21 @@ class Handler(BaseHTTPRequestHandler):
                 result = {}
             elif method == 'tools/call':
                 name, args = params.get('name'), params.get('arguments', {})
-                if not isinstance(args, dict):
+                if not isinstance(args, dict) or not isinstance(name, str) or not name:
                     raise ValueError('invalid arguments')
-                with self.server.store_lock:
-                    value = self.server.observed_call(identity, name, args)
-                result = {'content': [{'type': 'text', 'text': value if isinstance(value, str) else json.dumps(value)}], 'isError': False}
+                try:
+                    with (nullcontext() if name == 'search_memory' else self.server.store_lock):
+                        value = self.server.observed_call(identity, name, args)
+                    failed = False
+                except (ValueError, TypeError, LookupError, PermissionError) as exc:
+                    value, failed = str(exc), True
+                result = {'content': [{'type': 'text', 'text': value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}], 'isError': failed}
             else:
+                code = -32601
                 raise ValueError('unsupported method')
             self.respond(200, {'jsonrpc': '2.0', 'id': ident, 'result': result}, cors)
         except (ValueError, TypeError, KeyError, PermissionError, LookupError) as exc:
-            self.respond(200, {'jsonrpc': '2.0', 'id': request.get('id') if isinstance(request, dict) else None, 'error': {'code': -32001, 'message': str(exc)}}, cors)
+            self.respond(200, {'jsonrpc': '2.0', 'id': request.get('id') if isinstance(request, dict) else None, 'error': {'code': code, 'message': str(exc)}}, cors)
         except Exception:
             self.respond(500, {'jsonrpc': '2.0', 'id': None, 'error': {'code': -32603, 'message': 'storage failure'}}, cors)
 

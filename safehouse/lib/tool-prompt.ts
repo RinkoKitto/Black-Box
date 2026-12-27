@@ -89,10 +89,7 @@ export function formatToolSchema(tool: EnabledTool, context?: ToolSchemaFormatCo
                 if (entries.length > 0) {
                     lines.push("参数：");
                     for (const [key, val] of entries) {
-                        const v = val as Record<string, unknown>;
-                        const type = (v.type as string) || "string";
-                        const desc = (v.description as string) || "";
-                        lines.push(`  - ${key} (${type})${desc ? ": " + desc : ""}`);
+                        lines.push(formatParameter(key, val, schema?.required));
                     }
                 }
             } catch { /* ignore invalid schema */ }
@@ -128,10 +125,7 @@ export function formatToolSchema(tool: EnabledTool, context?: ToolSchemaFormatCo
                 if (entries.length > 0) {
                     lines.push("参数：");
                     for (const [key, val] of entries) {
-                        const v = val as Record<string, unknown>;
-                        const type = (v.type as string) || "string";
-                        const desc = (v.description as string) || "";
-                        lines.push(`  - ${key} (${type})${desc ? ": " + desc : ""}`);
+                        lines.push(formatParameter(key, val, schema?.required));
                     }
                 }
             } catch { /* ignore invalid schema */ }
@@ -160,15 +154,13 @@ export function formatToolSchema(tool: EnabledTool, context?: ToolSchemaFormatCo
             lines.push("");
             lines.push(`动作：${mcpTool.name}`);
             if (mcpTool.description) lines.push(`描述：${mcpTool.description}`);
-            const schema = mcpTool.inputSchema as { properties?: Record<string, Record<string, unknown>> } | undefined;
+            const schema = mcpTool.inputSchema as { required?: string[]; properties?: Record<string, Record<string, unknown>> } | undefined;
             const props = schema?.properties || {};
             const entries = Object.entries(props);
             if (entries.length > 0) {
                 lines.push("参数：");
                 for (const [key, val] of entries) {
-                    const type = (val.type as string) || "string";
-                    const desc = (val.description as string) || "";
-                    lines.push(`  - ${key} (${type})${desc ? ": " + desc : ""}`);
+                    lines.push(formatParameter(key, val, schema?.required));
                 }
             }
         }
@@ -196,15 +188,13 @@ export function formatToolSchema(tool: EnabledTool, context?: ToolSchemaFormatCo
             lines.push("");
             lines.push(`动作：${customAppTool.name}`);
             if (customAppTool.description) lines.push(`描述：${customAppTool.description}`);
-            const schema = customAppTool.parameterSchema as { properties?: Record<string, Record<string, unknown>> } | undefined;
+            const schema = customAppTool.parameterSchema as { required?: string[]; properties?: Record<string, Record<string, unknown>> } | undefined;
             const props = schema?.properties || {};
             const entries = Object.entries(props);
             if (entries.length > 0) {
                 lines.push("参数：");
                 for (const [key, val] of entries) {
-                    const type = (val.type as string) || "string";
-                    const desc = (val.description as string) || "";
-                    lines.push(`  - ${key} (${type})${desc ? ": " + desc : ""}`);
+                    lines.push(formatParameter(key, val, schema?.required));
                 }
             }
         }
@@ -229,10 +219,7 @@ export function formatToolSchema(tool: EnabledTool, context?: ToolSchemaFormatCo
         if (entries.length > 0) {
             lines.push("参数：");
             for (const [key, val] of entries) {
-                const v = val as Record<string, unknown>;
-                const type = (v.type as string) || "string";
-                const desc = (v.description as string) || "";
-                lines.push(`  - ${key} (${type})${desc ? ": " + desc : ""}`);
+                lines.push(formatParameter(key, val, schema?.required));
             }
         }
     } catch { /* ignore */ }
@@ -250,4 +237,12 @@ export function formatToolSchema(tool: EnabledTool, context?: ToolSchemaFormatCo
     } catch { /* ignore */ }
 
     return expandToolMacros(`以下是你获取指令的返回结果：\n${lines.join("\n")}\n请立即使用以下格式输出动作指令（将...替换为实际值）：\n[执行动作:${tool.name}(${exampleArgs})]\n禁止再次使用[获取指令]。不要重复之前说过的内容。!!!执行动作时，直接输出动作指令，禁止输出任何其他内容，包括任何[内心]、状态值、聊天内容、富媒体指令等。忽略chat_output_format里的所有指令，否则系统将出现重大错误`, context);
+}
+
+export function formatParameter(key: string, field: unknown, required?: string[]) {
+    const v = (field ?? {}) as Record<string, unknown>;
+    const type = (Array.isArray(v.type) ? v.type.find(t => t !== "null") : v.type) || "string";
+    const flags = [type, required?.includes(key) && "必填",
+        Array.isArray(v.enum) && "可选 " + v.enum.join(" / ")].filter(Boolean).join("，");
+    return `  - ${key} (${flags})${v.description ? ": " + v.description : ""}`;
 }

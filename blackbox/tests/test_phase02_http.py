@@ -60,9 +60,11 @@ class Client:
     def call(self, name, denied=False, **args):
         response = self.rpc("tools/call", dict(name=name, arguments=args))
         if denied:
-            if response.get("error", {}).get("code") != -32001 or "result" in response:
+            if response.get("result", {}).get("isError") is not True:
                 raise AssertionError("expected denial")
             return
+        if response["result"]["isError"]:
+            raise ValueError(response["result"]["content"][0]["text"])
         return response["result"]["content"][0]["text"]
 
     def record(self, text=TEXT):
@@ -221,7 +223,7 @@ class Acceptance(unittest.TestCase):
             self.assertEqual((second["inserted"], second["undated"], second["undated_inserted"], second["duplicate"]),
                              (0, 2, 0, True))
             with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
-                dated = db.execute("SELECT role,content,timestamp_ms FROM messages ORDER BY id").fetchall()
+                dated = db.execute("SELECT role,content,timestamp_ms FROM messages WHERE fingerprint NOT IN (SELECT fingerprint FROM undated_messages) ORDER BY id").fetchall()
                 undated = db.execute("SELECT role,content FROM undated_messages ORDER BY id").fetchall()
             self.assertEqual(dated, [("user", "蓝莓站台长椅有绿色雨伞", STAMP), ("assistant", "记住了", STAMP + 1000)])
             self.assertEqual(undated, [("system", "开场白无时间"), ("user", "无时间补充")])
@@ -246,7 +248,7 @@ class Acceptance(unittest.TestCase):
                 raw.endpoint = endpoint
                 self.assertEqual(raw.initialize(), a.version)
                 listing = raw.rpc("tools/list", {})["result"]["tools"]
-                self.assertEqual([t["name"] for t in listing], ["ingest_raw"])
+                self.assertEqual([t["name"] for t in listing], ["ingest_raw", "import_bundle", "export_bundle"])
                 raw.call("search_memory", query="test", denied=True)
             self.assertEqual(raw.ingest(), 1)
             wrong = Client(a.port, a.credential)
@@ -426,7 +428,7 @@ class Acceptance(unittest.TestCase):
             self.assertEqual(search(b, marker)["result"]["content"][0]["text"], "")
             denied = a.rpc("tools/call", dict(name="search_memory",
                            arguments=dict(query=marker, _actor={"characterId": "B"})))
-            self.assertEqual(denied["error"]["message"], "actor mismatch")
+            self.assertEqual(denied["result"]["content"][0]["text"], "actor mismatch")
 
     def test_07_sentence_marks_only_on_literal_miss(self):
         with running(self.path) as (a, b, u, *_):

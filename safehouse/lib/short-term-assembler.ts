@@ -4,7 +4,7 @@ import { forModel } from "@/lib/ai-history";
 // a unified timeline. Replaces the old ShortTermEvent IndexedDB approach.
 // Used by: memory-bank-page (UI display), memory-summarizer (summarization input).
 
-import { isReadingDiscussMessage, isSystemInstructionMessage, loadChatSessions, loadChatMessages, type ChatMessage } from "./chat-storage";
+import { isReadingDiscussMessage, isSystemInstructionMessage, peekChatSessions, loadChatMessages, type ChatMessage } from "./chat-storage";
 import { buildGroupAdminBracketText } from "./group-admin";
 import { loadCharacters } from "./character-storage";
 import { resolveUserIdentity } from "./settings-storage";
@@ -101,7 +101,7 @@ export function loadNativeTimeline(
     const timestampOptions = options?.promptTimestampOptions;
 
     // ── Chat messages ──
-    const sessions = loadChatSessions();
+    const sessions = peekChatSessions();
     // Include direct chat session AND group sessions where this character participates
     const session = sessions.find(s => !s.isGroup && s.contactId === characterId);
     const groupSessions = sessions.filter(s => options?.appId !== "group_chat" && s.isGroup
@@ -482,7 +482,7 @@ export function prepareShortTermContext(
     });
 
     const memConfig = loadMemoryConfig();
-    if (appId === "group_chat" && !loadChatSessions().find(s => s.id === options?.excludeGroupSessionId)?.groupLinks?.shareMemory) {
+    if (appId === "group_chat" && !peekChatSessions().find(s => s.id === options?.excludeGroupSessionId)?.groupLinks?.shareMemory) {
         timeline = timeline.filter(e => e.sourceApp !== "chat");
     }
     timeline = filterTimelineByAllowedSources(timeline, memConfig.shortTermAllowedSources);

@@ -171,7 +171,7 @@ class Stage2Test(unittest.TestCase):
                     'source': 'njj',
                     'messages': [{'role': 'user', 'content': '越权', 'timestamp': 1766500001000}],
                 }})
-                self.assertIn('error', denied)
+                self.assertTrue(denied['result']['isError'])
             finally:
                 srv.shutdown()
 
@@ -314,7 +314,7 @@ class Stage2Test(unittest.TestCase):
                 self.assertEqual(store.read('t1', 'c1', existing_locked)[0], '绝对不能改的核心设定。')
                 # Verify embeddings were automatically stored for created + updated memories
                 emb_count = store.db.execute('SELECT count(*) FROM embeddings').fetchone()[0]
-                self.assertEqual(emb_count, 2)
+                self.assertEqual(emb_count, 3)  # includes the previously unindexed memory
 
                 # Daily budget cap (daily_max_calls=1) blocks second call on same day
                 res2 = org.run_once('t1', 'c1', now_ms=base + 120_000)

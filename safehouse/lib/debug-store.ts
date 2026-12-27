@@ -20,6 +20,7 @@ export type DebugPromptSnapshot = {
     appTags?: string[];
     sessionId?: string;
     characterName?: string;
+    presetId?: string;
     presetName?: string;
     messages: { role: string; content: string | LLMContentPart[]; marker?: string }[];
     tools?: { name: string; description?: string }[];

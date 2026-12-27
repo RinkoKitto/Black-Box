@@ -9,7 +9,6 @@ import urllib.request
 
 from .embed import _validate_endpoint
 
-TZ_SHANGHAI = timezone(timedelta(hours=8))
 PLACEHOLDERS = frozenset({'[图片]', '[image]', '[视频]', '[语音]', '[表情]', '[sticker]', '[file]'})
 
 SYSTEM_PROMPT = (
@@ -25,9 +24,9 @@ SYSTEM_PROMPT = (
 )
 
 
-def _today_str(now_ms=None):
+def _today_str(now_ms=None, offset=480):
     ts = (time.time() if now_ms is None else now_ms / 1000.0)
-    return datetime.fromtimestamp(ts, tz=TZ_SHANGHAI).strftime('%Y-%m-%d')
+    return datetime.fromtimestamp(ts, tz=timezone(timedelta(minutes=offset))).strftime('%Y-%m-%d')
 
 
 def group_turns(rows, *, merge_window_ms=180_000):
@@ -185,7 +184,9 @@ class Organizer:
         scope = (tenant, character)
         if now < self._cooldown_until.get(scope, 0):
             return {'status': 'cooldown', 'created': 0, 'updated': 0}
-        day = _today_str(now)
+        day = _today_str(now, self.store.offset_minutes)
+        if self.embedder is not None:
+            self._repair_embeddings(tenant, character)
         with self.store_lock:
             if not self._within_budget(tenant, character, day):
                 return {'status': 'budget_exhausted', 'created': 0, 'updated': 0}
@@ -219,7 +220,7 @@ class Organizer:
                 current_session = turn.get('session')
                 session_idx += 1
                 user_lines.append(f'--- 会话 {session_idx} ---')
-            t_day = _today_str(turn['start_ms'])
+            t_day = _today_str(turn['start_ms'], self.store.offset_minutes)
             id_tag = ','.join(str(i) for i in turn['ids'])
             edit_tag = ' [更正]' if any(i in edited_mids for i in turn['ids']) else ''
             user_lines.append(f'[{t_day} ids={id_tag}{edit_tag}] {turn["role"]}: {turn["text"]}')
@@ -271,7 +272,8 @@ class Organizer:
                             tenant, character, 'memory', num_id, self.embedder.model, vec,
                             expected_version=ver)
             except Exception:
-                pass
+                with self.store_lock:
+                    self.store.embed_failed(tenant, character)
 
         return {
             'status': 'ok',
@@ -279,6 +281,21 @@ class Organizer:
             'updated': len(updated_items),
             'last_message_id': last_id,
         }
+
+    def _repair_embeddings(self, tenant, character):
+        with self.store_lock:
+            missing = self.store.missing_embeddings(tenant, character, self.embedder.model)
+        if not missing:
+            return
+        try:
+            vectors = self.embedder.embed_batch([row[1] for row in missing])
+            with self.store_lock:
+                for (mid, _, version), vector in zip(missing, vectors, strict=True):
+                    self.store.upsert_embedding(tenant, character, 'memory', mid, self.embedder.model,
+                                                vector, expected_version=version)
+        except Exception:
+            with self.store_lock:
+                self.store.embed_failed(tenant, character)
 
     def _record_failure(self, scope, run_id, now):
         fails = self._failures.get(scope, 0) + 1

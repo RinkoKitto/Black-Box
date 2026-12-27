@@ -109,7 +109,7 @@ class Recent:
         if sum(c.isalnum() for c in term) < 3:
             return []
         now = clock_ms()
-        self.run(force=True, now=now)
+        self.run(force=True, now=now, bounded=True)
         hits = []
         seen = set()
         seen_ids = set()
@@ -202,7 +202,7 @@ class Recent:
         matched.sort(key=lambda item: (item[0], item[1]), reverse=True)
         return [(day_str, snippet) for _, _, day_str, snippet in matched[:limit]]
 
-    def run(self, *, force=False, now=None):
+    def run(self, *, force=False, now=None, bounded=False):
         """Advance by insertion ID, not event time. Commit progress with all affected days."""
         now = clock_ms() if now is None else now
         with self.db:
@@ -216,11 +216,22 @@ class Recent:
             # Rebuild each old-format day once, preserving its quote-only revision.
             days = {row[0] for row in self.db.execute(
                 "SELECT day FROM recent_days WHERE tenant=? AND character=? "
-                "GROUP BY day HAVING max(format)<?", (*self.scope, FORMAT))}
-            for cursor, stamp in self.db.execute(
+                "GROUP BY day HAVING max(format)<? LIMIT ?", (*self.scope, FORMAT, 3 if bounded else -1))}
+            for next_id, stamp in self.db.execute(
                     "SELECT id,timestamp_ms FROM messages WHERE tenant=? AND character=? "
-                    "AND id>? ORDER BY id", (*self.scope, cursor)):
-                days.add((stamp + OFFSET) // DAY)
+                    "AND id>? ORDER BY id LIMIT ?", (*self.scope, cursor, 200 if bounded else -1)):
+                day = (stamp + OFFSET) // DAY
+                if bounded and day not in days and len(days) >= 3:
+                    break
+                cursor = next_id
+                days.add(day)
+            # A densely imported day must not be rebuilt on each 200-row page.
+            # Until the last page arrives its raw messages remain searchable via FTS.
+            if bounded:
+                days = {day for day in days if not self.db.execute(
+                    "SELECT 1 FROM messages WHERE tenant=? AND character=? AND id>? "
+                    "AND timestamp_ms>=? AND timestamp_ms<? LIMIT 1",
+                    (*self.scope, cursor, day*DAY-OFFSET, (day+1)*DAY-OFFSET)).fetchone()}
             count = sum(self._revise(day, now) for day in sorted(days))
             self.db.execute("INSERT OR REPLACE INTO recent_progress VALUES(?,?,?,?)",
                             (*self.scope, cursor, now))

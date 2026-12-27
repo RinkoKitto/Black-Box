@@ -1,3 +1,7 @@
+## 黑匣子 · 本地优先开发版
+
+本地自动召回与摘录，手动分片备份、锁定保护及离线提示预览。服务新增 Windows 入口和 schema 6，见 [验收与恢复](blackbox/docs/ACCEPTANCE.md)。尚未部署，正式升级前请备份原库。
+
 # 变更记录
 
 ## 2026-12-27 · [Prompt Studio](docs/prompt-studio/README.md)

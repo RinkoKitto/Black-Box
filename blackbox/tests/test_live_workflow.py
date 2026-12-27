@@ -31,6 +31,6 @@ class LiveWorkflow(unittest.TestCase):
                 self.assertEqual(a.record("紫杉车站842的钟停在六点，站长养了一只白色猫头鹰。"), "mem-2")
                 before = snapshot(path)
                 verify_mobile_fixture(Client(a.port, a.credential))
-                with self.assertRaises(KeyError):
+                with self.assertRaisesRegex(ValueError, "memory not found"):
                     verify_mobile_fixture(Client(b.port, b.credential))
                 self.assertEqual(snapshot(path), before)

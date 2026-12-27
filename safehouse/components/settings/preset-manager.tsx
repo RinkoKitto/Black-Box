@@ -1,5 +1,6 @@
 "use client";
 
+import { SettingsPromptViewer } from "../debug-prompt-gate";
 import { Studio } from "@/features/prompt-studio/Studio";
 import { useState, useEffect, useRef, useContext, useCallback, useMemo } from "react";
 import { Plus, Upload, Download, Trash2, RotateCcw, ChevronLeft, ChevronDown, GripVertical, MessageSquare, AlertCircle, Maximize2, Copy, Replace } from "lucide-react";
@@ -117,6 +118,7 @@ const AutoResizeTextarea = ({ value, onChange, placeholder, style, rows = 1, cla
 };
 
 export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) {
+    const [preview, setPreview] = useState(false);
     const [studio, setStudio] = useState(false);
     const [presets, setPresets] = useState<PresetConfig[]>([]);
     const [editingId, setEditingId] = useState<string | null>(null);
@@ -637,7 +639,9 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
                 <>
                     <div className="flex items-center">
                         <h2 className="m-0 mx-2 ts-28 font-bold italic leading-none text-black">Presets</h2>
-                        <button className="sh-studio-open" onClick={() => setStudio(true)}>Prompt Studio · 内置</button>
+                        <button className="sh-studio-open" onClick={() => setStudio(true)}>编辑提示词</button>
+                        <button className="sh-studio-open" onClick={() => setPreview(true)}>预览</button>
+                        {preview && <SettingsPromptViewer close={() => setPreview(false)}/>}
                         {studio && <Studio close={() => setStudio(false)}/>}
                     </div>
 

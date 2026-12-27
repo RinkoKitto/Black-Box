@@ -1,3 +1,4 @@
+import { allowModelTool } from "@/features/memory/policy";
 import { listRegisteredTools } from "./core/tool-registry";
 import type {
     CompositeToolConfig,
@@ -366,7 +367,7 @@ export function getEnabledTools(appId?: string): EnabledTool[] {
     for (const s of loadMcpServers()) {
         if (!s.enabled) continue;
         if (s.connectionType === "rest") {
-            const endpoints = (s.restEndpoints || []).filter(ep => ep.name.trim() && ep.url.trim());
+            const endpoints = (s.restEndpoints || []).filter(ep => ep.name.trim() && ep.url.trim() && allowModelTool(s, ep.name.trim()));
             if (endpoints.length === 0) continue;
             const mapped = endpoints.map(ep => {
                 let parsedSchema: object = { type: "object", properties: {} };
@@ -389,7 +390,8 @@ export function getEnabledTools(appId?: string): EnabledTool[] {
             });
             continue;
         }
-        const allTools = s.discoveredTools || [];
+        const allTools = (s.discoveredTools || []).filter(t => allowModelTool(s, t.name));
+        if (!allTools.length && (s.discoveredTools?.length || s.mode === "memory")) continue;
         const allowedTools = s.enabledToolNames !== undefined
             ? allTools.filter(t => s.enabledToolNames!.includes(t.name))
             : allTools;
@@ -475,7 +477,7 @@ export function findEnabledToolForSchema(name: string, appId?: string, macroCont
     }
 
     for (const s of loadMcpServers()) {
-        if (!s.enabled) continue;
+        if (!s.enabled || !allowModelTool(s, name)) continue;
         if (s.connectionType === "rest") {
             const ep = (s.restEndpoints || []).find(item => item.name.trim() === name);
             if (!ep) continue;

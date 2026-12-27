@@ -17,13 +17,13 @@ class PackageTest(unittest.TestCase):
                 (folder / name).write_bytes((ROOT / "deploy/haos/blackbox_memory" / name).read_bytes())
             package = folder / "blackbox"
             package.mkdir()
-            for name in ("__init__.py", "core.py", "server.py", "recent.py", "embed.py", "organizer.py"):
+            for name in (p.name for p in (ROOT / "src/blackbox").glob("*.py")):
                 (package / name).write_bytes((ROOT / "src/blackbox" / name).read_bytes())
             dockerfile = (folder / "Dockerfile").read_text()
             self.assertIn("WORKDIR /opt/blackbox", dockerfile)
             self.assertIn("COPY blackbox /opt/blackbox/blackbox", dockerfile)
             self.assertIn("COPY run.py /opt/blackbox/run.py", dockerfile)
             self.assertIn('CMD ["python", "-u", "run.py"]', dockerfile)
-            result = subprocess.run([sys.executable, "-c", "from blackbox.server import Server; print(Server.__name__)"], cwd=folder, capture_output=True, text=True)
+            result = subprocess.run([sys.executable, "-c", "from blackbox.config import Server; print(Server.__name__)"], cwd=folder, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.strip(), "Server")

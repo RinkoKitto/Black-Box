@@ -1,3 +1,11 @@
+# 当前交接 · 手机本地优先
+
+唯一服务源码为仓库内 blackbox/src/blackbox，HAOS 入口复用 config.py。手机消息、摘录和记忆宫殿以本地为主，自动召回不查云端。用户确认才上传宫殿备份；私聊摘录单条同步为独立操作。NJJ ingest_raw 仅供兼容。备份范围不含完整聊天、异世界或 localNotes。
+
+下一步在隔离测试机验证断网重启、配额、文件导出与换机恢复。暂缓真实历史导入、Dream、自动上传和自动云端召回。见 [验收](docs/ACCEPTANCE.md)。
+
+## 此前记录（历史，当前以文首为准）
+
 # Black Box Memory 路线图（精简修订版）
 
 > **定位不变**：独立于糯叽机（NJJ）与单一服务器的 Simon Riley 长期记忆库（纯 Python 3.11+ 标准库 + 单 SQLite + H618/HAOS 常驻 MCP 服务）。  

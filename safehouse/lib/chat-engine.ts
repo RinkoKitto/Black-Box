@@ -21,7 +21,7 @@ import {
     loadFollowUpSchedule,
     loadChatAppSettings,
     getMaxToolRounds,
-    loadChatSessions,
+    loadChatSessions, peekChatSessions,
     saveChatSessions,
     getLatestCharacterStateValues,
     resolveVisionImagePromptLimit,
@@ -153,6 +153,7 @@ export type DebugPromptRequestOptions = {
 };
 
 type ChatPromptBuildOptions = {
+    preview?: boolean;
     recognizeStickers?: boolean;
     signal?: AbortSignal;
     followUpCount?: number;
@@ -358,6 +359,7 @@ export function publishDebugPromptSnapshot(params: {
         appTags: options?.appTags,
         sessionId: options?.debugSessionId,
         characterName: meta?.characterName,
+        presetId: preset?.id,
         presetName: preset?.name || "默认预设",
         messages: request.modules ?? debugMessagesFromRequest(request),
         tools: tools?.map(tool => ({ name: tool.name, description: tool.description })),
@@ -1306,7 +1308,7 @@ export async function buildChatPromptMessages(
 }> {
     // 设置页可能在聊天室仍挂载时更新会话对象。每次组装提示词都重新读取落库状态，
     // 避免拉黑/解除拉黑刚切换后仍使用进入聊天室时的旧 session 快照。
-    session = loadChatSessions().find(item => item.id === session.id) ?? session;
+    session = peekChatSessions().find(item => item.id === session.id) ?? session;
     const chars = loadCharacters();
     const character = chars.find(c => c.id === session.contactId);
     if (!character) throw new ChatEngineError(`Character not found: ${session.contactId}`);
@@ -1397,13 +1399,13 @@ export async function buildChatPromptMessages(
         excludeOfflineSessionId: options?.excludeOfflineSessionId,
         promptTimestampOptions,
     });
-    const preparedHistory = await prepareStickerHistory(session, truncatedHistory, config, options?.recognizeStickers, options?.signal);
+    const preparedHistory = options?.preview ? truncatedHistory.map(msg => ({...msg})) : await prepareStickerHistory(session, truncatedHistory, config, options?.recognizeStickers, options?.signal);
     const promptHistory = applyVisionImagePromptLimit(
         preparedHistory,
         resolveVisionImagePromptLimit(session),
     );
 
-    if (config.enableImageRecognition) {
+    if (!options?.preview && config.enableImageRecognition) {
         for (const msg of promptHistory) {
             await prepareVisionPromptImageMessage(msg);
         }
@@ -1415,7 +1417,7 @@ export async function buildChatPromptMessages(
         retrieveMemoriesForPrompt(
             character.id,
             buildMemoryRetrievalQuery(promptHistory, wbActivationContext),
-            memConfig,
+            memConfig, { trackSurfacing: !options?.preview },
         ).catch(() => null),
         retrieveCoreMemoriesForPrompt(character.id, memConfig).catch(() => null),
     ]);
@@ -1491,7 +1493,7 @@ export async function buildChatPromptMessages(
         musicOnlineHint,
         timeContext: promptTimeContext,
         promptTimestampOptions,
-        enableVision: config.enableImageRecognition,
+        enableVision: !options?.preview && config.enableImageRecognition,
         timeAware: world.real,
         tools: toolsPrompt,
         customAppRichMediaDirectives,
@@ -1649,10 +1651,10 @@ export async function buildChatPromptMessages(
     }
 
     if (!isOfflineMode && resolvedAppId === "chat") {
-        const sessions=loadChatSessions();
+        const sessions=peekChatSessions();
         const hint=toolsEnabled && groupHint(session,sessions);
         if (hint) llmMessages.unshift({role:"system", _debugMeta: { marker: "群聊联系" }, content:hint});
-        const notes = await localPrompt(session, sessions);
+        const notes = await localPrompt(session, sessions, options?.preview);
         if (notes) llmMessages.unshift({ role: "system", _debugMeta: { marker: "本地记忆" }, content: notes });
     }
     return { llmMessages, character, config, preset, regexes, userIdentity, toolsEnabled };
@@ -2210,13 +2212,13 @@ export async function previewPromptRequestSnapshot(
         effectiveHistory = annotated;
     }
 
-    const { llmMessages, character, config, preset, userIdentity, toolsEnabled } = await buildChatPromptMessages(session, effectiveHistory, options);
+    const { llmMessages, character, config, preset, userIdentity, toolsEnabled } = await buildChatPromptMessages(session, effectiveHistory, { ...options, preview: true });
     const requestMessages = toLlmRequestMessages(llmMessages);
     const enabledTools = toolsEnabled ? getEnabledTools(options?.appId ?? "chat") : [];
     const meta = { characterName: character.name, userName: userIdentity?.name };
 
     if (nativeToolProtocolForConfig(config) && enabledTools.length > 0) {
-        const persistedSession = loadChatSessions().find(item => item.id === session.id);
+        const persistedSession = peekChatSessions().find(item => item.id === session.id);
         const expandedSourceIds = normalizeNativeExpandedToolSourceIds(
             persistedSession?.nativeExpandedToolSourceIds || session.nativeExpandedToolSourceIds,
             enabledTools,

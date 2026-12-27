@@ -180,13 +180,14 @@ export async function proposeFirstPersonOrganize(params: {
     characterName: string;
     existingEntries: MemoryEntry[];
     ignoreCursor?: boolean;
+    useModel?: boolean;
 }): Promise<OrganizeProposal> {
-    const sessions = loadChatSessions().filter(s => s.contactId === params.characterId);
+    const sessions = loadChatSessions().filter(s => !s.isGroup && !s.isSpectator && !s.isBlacklisted && !("isIsolatedBranch" in s && s.isIsolatedBranch) && s.contactId === params.characterId);
     const cursor = params.ignoreCursor ? "" : getOrganizerCursor(params.characterId);
 
     const allMessages: ChatMessage[] = [];
     for (const session of sessions) {
-        const msgs = forModel(loadChatMessages(session.id, 120));
+        const msgs = forModel(loadChatMessages(session.id, params.useModel ? 120 : undefined));
         for (const m of msgs) {
             if (!cursor || (m.createdAt && m.createdAt > cursor)) {
                 allMessages.push(m);
@@ -195,6 +196,12 @@ export async function proposeFirstPersonOrganize(params: {
     }
 
     const turns = groupChatTurns(allMessages);
+    if (!params.useModel) {
+        // Limit the review, not the input. Skip placeholders before choosing a checkpoint.
+        let end = 120;
+        while (end < turns.length && turns[end].startMs === turns[end - 1].endMs) end++;
+        turns.splice(end);
+    }
     if (turns.length === 0) {
         return {
             characterId: params.characterId,
@@ -209,6 +216,20 @@ export async function proposeFirstPersonOrganize(params: {
         };
     }
 
+    if (!params.useModel) {
+        const known = new Set(params.existingEntries.flatMap(e => e.sourceMessageIds ?? []));
+        const fresh = turns.filter(turn => turn.messageIds.some(id => !known.has(id)));
+        return {
+            characterId: params.characterId, turnCount: turns.length, messageCount: turns.reduce((n,t) => n + t.messageIds.length, 0),
+            latestMessageIso: new Date(turns[turns.length - 1].endMs).toISOString(),
+            updates: [], moodReleases: [],
+            newMemories: fresh.map(t => ({
+                tempId: "local-" + t.messageIds[0], layer: "event", status: "active",
+                content: (t.role === "user" ? "对方说：" : "我说：") + t.text,
+                sourceMessageIds: t.messageIds, selected: true,
+            })),
+        };
+    }
     const apiConfig = resolveOrganizerApi();
     if (!apiConfig) {
         throw new Error("请先在「设置 → API 设置」中配置至少一个可用的大模型 API");

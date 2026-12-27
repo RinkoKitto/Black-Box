@@ -5,14 +5,15 @@ import { getDebugChatState, getPromptHistory, subscribeDebugChatState, subscribe
 import { previewPromptRequestSnapshot, ChatEngineError } from "@/lib/chat-engine";
 import { previewGroupPromptRequestSnapshot } from "@/lib/group-chat-engine";
 import { Studio, CopyButton } from "@/features/prompt-studio/Studio";
-import { createBuiltinPreset } from "@/lib/builtin-preset";
+import { loadPresets } from "@/lib/settings-storage";
 import { slots } from "@/features/prompt-studio/store";
 import { estimateTokens } from "@/lib/token-counter";
 import { clearPromptHistory } from "@/lib/debug-store";
 import { FileText, X } from "lucide-react";
 import { previewCalendarPromptPayload } from "@/lib/calendar-engine";
-import { loadChatContacts, loadChatMessages, loadChatSessions, type ChatSession } from "@/lib/chat-storage";
-import { loadCharacters } from "@/lib/character-storage";
+import { loadChatMessages, peekChatSessions, type ChatSession, CHAT_APP_SETTINGS_UPDATED_EVENT } from "@/lib/chat-storage";
+import { createKvStore } from "@/lib/core/kv-store";
+import { loadCharacters, CHARACTERS_UPDATED_EVENT } from "@/lib/character-storage";
 import type { LLMMessage } from "@/lib/llm-prompt-assembler";
 import { getWeekStartIso } from "@/lib/calendar-utils";
 
@@ -50,15 +51,16 @@ function splitMarkerBadges(marker?: string): string[] {
     return marker.split(" + ").map(part => part.trim()).filter(Boolean);
 }
 
-export function DebugPromptPanel() {
+const positionStore = createKvStore<FloatingPosition | null>("prompt-viewer-position", null);
+
+export function DebugPromptPanel({ onClose }: { onClose?: () => void } = {}) {
     const chatState = useSyncExternalStore(subscribeDebugChatState, getDebugChatState, () => null);
-    const known = useMemo(() => new Set(createBuiltinPreset().prompts.map(p => p.identifier)), []);
     const snapshots = useSyncExternalStore(subscribeDebugPromptSnapshot, getPromptHistory, getPromptHistory);
     const [selected, select] = useState("");
     const [studio, setStudio] = useState<string | null>(null);
-    const [collapsed, setCollapsed] = useState(true);
+    const [collapsed, setCollapsed] = useState(!onClose);
     const [mode, setMode] = useState<DebugMode>("chat");
-    const [floatingPosition, setFloatingPosition] = useState<FloatingPosition | null>(null);
+    const [floatingPosition, setFloatingPosition] = useState<FloatingPosition | null>(() => positionStore.load());
     const [draggingFloatingButton, setDraggingFloatingButton] = useState(false);
     const floatingDragRef = useRef<FloatingDragState | null>(null);
     const suppressFloatingClickRef = useRef(false);
@@ -81,9 +83,19 @@ export function DebugPromptPanel() {
     const [loading, setLoading] = useState(false);
     const [expandedIdx, setExpandedIdx] = useState<Set<number>>(new Set());
     const scrollRef = useRef<HTMLDivElement>(null);
+    const [draft, setDraft] = useState({ sessionId: "", text: "" });
+    const [revision, setRevision] = useState(0);
+    useEffect(() => {
+        if (collapsed) return;
+        const refresh = () => setRevision(n => n + 1);
+        const events = [CHAT_APP_SETTINGS_UPDATED_EVENT, CHARACTERS_UPDATED_EVENT, "chat-sessions-updated"];
+        events.forEach(event => window.addEventListener(event, refresh));
+        return () => events.forEach(event => window.removeEventListener(event, refresh));
+    }, [collapsed]);
+    const simulated = draft.sessionId === selectedChatSessionId ? draft.text : "";
     const chatSessionOptions = useMemo(() => {
         if (typeof window === "undefined") return [] as { session: ChatSession; label: string }[];
-        const sessions = loadChatSessions();
+        const sessions = peekChatSessions();
         const chars = loadCharacters();
         const charNameById = new Map(chars.map(c => [c.id, c.name]));
         return sessions.map(session => {
@@ -102,12 +114,18 @@ export function DebugPromptPanel() {
                 label: charNameById.get(session.contactId) || session.alias || session.contactId,
             };
         });
-    }, [chatState?.session?.id]);
+    }, [chatState?.session?.id, collapsed, revision]);
     const activeChatSession = chatSessionOptions.find(option => option.session.id === selectedChatSessionId)?.session
         ?? chatState?.session
         ?? null;
     const history = snapshots.filter(s => activeChatSession && s.sessionId === activeChatSession.id);
     const activeChatSnapshot: DebugPromptSnapshot | null = history.find(s => s.id === selected) ?? history[0] ?? null;
+    const known = useMemo(() => {
+        if (collapsed) return new Set<string>();
+        const presets = loadPresets();
+        const preset = presets.find(p => p.id === activeChatSnapshot?.presetId) ?? presets.find(p => p.builtIn);
+        return new Set(preset?.prompts.map(p => p.identifier));
+    }, [collapsed, activeChatSnapshot?.presetId]);
     const body = JSON.stringify(activeChatSnapshot?.body, null, 2);
     useEffect(() => select(""), [snapshots, activeChatSession?.id]);
 
@@ -156,6 +174,14 @@ export function DebugPromptPanel() {
 
     const resultMeta = mode === "chat" ? activeChatSnapshot : calendarResult;
 
+    const [savedRevision, markSaved] = useState(0);
+    useEffect(() => {
+        if (!onClose && !savedRevision) return;
+        if (collapsed || mode !== "chat" || !activeChatSession) return;
+        const timer = window.setTimeout(() => void handleChatPreview(), 0);
+        return () => window.clearTimeout(timer);
+    }, [activeChatSession?.id, mode, savedRevision]);
+
     // ── Chat Preview ──
     async function handleChatPreview() {
         if (!activeChatSession) return;
@@ -177,7 +203,11 @@ export function DebugPromptPanel() {
                     });
                 }
             } else {
-                const latestMessages = loadChatMessages(activeChatSession.id);
+                const latestMessages = [...loadChatMessages(activeChatSession.id)];
+                if (simulated.trim()) latestMessages.push({
+                    id: "preview-next", role: "user", sessionId: activeChatSession.id,
+                    createdAt: new Date().toISOString(), content: simulated.trim(), status: "sent",
+                });
                 if (activeChatSession.isGroup) {
                     await previewGroupPromptRequestSnapshot(activeChatSession, latestMessages);
                 } else {
@@ -286,7 +316,10 @@ export function DebugPromptPanel() {
         const drag = floatingDragRef.current;
         if (!drag || drag.pointerId !== event.pointerId) return;
         event.stopPropagation();
-        if (drag.moved) suppressFloatingClickRef.current = true;
+        if (drag.moved) {
+            suppressFloatingClickRef.current = true;
+            positionStore.save(floatingPosition);
+        }
         floatingDragRef.current = null;
         setDraggingFloatingButton(false);
         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
@@ -304,24 +337,20 @@ export function DebugPromptPanel() {
     }
 
     const totalChars = displayMessages.reduce((sum, m) => sum + stringifyContent(m.content).length, 0);
-    const estimatedTokens = Math.round(totalChars / 2);
+    const estimatedTokens = displayMessages.reduce((sum, msg) => {
+        const parts = Array.isArray(msg.content) ? msg.content : [msg.content];
+        return sum + 4 + parts.reduce((count, part) =>
+            count + (typeof part === "string" ? estimateTokens(part)
+                : part?.type === "text" ? estimateTokens(part.text) : 256), 0);
+    }, 0);
 
     const debugTabs: [DebugMode, string][] = [
         ["chat", activeChatSession?.isGroup ? "群聊" : "聊天"],
         ["calendar", "日历"],
     ];
 
-    const charOptions = useMemo(() => {
-        if (typeof window === "undefined") return [];
-        const contacts = loadChatContacts();
-        const chars = loadCharacters();
-        const map = new Map<string, string>();
-        contacts.forEach(c => {
-            map.set(c.characterId, chars.find(ch => ch.id === c.characterId)?.name ?? c.characterId);
-        });
-        chars.forEach(c => map.set(c.id, c.name));
-        return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
-    }, []);
+    const charOptions = useMemo(() =>
+        loadCharacters().map(({ id, name }) => ({ id, name })), [collapsed, revision]);
 
     useEffect(() => {
         if (calendarOwnerId || charOptions.length === 0) return;
@@ -368,7 +397,8 @@ export function DebugPromptPanel() {
                 <span className="pv-header-title">提示词查看器</span>
                 {resultMeta && <span className="pv-header-meta">{resultMeta.characterName}</span>}
                 <span style={{ flex: 1 }} />
-                <button type="button" className="pv-close-btn" aria-label="关闭" onClick={(e) => { e.stopPropagation(); setCollapsed(true); }}>
+                <button className="pv-btn pv-btn-ghost" onClick={() => setStudio("")}>编辑提示词</button>
+                <button type="button" className="pv-close-btn" aria-label="关闭" onClick={(e) => { e.stopPropagation(); onClose ? onClose() : setCollapsed(true); }}>
                     <X size={18} strokeWidth={2} />
                 </button>
             </div>
@@ -383,11 +413,18 @@ export function DebugPromptPanel() {
             </div>
             <div className="pv-divider" />
 
+            {mode === "chat" && <div className="px-3 py-2 text-xs space-y-1">
+                <p>配置预览包含本地记忆召回，跳过识图和工具调用。云端记忆与工具结果请查看实际请求。图片按每张约 256 tokens 估算。</p>
+                {!offlinePreviewMode && <input className="w-full rounded-lg px-3 py-2 bg-black/5"
+                    placeholder="模拟下一条用户消息（不发送）" value={simulated}
+                    onChange={e => setDraft({ sessionId: selectedChatSessionId, text: e.target.value })}/>}
+            </div>}
             {/* Toolbar */}
             <div className="pv-toolbar">
                 {mode === "chat" && (
                     <>
                         <select
+                            disabled={loading}
                             value={activeChatSession?.id || ""}
                             onChange={e => setSelectedChatSessionId(e.target.value)}
                             className="pv-select"
@@ -436,7 +473,7 @@ export function DebugPromptPanel() {
             <div ref={scrollRef} className="pv-body">
                 {error && <div className="pv-error">{error}</div>}
 
-                {studio !== null && <Studio initial={studio} close={() => setStudio(null)}/>}
+                {studio !== null && <Studio initial={studio} presetId={mode === "chat" ? activeChatSnapshot?.presetId : undefined} onSaved={() => markSaved(n => n + 1)} close={() => setStudio(null)}/>}
                 {mode === "chat" && activeChatSnapshot && <div className="sh-trace">
                     <select aria-label="请求记录" value={activeChatSnapshot.id} onChange={e => select(e.target.value)}>
                         {history.map(s => <option key={s.id} value={s.id}>
@@ -451,7 +488,6 @@ export function DebugPromptPanel() {
                     <details><summary>过滤与历史窗口</summary>
                         <pre>{activeChatSnapshot.omitted.join("\n") || "没有记录"}</pre>
                     </details>
-                    <button onClick={() => setStudio("")}>管理内置指令</button>
                     <button onClick={clearPromptHistory}>清空快照</button>
                     <div>模块顺序 · 合并前分块，协议转换以请求体为准</div>
                 </div>}
@@ -461,7 +497,7 @@ export function DebugPromptPanel() {
                     const preview = textContent.slice(0, 120);
                     const needsTruncation = textContent.length > 120;
                     const source = msg.marker?.split(" · ")[0] || "";
-                    const targets: string[] = [...(slots[source] ?? [])];
+                    const targets: string[] = known.has(source) ? [...(slots[source] ?? [])] : [];
                     if (known.has(source) || source === "history.reminder") targets.push(source);
                     if (source === "聊天间隔") targets.push("gap");
                     if (source === "工具发现") targets.push("tools");

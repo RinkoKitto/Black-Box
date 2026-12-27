@@ -8,7 +8,7 @@ import "fake-indexeddb/auto";
 const bundle = buildSync({
     stdin: { contents: [
         "lib/builtin-preset", "lib/llm-prompt-assembler", "lib/llm-provider-adapter",
-        "features/prompt-studio/store", "features/prompt-studio/redact", "features/prompt-studio/upgrade",
+        "features/prompt-studio/catalog", "features/prompt-studio/store", "features/prompt-studio/redact", "features/prompt-studio/upgrade",
         "lib/kv-db", "lib/pending-writes", "lib/rich-message-parser", "lib/prompt-time",
         "lib/chat-engine", "lib/debug-store", "lib/settings-storage", "lib/character-storage",
     ].map(path => 'export * from "./' + path + '";').join("\n"), resolveDir: process.cwd() },
@@ -149,4 +149,23 @@ test("Studio → assembler → adapter → local HTTP and in-memory debug", asyn
     assert.doesNotMatch(JSON.stringify(assemble()), /停用内容/);
     const masked = api.redact({ Authorization: "private", params: { access_token: "private" }, text: "Bearer private ?key=private fixture-only" }, config.apiKey);
     assert.doesNotMatch(JSON.stringify(masked), /private|fixture-only/);
+});
+
+test("settings edits persist per preset and reject stale or dynamic changes", async () => {
+    const api = await boot();
+    await api.ensureSettingsStorageHydrated();
+    const original = api.loadPresets().find(p => p.builtIn);
+    api.savePresets([original, { ...original, builtIn: false, id: "sample-custom" }]);
+    const get = id => api.catalog(id).find(e => e.id === "chat_output_format");
+    const custom = get("sample-custom");
+    await api.saveTemplate(custom, "虚构指令");
+    assert.equal(get("sample-custom").current, "虚构指令");
+    assert.notEqual(get(original.id).current, "虚构指令");
+    await assert.rejects(api.saveTemplate(custom, "过期"), /已变化/);
+    await assert.rejects(api.saveTemplate(api.catalog().find(e => e.id === "tools"), "替换"), /非空模板/);
+    const builtin = get(original.id);
+    await api.saveTemplate(builtin, "蓝帆");
+    assert.equal(get(original.id).current, "蓝帆");
+    await api.saveTemplate(get(original.id), builtin.raw);
+    assert.equal(get(original.id).current, builtin.current);
 });
