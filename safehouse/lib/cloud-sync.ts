@@ -472,6 +472,7 @@ export async function triggerCloudTickOnce(): Promise<{
             },
             body: "{}",
         });
+        if (res.status === 409) return { ok: false, error: "后台正在处理消息，请稍后再试" };
         if (!res.ok) return { ok: false, error: `触发失败 (HTTP ${res.status})` };
         const data = (await res.json()) as {
             ok?: boolean;

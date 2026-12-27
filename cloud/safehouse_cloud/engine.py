@@ -28,11 +28,6 @@ DECISION_SYSTEM_PROMPT = (
 )
 
 
-def now_shanghai(now_ms: int | None = None) -> datetime:
-    sec = time.time() if now_ms is None else now_ms / 1000.0
-    return datetime.fromtimestamp(sec, tz=TZ_SHANGHAI)
-
-
 def is_in_dnd(now_dt: datetime, dnd_enabled: bool, dnd_start: str, dnd_end: str) -> bool:
     if not dnd_enabled or not dnd_start or not dnd_end:
         return False
@@ -136,6 +131,10 @@ def send_push_webhook(webhook_url: str, title: str, body: str) -> None:
         pass
 
 
+class HeartbeatBusy(RuntimeError):
+    """A manual trigger collided with an in-flight heartbeat."""
+
+
 class HeartbeatEngine:
     def __init__(
         self,
@@ -151,6 +150,7 @@ class HeartbeatEngine:
         self.push_webhook_url = push_webhook_url
         self.weather = WeatherCache()
         self._stop = threading.Event()
+        self._tick_lock = threading.Lock()
         self._thread: threading.Thread | None = None
 
     def start(self, poll_interval_sec: float = 30.0) -> None:
@@ -162,7 +162,7 @@ class HeartbeatEngine:
 
     def stop(self) -> None:
         self._stop.set()
-        if self._thread:
+        if self._thread and self._thread is not threading.current_thread():
             self._thread.join(timeout=3)
 
     def _loop(self, poll_interval_sec: float) -> None:
@@ -174,6 +174,18 @@ class HeartbeatEngine:
             self._stop.wait(poll_interval_sec)
 
     def tick(self, *, force: bool = False, now_ms: int | None = None) -> list[dict[str, Any]]:
+        # HTTP triggers and the scheduler share this engine. Never queue a second
+        # generation behind a slow model request.
+        if not self._tick_lock.acquire(blocking=False):
+            if force:
+                raise HeartbeatBusy()
+            return []
+        try:
+            return self._tick(force, now_ms)
+        finally:
+            self._tick_lock.release()
+
+    def _tick(self, force: bool, now_ms: int | None) -> list[dict[str, Any]]:
         state = self.store.load_state()
         if not state:
             return []
@@ -182,51 +194,59 @@ class HeartbeatEngine:
         if not force and not bg.get("enabled"):
             return []
 
-        cur_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
-        # Legacy payloads used Shanghai. Mapped cities and fixed time never control DND.
-        now_dt = (datetime.fromtimestamp(cur_ms / 1000, tz=zone(bg["deviceZone"]))
-                  if bg.get("deviceZone") else now_shanghai(cur_ms))
-        today = now_dt.strftime("%Y-%m-%d")
+        device_zone = zone(bg["deviceZone"]) if bg.get("deviceZone") else TZ_SHANGHAI
 
-        if not force and is_in_dnd(
-            now_dt,
-            bool(bg.get("dndEnabled")),
-            str(bg.get("dndStart") or ""),
-            str(bg.get("dndEnd") or ""),
-        ):
-            return []
+        def clock_ms() -> int:
+            return int(time.time() * 1000) if now_ms is None else int(now_ms)
+
+        def allowed(stamp: int) -> bool:
+            return not self._stop.is_set() and (force or not is_in_dnd(
+                datetime.fromtimestamp(stamp / 1000, tz=device_zone),
+                bool(bg.get("dndEnabled")), str(bg.get("dndStart") or ""),
+                str(bg.get("dndEnd") or ""),
+            ))
 
         api = state.get("api") or {}
         characters = state.get("characters") or []
         results: list[dict[str, Any]] = []
 
         for char in characters:
+            cur_ms = clock_ms()
+            if not allowed(cur_ms):
+                break
+            now_dt = datetime.fromtimestamp(cur_ms / 1000, tz=device_zone)
             char_id = str(char.get("characterId") or "")
             char_name = str(char.get("name") or char_id)
             if not char_id:
                 continue
 
             sched = self.store.get_schedule(char_id)
-            daily_count = sched["daily_count"] if (sched and sched["daily_date"] == today) else 0
+
+            def count_for(day: str) -> int:
+                return sched["daily_count"] if sched and sched["daily_date"] == day else 0
 
             def is_current(current: dict) -> bool:
-                return (current.get("bgConfig", {}) == bg
+                return (allowed(clock_ms()) and current.get("bgConfig", {}) == bg
                         and (current.get("api") or {}) == api
                         and char in current.get("characters", []))
 
             if not force and sched and cur_ms < int(sched["next_wake_ms"]):
                 continue
-            next_wake = compute_next_wake_ms(
-                cur_ms, int(bg.get("intervalValue") or 5), str(bg.get("intervalUnit") or "hours"),
-                str(char.get("frequency") or "medium"),
-            )
 
             def finish(messages: list[str], followup: bool = False):
-                return self.store.finish_round(char_id, char_name, sched, next_wake, today,
-                                               daily_count, cur_ms, messages, followup, is_current)
+                completed = clock_ms()
+                day = datetime.fromtimestamp(completed / 1000, tz=device_zone).date().isoformat()
+                next_wake = compute_next_wake_ms(
+                    completed, int(bg.get("intervalValue") or 5), str(bg.get("intervalUnit") or "hours"),
+                    str(char.get("frequency") or "medium"),
+                )
+                return self.store.finish_round(char_id, char_name, sched, next_wake, day,
+                                               count_for(day), completed, messages, followup, is_current)
 
-            if not force and (sched is None or (char.get("limitCountEnabled")
-                              and daily_count >= int(char.get("maxProactiveCount") or 3))):
+            if not force and (sched is None or (
+                char.get("limitCountEnabled")
+                and count_for(now_dt.date().isoformat()) >= int(char.get("maxProactiveCount") or 3)
+            )):
                 finish([])
                 continue
             if not is_current(self.store.load_state() or {}):

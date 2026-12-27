@@ -15,8 +15,9 @@ export function ChatNotice({ currentSessionId, miniSession, onOpen }: Props) {
     title: string;
     body: string;
     avatar: string | null;
-    isGroup?: boolean;
+    sequence: number;
   } | null>(null);
+  const sequence = useRef(0);
   const timer = useRef<number | null>(null);
   // Swipe-up-to-dismiss state for the chat message notice banner.
   const [noticeDragY, setNoticeDragY] = useState(0);
@@ -70,7 +71,7 @@ export function ChatNotice({ currentSessionId, miniSession, onOpen }: Props) {
 
   const handleNoticeClick = useCallback(() => {
     if (noticeDragRef.current.far) { noticeDragRef.current.far = false; return; }
-    if (!notice) return;
+    if (!notice || notice.sequence !== sequence.current) return;
     cancelTimer();
     setNotice(null);
     onOpen(notice.sessionId);
@@ -105,7 +106,7 @@ export function ChatNotice({ currentSessionId, miniSession, onOpen }: Props) {
         title,
         body: detail.body.trim(),
         avatar: detail.avatar ?? char?.avatar ?? null,
-        isGroup,
+        sequence: ++sequence.current,
       });
       dismissAfter();
     };
@@ -117,6 +118,7 @@ export function ChatNotice({ currentSessionId, miniSession, onOpen }: Props) {
   if (!notice) return null;
   return (
     <button
+      key={notice.sequence}
       type="button"
       className="chat-message-notice-bar"
       style={{

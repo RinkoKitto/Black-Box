@@ -75,7 +75,7 @@ class WorldTests(unittest.TestCase):
         self.assertNotIn("2026-01", calls[0])
 
     def test_authenticated_world_patch_and_isolation(self):
-        server, store, _, _ = create_server("127.0.0.1", 0, db_path=self.db, token="local", start_heartbeat=False)
+        server, store, engine, _ = create_server("127.0.0.1", 0, db_path=self.db, token="local", start_heartbeat=False)
         self.addCleanup(server.server_close)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
@@ -88,6 +88,8 @@ class WorldTests(unittest.TestCase):
             response = client.getresponse()
             return response.status, json.loads(response.read())
 
+        with engine._tick_lock:
+            self.assertEqual(send("/trigger/once", {}), (409, {"ok": False, "error": "heartbeat_busy"}))
         self.assertIn("world-v1", send("/health")[1]["capabilities"])
         self.assertEqual(send("/sync/world", {}, False)[0], 401)
         store.save_state({"api": {"apiKey": "fixture"}, "characters": []})

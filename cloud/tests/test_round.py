@@ -87,3 +87,54 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(pushed, [])
         self.assertEqual(self.store.pull_undelivered(), [])
         self.assertEqual(self.store.get_schedule("A")["next_wake_ms"], 0)
+
+    def test_overlap_does_not_call_model_twice(self):
+        calls = []
+        def model(*args):
+            calls.append(True)
+            if len(calls) == 1:
+                engine.tick(now_ms=NOW)
+            return SEND
+
+        engine = HeartbeatEngine(self.store, llm_caller=model)
+        engine.tick(now_ms=NOW)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(self.store.pull_undelivered()), 2)
+
+    def test_stop_while_model_is_running(self):
+        def model(*args):
+            engine.stop()
+            return SEND
+
+        engine = HeartbeatEngine(self.store, llm_caller=model)
+        engine.tick(now_ms=NOW)
+        self.assertEqual(self.store.pull_undelivered(), [])
+
+    def test_dnd_starts_during_model_call(self):
+        self.state["bgConfig"].update(deviceZone="UTC", dndEnabled=True,
+                                      dndStart="23:30", dndEnd="07:00")
+        self.store.save_state(self.state)
+        clock = [23 * 3600 + 29 * 60 + 59]
+        def model(*args):
+            clock[0] += 2
+            return SEND
+
+        with patch("safehouse_cloud.engine.time.time", side_effect=lambda: clock[0]):
+            HeartbeatEngine(self.store, llm_caller=model).tick()
+        self.assertGreater(clock[0], 23 * 3600 + 30 * 60)
+        self.assertEqual(self.store.pull_undelivered(), [])
+
+    def test_midnight_uses_delivery_day(self):
+        self.state["bgConfig"]["deviceZone"] = "UTC"
+        self.store.save_state(self.state)
+        self.store.upsert_schedule("A", 0, daily_date="1970-01-01", daily_count=2)
+        clock = [86399]
+        def model(*args):
+            clock[0] += 2
+            return SEND
+
+        with patch("safehouse_cloud.engine.time.time", side_effect=lambda: clock[0]):
+            HeartbeatEngine(self.store, llm_caller=model).tick()
+        row = self.store.get_schedule("A")
+        self.assertEqual((row["daily_date"], row["daily_count"]), ("1970-01-02", 1))
+        self.assertEqual(row["last_sent_ms"], 86401000)

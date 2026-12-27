@@ -132,6 +132,10 @@ function runRegexRule(rule: import("../settings-types").RegexRule, text: string,
     }
 
     const newString = text.replace(findRegex, function (...args: unknown[]) {
+        // replace() appends offset, source and optional named groups after captures.
+        const tail = args[args.length - 1];
+        const groups = typeof tail === "object" && tail !== null ? tail as Record<string, string> : undefined;
+        const captureEnd = args.length - (groups ? 3 : 2);
         // Bridge {{match}} → $0
         const replaceStr = (rule.replaceString || "").replace(/\{\{match\}\}/gi, "$0");
 
@@ -141,11 +145,10 @@ function runRegexRule(rule: import("../settings-types").RegexRule, text: string,
             (_: string, num?: string, groupName?: string) => {
                 let match: string | undefined;
                 if (num !== undefined) {
-                    match = args[Number(num)] as string | undefined;
-                } else if (groupName) {
-                    // Named group: last argument is the groups object
-                    const groups = args[args.length - 1] as Record<string, string> | undefined;
-                    match = groups && typeof groups === "object" ? groups[groupName] : undefined;
+                    const index = Number(num);
+                    if (index < captureEnd) match = args[index] as string | undefined;
+                } else if (groupName && groups && Object.hasOwn(groups, groupName)) {
+                    match = groups[groupName];
                 }
                 if (!match) return "";
                 return filterString(match, rule.trimStrings, macroEngine);

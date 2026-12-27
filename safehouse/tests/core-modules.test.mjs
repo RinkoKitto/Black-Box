@@ -64,21 +64,31 @@ test("a new desktop notice cancels the previous swipe timeout and cleans up on u
     const { ChatNotice } = load("components/desktop/chat-notice.tsx", {
         react: {
             useEffect: fn => cleanup.push(fn()), useCallback: fn => fn,
-            useState: initial => [initial ?? { title: "First" }, () => {}],
+            useState: initial => [initial ?? { title: "First", sequence: 0 }, () => {}],
             useRef: current => ({ current }),
         },
         "@/lib/chat-storage": { loadChatSessions: () => [{ id: "b" }] },
         "@/lib/character-storage": { loadCharacters: () => [] },
         "@/lib/chat-notification-events": { CHAT_MESSAGE_NOTICE_EVENT: "notice" },
     }, clock);
-    const { props } = ChatNotice({ miniSession: null });
+    const { props } = ChatNotice({ miniSession: null, onOpen: () => assert.fail("stale notification click") });
     props.onPointerDown({ clientY: 100, currentTarget: { setPointerCapture() {} } });
     props.onPointerMove({ clientY: 10 });
     props.onPointerUp();
     assert.deepEqual([...timers.values()], [170]);
     notify({ detail: { sessionId: "b", body: "Second" } });
+    props.onClick();
     assert.deepEqual([...timers.values()], [6000]);
     cleanup.forEach(fn => fn());
     assert.equal(timers.size, 0);
     assert.equal(notify, null);
+});
+
+test("unavailable regex groups never copy the original message or match offset", () => {
+    const { applyOutputRegex } = load("lib/prompt/regex.ts", {
+        "../macro-engine": {}, "../content-tag-utils": { matchesActiveTags: () => true },
+    });
+    const rules = [{ placement: [2], findRegex: "/(?<letter>b)/g",
+        replaceString: "[$0/$1/$<letter>/$2/$3/$<missing>]" }];
+    assert.equal(applyOutputRegex("abc", [{ rules }]), "a[b/b/b///]c");
 });
