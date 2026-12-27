@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from unittest.mock import patch
 
 from safehouse_cloud.engine import HeartbeatEngine
@@ -77,7 +78,7 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(len(self.store.pull_undelivered()), 2)
 
     def test_schedule_failure_rolls_back_messages(self):
-        with sqlite3.connect(self.store.db_path) as db:
+        with closing(sqlite3.connect(self.store.db_path)) as db, db:
             db.execute("""CREATE TRIGGER fail BEFORE UPDATE ON character_schedule
                           BEGIN SELECT RAISE(ABORT, 'test'); END""")
         pushed = []
