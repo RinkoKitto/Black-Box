@@ -1,3 +1,5 @@
+import { groupHint } from "@/features/group-chat/links";
+import { localPrompt } from "@/features/memory/local";
 import { forModel } from "@/lib/ai-history";
 // lib/chat-engine.ts
 
@@ -74,7 +76,7 @@ import {
 import { setDebugPromptSnapshot, type DebugPromptSnapshot } from "./debug-store";
 import { extractFinishReason } from "./api-helpers";
 import { acquireGenerationKeepAlive } from "./keep-alive";
-import { loadMemoryConfig, incrementEventCounter } from "./memory-storage";
+import { loadMemoryConfig } from "./memory-storage";
 import { buildMemoryRetrievalQuery, retrieveCoreMemoriesForPrompt, retrieveMemoriesForPrompt } from "./memory-service";
 import { formatCoreMemories, formatLongTermMemories } from "./memory-injector";
 import { prepareShortTermContext } from "./short-term-assembler";
@@ -1889,7 +1891,7 @@ export async function buildChatPromptMessages(
             role: "system",
             content: [
                 meetingInviteConfig.contract.trim() || "你可以根据当前对话语境，自主决定是否邀请用户线下见面。不要机械邀请，也不要频繁使用。",
-                "只有当你确实想见面时，才在自然回复的末尾另起一行输出固定控制标记：[线下见面邀请]。",
+                "当你确实想见面，或对话中约定的见面时间已到且尚未见面时，才在自然回复的末尾另起一行输出固定控制标记：[线下见面邀请]。",
                 "控制标记会被界面转换成邀请卡片，不要解释标记、不要改写格式、每轮最多输出一次。",
             ].join("\n"),
         });
@@ -1944,6 +1946,13 @@ export async function buildChatPromptMessages(
         appendEmptyGenerateGuardMessage(llmMessages, config, historyForPrompt);
     }
 
+    if (!isOfflineMode && resolvedAppId === "chat") {
+        const sessions=loadChatSessions();
+        const hint=toolsEnabled && groupHint(session,sessions);
+        if (hint) llmMessages.unshift({role:"system",content:hint});
+        const notes = await localPrompt(session, sessions);
+        if (notes) llmMessages.unshift({ role: "system", content: notes });
+    }
     return { llmMessages, character, config, preset, regexes, userIdentity, toolsEnabled };
 }
 
@@ -2445,16 +2454,6 @@ async function generateChatCompletionCore(
             }
         }
     }
-
-    // Memory: increment event counter + check if summarization needed (non-blocking)
-    (async () => {
-        try {
-            incrementEventCounter(character.id); // user message
-            incrementEventCounter(character.id); // AI reply
-        } catch (err) {
-            console.warn("[ChatEngine] Memory counter/summarization failed:", err);
-        }
-    })();
 
     return { parts };
 }

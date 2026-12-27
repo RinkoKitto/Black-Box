@@ -9,7 +9,7 @@ import { COUPLE_SPACE_TOOLS } from "./tools";
 
 export const coupleSpaceApp = defineApp({
   id: "couple_space",
-  label: "情侣空间",
+  label: "羁绊空间",
   Component: lazy(() =>
     import("./phone-couple-space-app").then((m) => ({ default: m.PhoneCoupleSpaceApp })),
   ) as ComponentType<SafehouseAppHostProps>,

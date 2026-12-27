@@ -1,3 +1,4 @@
+import { isGroupMuted } from "./group-admin";
 import { backgroundToolOutput } from "./background-tool-output";
 import { forModel } from "@/lib/ai-history";
 /**
@@ -736,7 +737,7 @@ async function fireGroupAutoChat(sessionId: string) {
 
         const now = Date.now();
         const quietIds = new Set(participantIds.filter(id => isWithinQuietHours(now, id)));
-        const activeIds = participantIds.filter(id => !quietIds.has(id));
+        const activeIds = participantIds.filter(id => !quietIds.has(id) && !isGroupMuted(session,id));
         if (activeIds.length === 0) return; // 竞态：开火瞬间全员进入安静时段
         const quietNames = quietIds.size > 0
             ? loadCharacters().filter(c => quietIds.has(c.id)).map(c => c.name)
@@ -751,7 +752,7 @@ async function fireGroupAutoChat(sessionId: string) {
             id: `_group_auto_${Date.now()}`,
             sessionId: session.id,
             role: "system",
-            content: `[群聊自由闲聊时间：群成员们主动开启或接续话题互相聊天，不需要等用户发言，也不要每条都@用户${quietNames.length > 0 ? `；本轮 ${quietNames.join("、")} 暂时不在，不要让他们发言` : ""}]`,
+            content: `[群聊自由闲聊时间：结合各自的日程、生活和兴趣主动开启话题，接住其他成员说的话，允许只由部分成员自然讨论，不需要等用户发言，也不要每条都@用户${quietNames.length > 0 ? `；本轮 ${quietNames.join("、")} 暂时不在，不要让他们发言` : ""}]`,
             status: "sent",
             createdAt: new Date().toISOString(),
             order: lastOrder + 1,
@@ -767,7 +768,10 @@ async function fireGroupAutoChat(sessionId: string) {
 
         for (const result of results) {
             // 安静时段（含角色专属）的成员这轮不冒泡（生成期间状态可能变化，落库前再查一次）
-            if (isWithinQuietHours(Date.now(), result.characterId)) continue;
+            const current = loadChatSessions().find(s=>s.id===session.id);
+            if (!current?.groupAutoChat?.enabled || isBackgroundGenerationCancelled(session.id)) break;
+            if (!current.participantIds?.includes(result.characterId) || isGroupMuted(current,result.characterId)
+                || isWithinQuietHours(Date.now(), result.characterId)) continue;
             await parseAndSaveResponse(
                 result.responseText,
                 session.id,

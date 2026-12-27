@@ -1,3 +1,4 @@
+import { ICONS } from "@/lib/desktop-config";
 import { memo } from "react";
 
 import type { IconId } from "@/lib/desktop-config";
@@ -57,7 +58,7 @@ function IconGlyphImpl({ id, className }: IconGlyphProps) {
       aria-hidden
     >
       <path
-        d={MDI_PATHS[id] || "M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z"}
+        d={ICONS[id]?.iconPath || MDI_PATHS[id] || "M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z"}
         fill="currentColor"
         filter="drop-shadow(0 2px 4px rgba(0,0,0,0.1))"
       />

@@ -4,6 +4,7 @@ export type ChatSettingsViewMode = "category" | "native";
 
 export type ChatSettingsSectionId =
     | "advanced"
+    | "notices"
     | "mood"
     | "output"
     | "memory"
@@ -39,6 +40,7 @@ export const DEFAULT_SECTION_ORDER: ChatSettingsSectionId[] = [
     "world",
     "voice",
     "phonePeek",
+    "notices",
     "mascot",
     "appearance",
 ];
@@ -117,6 +119,7 @@ export type SafehouseChatSettingsData = {
     syncRosterRelation: boolean;
 
     // 2. 进阶控制
+    notices?: import("@/features/message-actions/notices").NoticePreferences;
     muteBanner: boolean;
     rerollVersionPicker: boolean;
     showConsoleToken: boolean;
@@ -183,8 +186,6 @@ export type SafehouseChatSettingsData = {
     allowEditUserSchedule: boolean;
     allowEmojiReact: boolean;
     allowShareMusic: boolean;
-    keyboardDeleteSense: boolean;
-    keyboardDeleteThreshold: number;
     socialSimEnabled: boolean;
 
     // 10. 互动标识（续火花）

@@ -85,10 +85,6 @@ export function AutonomySection({ data, onChange }: PlaySectionProps) {
             <SettingSwitchRow label="允许角色帮你改日程" checked={data.allowEditUserSchedule} onChange={(v) => onChange({ allowEditUserSchedule: v })} />
             <SettingSwitchRow label="允许角色贴 Emoji 反应" checked={data.allowEmojiReact} onChange={(v) => onChange({ allowEmojiReact: v })} />
             <SettingSwitchRow label="允许主动分享歌 & 邀请一起听" checked={data.allowShareMusic} onChange={(v) => onChange({ allowShareMusic: v })} />
-            <SettingSwitchRow label="键盘感知：反复删除" desc="打字又删掉时触发关心提示" checked={data.keyboardDeleteSense} onChange={(v) => onChange({ keyboardDeleteSense: v })} />
-            {data.keyboardDeleteSense && (
-                <SettingSliderRow label="触发删除字数阈值" value={data.keyboardDeleteThreshold} min={4} max={30} step={1} displayValue={`删掉 ${data.keyboardDeleteThreshold} 字以上`} onChange={(v) => onChange({ keyboardDeleteThreshold: v })} />
-            )}
             <SettingSwitchRow label="角色社交圈模拟" desc="随群聊系统一起点亮" badge="入口" checked={data.socialSimEnabled} onChange={(v) => onChange({ socialSimEnabled: v })} />
         </>
     );

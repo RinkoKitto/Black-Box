@@ -1686,40 +1686,24 @@
   animation: thoughtCardIn 0.3s ease-out;
 }
 
-.chat-thought-tape-left {
-  position: absolute;
-  top: -6px;
-  left: 20px;
-  width: 48px;
-  height: 14px;
-  border-radius: 2px;
-  background: linear-gradient(90deg, rgba(255,182,193,0.7), rgba(255,160,180,0.5));
-  transform: rotate(-2deg);
+.thought-actions { display:flex; margin:6px 0 -5px -6px; flex-wrap:wrap; }
+.thought-actions button, .chat-thought-title button {
+  display:grid; place-items:center; width:34px; height:34px; border-radius:50%;
 }
-
-.chat-thought-tape-right {
-  position: absolute;
-  top: -5px;
-  right: 24px;
-  width: 36px;
-  height: 14px;
-  border-radius: 2px;
-  background: linear-gradient(90deg, rgba(173,216,230,0.6), rgba(150,200,220,0.4));
-  transform: rotate(1.5deg);
-}
-
+.thought-actions button:active { background:#8882; }
+.chat-thought-card input[type=color] { width:30px; vertical-align:middle; }
 .chat-thought-title {
-  font-size: calc(9.9px*var(--app-text-scale,1));
+  font-size: calc(12px*var(--app-text-scale,1));
   font-weight: 600;
-  color: #c9a96e;
+  color: inherit;
   margin-bottom: 6px;
   letter-spacing: 1px;
 }
 
 .chat-thought-body {
-  font-size: calc(11.7px*var(--app-text-scale,1));
+  font-size: calc(var(--thought-size,14px)*var(--app-text-scale,1));
   line-height: 1.7;
-  color: #5a4a3a;
+  color: inherit;
   font-style: italic;
   white-space: pre-wrap;
   word-break: break-word;
@@ -1735,8 +1719,8 @@
 
 .chat-thought-sig {
   text-align: right;
-  font-size: calc(9.9px*var(--app-text-scale,1));
-  color: #c4a06a;
+  font-size: calc(12px*var(--app-text-scale,1));
+  color: inherit;
   font-style: italic;
   margin-top: 8px;
 }
@@ -1777,42 +1761,23 @@
 }
 
 /* ── Plus menu ── */
+.im-plus-btn[aria-expanded=true] svg { transform: rotate(45deg); }
 .chat-plus-menu {
-  margin: 8px 0 0;
-  border-radius: var(--ui-radius-card);
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 16px;
-  padding: 16px;
-  content-visibility: auto;
-  transform-origin: top center;
-  animation: chatPanelExpand 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  position:absolute; bottom:100%; left:12px; width:min(228px, 86%);
+  max-height:min(54dvh, 440px); overflow-y:auto; overscroll-behavior:contain;
+  padding:6px; border-radius:20px; border:1px solid #ffffff50;
+  background:color-mix(in srgb,var(--c-panel) 87%,transparent);
+  backdrop-filter:blur(24px) saturate(145%);
+  color:var(--c-text); box-shadow:0 10px 36px #14233926;
+  animation:chatPanelExpand .16s ease-out; transform-origin:bottom left;
 }
-
-/* ── Plus menu icon box ── */
-.chat-plus-icon-box {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  border: 1px solid transparent;
-  background: var(--c-panel);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.05);
-  transition: background 0.16s, border-color 0.16s, box-shadow 0.16s, transform 0.16s;
+.chat-plus-menu button {
+  width:100%; display:flex; align-items:center; gap:13px; font-size:15px;
+  padding:0 12px; min-height:45px; border-radius:13px; text-align:left;
 }
-
-.chat-plus-menu-item[data-active] .chat-plus-icon-box {
-  border-color: color-mix(in srgb, var(--c-icon-active) 38%, var(--c-panel-border, transparent));
-  background: color-mix(in srgb, var(--c-panel) 78%, var(--c-icon-active) 22%);
-  box-shadow: 0 2px 8px rgba(0,0,0,0.08);
-}
-
-.chat-plus-menu-item[data-active] span {
-  color: var(--c-text-title);
-  font-weight: 600;
-}
+.chat-plus-menu button:active { background:color-mix(in srgb,currentColor 9%,transparent); }
+.chat-plus-menu button:disabled { opacity:.5; }
+.chat-plus-menu small { white-space:nowrap; margin-left:auto; font-size:11px; }
 
 @media (prefers-reduced-motion: reduce) {
   .chat-plus-menu,

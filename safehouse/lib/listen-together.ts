@@ -1,3 +1,4 @@
+import { getMusicControlBridge } from "./music-control-bridge";
 // lib/listen-together.ts
 // 一起听歌状态管理：当前陪听角色、单次与累计时长持久化、当前歌曲与歌词实时快照（供聊天引擎感知）
 
@@ -154,7 +155,15 @@ export function buildListenTogetherPromptHint(characterId: string): string | nul
   const session = loadListenTogetherSession();
   if (!session || session.characterId !== characterId) return null;
 
-  const snap = loadNowPlayingSnapshot();
+  const live = getMusicControlBridge()?.getState();
+  const cached = loadNowPlayingSnapshot();
+  if (live && !live.currentTrack) return null;
+  const snap: NowPlayingSnapshot | null = live?.currentTrack ? {
+    currentLyric:"", lyricsContext:"",
+    ...(cached?.trackId === live.currentTrack.id ? cached : {}),
+    trackId:live.currentTrack.id, title:live.currentTrack.title, artist:live.currentTrack.artist || "",
+    currentTimeSec:live.currentTime, durationSec:live.duration,isPlaying:live.isPlaying,updatedAt:Date.now(),
+  } : cached;
   // 超过 30 分钟没更新则认为已离开播放器
   if (!snap || Date.now() - snap.updatedAt > 30 * 60_000) return null;
 

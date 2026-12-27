@@ -8,9 +8,11 @@ import { onAppEvent } from "@/lib/core/event-bus";
 import { StickerSearchSuggest } from "./sticker-search-suggest";
 
 import { ChatConsoleDrawer } from "@/features/chat-settings/chat-console-drawer";
-import { AlertCircle, Clapperboard, X } from "lucide-react";
+import { openApp } from "@/lib/core/app-navigation";
+import { PlusMenu } from "./plus-menu";
+import { Clapperboard, X } from "lucide-react";
 
-export type RichModalKind = "photo" | "text_photo" | "red_packet" | "transfer" | "location" | "voice_msg" | "system_instruction";
+export type RichModalKind = "video" | "file" | "gift" | "photo" | "text_photo" | "red_packet" | "transfer" | "location" | "voice_msg" | "system_instruction";
 export type ChatTextInputHandle = {
     appendText: (text: string, options?: { focus?: boolean }) => void;
     clear: () => void;
@@ -33,7 +35,6 @@ export const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     onClosePanels: () => void;
     onToggleStickerPanel: () => void;
     onTogglePlusMenu: () => void;
-    onToggleTheaterMode: () => void;
     onCloseTheaterMode: () => void;
     onOpenRichModal: (modal: RichModalKind) => void;
     onRerollLastReply?: () => void;
@@ -59,7 +60,6 @@ export const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     onClosePanels,
     onToggleStickerPanel,
     onTogglePlusMenu,
-    onToggleTheaterMode,
     onCloseTheaterMode,
     onOpenRichModal,
     onRerollLastReply,
@@ -145,24 +145,6 @@ export const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
         return onAppEvent("chat-settings-updated", sync);
     }, [suggestCharacterIds]);
     const suggestEnabled = suggestions && !inputLocked && !panelOpen && !suggestClosed && inputText.trim().length > 0;
-    const plusMenuItems = [
-        { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></svg>, label: "照片墙", onClick: () => onOpenRichModal("photo") },
-        { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><line x1="7" y1="8" x2="17" y2="8" /><line x1="7" y1="12" x2="14" y2="12" /><line x1="7" y1="16" x2="11" y2="16" /></svg>, label: "文字图片", onClick: () => onOpenRichModal("text_photo") },
-        { icon: <AlertCircle size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "提示", onClick: () => onOpenRichModal("system_instruction") },
-        ...(onRerollLastReply
-            ? [{
-                icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></svg>,
-                label: "重 Roll",
-                onClick: onRerollLastReply,
-            }]
-            : []),
-        { icon: <Clapperboard size={22} strokeWidth={1.5} color={theaterMode ? "var(--c-icon-active)" : "var(--c-text)"} />, label: "番外指令模式", active: theaterMode, onClick: onToggleTheaterMode },
-        { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="5" width="20" height="14" rx="2" /><line x1="2" y1="10" x2="22" y2="10" /></svg>, label: "红包", onClick: () => onOpenRichModal("red_packet") },
-        { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><text x="12" y="16" textAnchor="middle" fontSize="12" fill="var(--c-text)" stroke="none">¥</text></svg>, label: "转账", onClick: () => onOpenRichModal("transfer") },
-        { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>, label: "位置", onClick: () => onOpenRichModal("location") },
-        { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /><line x1="8" y1="22" x2="16" y2="22" /></svg>, label: "语音条", onClick: () => onOpenRichModal("voice_msg") },
-    ];
-
     return (
         <div className="chat-input-bar chat-room-main-pane flex flex-col" data-ui="input">
             {!isGroup && <ChatConsoleDrawer characterId={characterId} sessionId={sessionId} />}
@@ -208,7 +190,7 @@ export const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                     disabled={inputLocked}
                     className="im-plus-btn im-glass-pill"
                     style={inputLocked ? { opacity: 0.35 } : undefined}
-                    aria-label="更多功能"
+                    aria-expanded={showPlusMenu} aria-label="更多功能"
                     title="更多功能"
                 >
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
@@ -313,19 +295,9 @@ export const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                 </div>
             </div>
 
-            {showPlusMenu && (
-                <div className="chat-plus-menu">
-                    {plusMenuItems.map((item, i) => (
-                        <div key={`${item.label}-${i}`} onClick={item.onClick} className="chat-plus-menu-item flex flex-col items-center gap-1.5 cursor-pointer" {...("active" in item && item.active ? { "data-active": "" } : {})}>
-                            <div className="chat-plus-icon-box">
-                                {item.icon}
-                            </div>
-                            <span className="ts-11 text-[var(--c-text)]">{item.label}</span>
-                        </div>
-                    ))}
-                </div>
-            )}
-
+            {showPlusMenu && <PlusMenu close={onClosePanels} open={onOpenRichModal}
+                extensions={!isGroup&&sessionId?{invite:()=>void openApp("feature:meet",{invite:sessionId})}:undefined}
+                generating={isGenerating} more={onTriggerAIResponse} reroll={onRerollLastReply} />}
             {showEmojiPanel && (
                 <EmojiPanel
                     onSelect={(emoji) => appendText(emoji, { focus: false })}

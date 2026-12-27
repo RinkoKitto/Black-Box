@@ -1,6 +1,8 @@
 // features/chat-settings/chat-settings-bridge.ts — 通过 lib/core/prompt-pipeline 接入备注/称呼，零 <think> 注入
 
 import { registerPromptContributor } from "@/lib/core/prompt-pipeline";
+import { resolveUserIdentity } from "@/lib/settings-storage";
+import { getUserCharRelationPair, setRosterRelationOrClear } from "@/lib/roster-relations-store";
 import { pushChatMessage } from "@/lib/chat-storage";
 import { loadChatSettings, saveChatSettings } from "./store";
 import { ensureMoodEngineRegistered } from "./mood-engine";
@@ -63,6 +65,9 @@ export function ensureChatSettingsBridgeRegistered(): void {
                 lines.push(`如果聊天中你自然决定给用户换一个新称呼/爱称，可在回复末尾附带隐藏标记 [NICKNAME]新称呼[/NICKNAME]，系统会自动更新并弹出简洁提示。`);
             }
 
+            if (settings.allowCharEditRelation) {
+                lines.push("仅在你对双方关系的定位确实改变时，在末尾附 [RELATION]新关系[/RELATION]。只更新你自己的看法。");
+            }
             if (settings.onlineActionDesc) {
                 lines.push(
                     "线上模式动作描写已开启：如果你想描写此刻的动作、神态或简短内心戏，请单独放在 [ACTION]动作或内心描写[/ACTION] 标记中（可放在回复开头或结尾，每次 1 句简短自然描写即可），系统会用独立低透明度小底框紧贴在你的气泡上方或下方显示。"
@@ -111,6 +116,18 @@ export function extractAndApplyNicknameTag(
     text: string,
 ): string {
     if (!characterId || !text) return text;
+    text = text.replace(/\[RELATION\]([^\[]*?)\[\/RELATION\]/gi, (_, raw:string) => {
+        const value = raw.trim().slice(0,24);
+        if (value && sessionId && loadChatSettings(characterId).allowCharEditRelation) {
+            const pair = getUserCharRelationPair(characterId,resolveUserIdentity(characterId)?.id);
+            if (pair.charToUser !== value) {
+                setRosterRelationOrClear(characterId, pair.userNodeId, value);
+                pushChatMessage({sessionId,role:"system",noticeKind:"relation",
+                    content:`${characterName} 把与你的关系改成了「${value}」`});
+            }
+        }
+        return "";
+    });
     const regex = /\[NICKNAME\]([^\[]+?)\[\/NICKNAME\]/gi;
     const matches = [...text.matchAll(regex)];
     if (matches.length === 0) return text;
@@ -124,7 +141,8 @@ export function extractAndApplyNicknameTag(
                 pushChatMessage({
                     sessionId,
                     role: "system",
-                    content: `${characterName} 把对你的称呼改成了「${latestNick}」`,
+                    noticeKind: "nickname",
+                    content: `${characterName} 把你的备注改成了「${latestNick}」`,
                 });
             }
         }

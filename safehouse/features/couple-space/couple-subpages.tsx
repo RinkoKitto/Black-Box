@@ -105,7 +105,7 @@ export function TimelineSubpage({
     <div className="w-full h-full flex flex-col bg-[#faf7f4] text-[#3f3430]">
       <SubHeader
         title="牵绊时光"
-        subtitle="OUR STORY · 心动消息收藏"
+        subtitle="OUR STORY · 珍藏消息收藏"
         onBack={onBack}
         rightAction={
           <button
@@ -507,7 +507,7 @@ export function BondLevelSubpage({
     setAiBusy(true);
     const res = await generateCoupleAiText(
       char.id,
-      "请你和用户一起设计一条温馨、贴合你性格的情侣日常约定任务。请严格按「标题|具体内容|daily或weekly|分值(10-40)」的单行格式回复，不要多余废话。",
+      "请你和用户一起设计一条温馨、贴合你性格的羁绊日常约定任务。请严格按「标题|具体内容|daily或weekly|分值(10-40)」的单行格式回复，不要多余废话。",
       "帮我想一个我们之间可以一起坚持的专属约定任务。",
     );
     setAiBusy(false);
@@ -539,7 +539,7 @@ export function BondLevelSubpage({
     setAiBusy(true);
     const res = await generateCoupleAiText(
       char.id,
-      "请以你的口吻给用户出一道有趣的默契/情侣挑战小题（1-2句话），不要给答案。",
+      "请以你的口吻给用户出一道有趣的默契/羁绊挑战小题（1-2句话），不要给答案。",
       "给我出一道今天的羁绊挑战题吧！",
     );
     setAiBusy(false);
@@ -1456,7 +1456,7 @@ export function MailboxSubpage({ char, record, onBack }: { char: Character; reco
     setAiBusy(true);
     const res = await generateCoupleAiText(
       char.id,
-      "这是你们情侣空间的时光信箱问答。请以符合你人设的口吻简短回应（50-100字）。",
+      "这是你们羁绊空间的时光信箱问答。请以符合你人设的口吻简短回应（50-100字）。",
       `信箱问题：${prompt}\n用户的回信：${myText}`,
     );
     setAiBusy(false);

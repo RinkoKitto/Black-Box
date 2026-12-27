@@ -1,3 +1,5 @@
+import { loadChatSettings } from "@/features/chat-settings/store";
+import { loadListenTogetherSession } from "@/lib/listen-together";
 // features/music/tools.ts
 // Music AI tools (status, overview, playlist tracks, search, play, queue, switch).
 // Owned by features/music/ and registered via lib/core/tool-registry so
@@ -226,6 +228,7 @@ async function executeMusicPlayTool(args: Record<string, unknown>): Promise<Tool
         const track = await resolveMusicTrackById(source, songId);
         if (!track) return { name: "播放音乐", success: false, error: "没有找到指定歌曲" };
         const played = await bridge.playTrack(track);
+        if (!played.ok) return {name:"播放音乐",success:false,error:played.message};
         return musicToolSuccess("播放音乐", played, {
             continueConversation: false,
             persistToHistory: false,
@@ -235,7 +238,8 @@ async function executeMusicPlayTool(args: Record<string, unknown>): Promise<Tool
 
     if (!query) return { name: "播放音乐", success: false, error: "缺少 query 或 songId" };
     const played = await bridge.playByQuery(query);
-    return musicToolSuccess("播放音乐", played, {
+    if (!played.ok) return {name:"播放音乐",success:false,error:played.message};
+        return musicToolSuccess("播放音乐", played, {
         continueConversation: false,
         persistToHistory: false,
         userNotice: played.message,
@@ -272,6 +276,7 @@ async function executeMusicQueueTool(args: Record<string, unknown>): Promise<Too
 
     if (tracks.length === 0) return { name: "加入播放列表", success: false, error: "没有找到可加入播放列表的歌曲" };
     const queued = await bridge.addToQueue(tracks, { replace, playFirst });
+    if (!queued.ok) return {name:"加入播放列表",success:false,error:queued.message};
     return musicToolSuccess("加入播放列表", {
         ...queued,
         queue: queued.queue.slice(0, 30).map(formatMusicTrackForTool),
@@ -283,7 +288,7 @@ async function executeMusicQueueTool(args: Record<string, unknown>): Promise<Too
     });
 }
 
-function executeMusicSwitchTool(args: Record<string, unknown>): ToolResult {
+async function executeMusicSwitchTool(args: Record<string, unknown>): Promise<ToolResult> {
     const { result, bridge } = getMusicBridgeResult("切换音乐");
     if (result || !bridge) return result!;
     const action = cleanToolString(args.action ?? args.type, 20);
@@ -297,18 +302,18 @@ function executeMusicSwitchTool(args: Record<string, unknown>): ToolResult {
     };
     switch (normalizedAction) {
         case "next":
-            bridge.next();
+            if (!await bridge.switchTrack(1)) throw new Error("无法切到下一首，请检查队列和音源");
             break;
         case "prev":
         case "previous":
-            bridge.prev();
+            if (!await bridge.switchTrack(-1)) throw new Error("无法切到上一首，请检查队列和音源");
             break;
         case "pause":
             bridge.pause();
             break;
         case "resume":
         case "play":
-            bridge.resume();
+            if (!await bridge.resumeChecked()) throw new Error("播放未开始");
             break;
         case "stop":
             bridge.stop();
@@ -362,7 +367,7 @@ async function executeMusicControlTool(call: ToolCall, context?: ToolExecutionCo
             case "加入播放列表":
                 return await executeMusicQueueTool(call.args);
             case "切换音乐":
-                return executeMusicSwitchTool(call.args);
+                return await executeMusicSwitchTool(call.args);
         }
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -392,6 +397,20 @@ export const MUSIC_TOOLS: RegisteredToolEntry[] = MUSIC_REGISTERED_TOOLS_META.ma
         ownerFeature: "music",
         effect,
         handler: async (call, ctx) => {
+            if(effect==="write") {
+                const owner=loadListenTogetherSession();
+                const settings=loadChatSettings(ctx.characterId);
+                if(!ctx.characterId || !settings.allowCharChangeSong || (owner && owner.characterId!==ctx.characterId))
+                    return {name,success:false,error:"当前角色未获换歌权限"};
+                if(settings.charChangeSongScope==="playlist" && name!=="切换音乐"){
+                    const args=call.arguments || {};
+                    const query=String(args.query||args.keyword||args.title||"").trim().toLowerCase();
+                    const id=String(args.songId||args.id||"");
+                    const track=getMusicControlBridge()?.getState().queue.find(t=>id ? t.id===id || t.id==="netease_"+id : !!query && t.title.toLowerCase().includes(query));
+                    if(!track || name!=="播放音乐") return {name,success:false,error:"仅限当前播放列表内点歌"};
+                    call={...call,arguments:{songId:track.id.replace(/^netease_/,""),source:track.id.startsWith("netease_")?"netease":"local"}};
+                }
+            }
             const res = await executeMusicControlTool(
                 { name: call.name, args: call.arguments },
                 {

@@ -788,6 +788,8 @@ test("message-actions extracts AI [REACT] and [FAV] tags, deduplicates, and emit
 
 test("splitActionNarration parses [ACTION] and *action* strips when enabled and strips when disabled", async () => {
   const bridge = await loadTsModule("features/chat-settings/chat-settings-bridge.ts", {
+    "@/lib/settings-storage": {},
+    "@/lib/roster-relations-store": {},
     "@/lib/core/prompt-pipeline": { registerPromptContributor: () => {} },
     "@/lib/chat-storage": { pushChatMessage: () => null },
     "./store": { loadChatSettings: () => ({}), saveChatSettings: () => {} },

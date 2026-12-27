@@ -56,13 +56,13 @@ function runRequest<T>(req: IDBRequest<T>): Promise<T> {
 
 export async function saveMemoryEntry(entry: MemoryEntry): Promise<void> {
     const db = await openDb();
-    if (!db) return;
+    if (!db) throw new Error("本地记忆存储不可用");
     try {
         const tx = db.transaction(STORE_NAME, "readwrite");
         tx.objectStore(STORE_NAME).put(entry);
         await new Promise<void>((res, rej) => {
             tx.oncomplete = () => res();
-            tx.onerror = () => rej(tx.error);
+            tx.onabort = tx.onerror = () => rej(tx.error ?? new Error("本地记忆事务中断"));
         });
     } finally {
         db.close();
@@ -121,7 +121,7 @@ export function markMemorySurfaced(entryIds: string[], surfacedAt: string): void
 
 export async function loadMemoryEntries(characterId: string): Promise<MemoryEntry[]> {
     const db = await openDb();
-    if (!db) return [];
+    if (!db) throw new Error("无法读取本地记忆");
     try {
         let entries: MemoryEntry[];
         try {
@@ -152,7 +152,7 @@ export async function loadMemoryEntriesByType(
 export async function deleteMemoryEntries(ids: string[]): Promise<void> {
     if (ids.length === 0) return;
     const db = await openDb();
-    if (!db) return;
+    if (!db) throw new Error("本地记忆存储不可用");
     try {
         const tx = db.transaction(STORE_NAME, "readwrite");
         const store = tx.objectStore(STORE_NAME);
@@ -161,7 +161,7 @@ export async function deleteMemoryEntries(ids: string[]): Promise<void> {
         }
         await new Promise<void>((res, rej) => {
             tx.oncomplete = () => res();
-            tx.onerror = () => rej(tx.error);
+            tx.onabort = tx.onerror = () => rej(tx.error ?? new Error("本地记忆事务中断"));
         });
     } finally {
         db.close();
@@ -237,17 +237,3 @@ registerDynamicPrefix(LAST_SUMMARY_TS_PREFIX);
 registerDynamicPrefix(CORE_COUNTER_PREFIX);
 registerDynamicPrefix(LAST_CORE_SUMMARY_TS_PREFIX);
 registerDynamicPrefix(LAST_CONSOLIDATION_TS_PREFIX);
-
-export function getEventCounter(characterId: string): number {
-    if (typeof window === "undefined") return 0;
-    const val = kvGet(EVENT_COUNTER_PREFIX + characterId);
-    return val ? parseInt(val, 10) || 0 : 0;
-}
-
-export function incrementEventCounter(characterId: string): number {
-    const next = getEventCounter(characterId) + 1;
-    if (typeof window !== "undefined") {
-        kvSet(EVENT_COUNTER_PREFIX + characterId, String(next));
-    }
-    return next;
-}

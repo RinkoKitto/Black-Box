@@ -1,6 +1,7 @@
 export type CustomAppIconId = `custom_app:${string}`;
 
 export type IconId =
+  | `feature:${string}`
   | "chat"
   | "music"
   | "calendar"
@@ -37,6 +38,7 @@ export type IconMeta = {
   label: string;
   tone: string;
   placeholder: boolean;
+  iconPath?: string;
   path?: string;
 };
 
@@ -71,5 +73,5 @@ export const ICONS: Record<IconId, IconMeta> = {
   mcp_tools: { id: "mcp_tools", label: "MCP 工具", tone: "var(--c-icon-violet)", placeholder: false },
   cinema: { id: "cinema", label: "放映厅", tone: "var(--c-icon-rose)", placeholder: false },
   health_app: { id: "health_app", label: "健康", tone: "var(--c-icon-rose)", placeholder: false },
-  couple_space: { id: "couple_space", label: "情侣空间", tone: "var(--c-icon-rose)", placeholder: false },
+  couple_space: { id: "couple_space", label: "羁绊空间", tone: "var(--c-icon-rose)", placeholder: false },
 };

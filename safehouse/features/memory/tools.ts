@@ -257,7 +257,7 @@ export const MEMORY_TOOLS: RegisteredToolEntry[] = [
       }
       const limit = numberArg(args.limit, 1, 10, 5);
       const memConfig = loadMemoryConfig();
-      const results = await retrieveMemoriesForPrompt(ctx.characterId, query, memConfig).catch(
+      const results = await retrieveMemoriesForPrompt(ctx.characterId, query, memConfig, { surface: ctx.isGroup ? "group" : "private" }).catch(
         () => null,
       );
       const top = (results ?? []).slice(0, limit).map((entry) => ({

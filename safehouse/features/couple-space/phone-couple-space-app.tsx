@@ -19,13 +19,13 @@ import {
 import { loadCharacters } from "@/lib/character-storage";
 import type { Character } from "@/lib/character-types";
 import { getCharacterWorldGroupId, loadCharacterWorldGroups } from "@/lib/character-world-storage";
-import { resolveUserIdentity } from "@/lib/settings-storage";
+import { loadApiConfigs, resolveUserIdentity } from "@/lib/settings-storage";
 import { AppStyleDrawer, AppStyleInjector } from "@/components/ui/app-style-drawer";
 import {
   calcBondBreakdown,
   calcExactDays,
   COUPLE_SPACE_UPDATED_EVENT,
-  loadCoupleSpace,
+  loadCoupleSpace, BONDS, switchBond, lockReason,
   maybeAutoWriteDailyDiary,
   updateCoupleSpace,
 } from "./storage";
@@ -82,7 +82,7 @@ export function PhoneCoupleSpaceApp({ onClose }: { onClose: () => void }) {
     [characters, selectedCharId],
   );
 
-  // 开启「每天主动写日记」且已过设定时间时，打开情侣空间自动幂等补写当天角色日记
+  // 开启「每天主动写日记」且已过设定时间时，打开羁绊空间自动幂等补写当天角色日记
   useEffect(() => {
     if (!activeChar?.id) return;
     void maybeAutoWriteDailyDiary(activeChar.id);
@@ -109,7 +109,7 @@ export function PhoneCoupleSpaceApp({ onClose }: { onClose: () => void }) {
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = String(reader.result || "");
-      if (dataUrl) {
+      if (dataUrl && loadCoupleSpace(activeChar.id).kind===record?.kind) {
         updateCoupleSpace(activeChar.id, p => ({ ...p, coverImage: dataUrl }));
       }
     };
@@ -119,7 +119,7 @@ export function PhoneCoupleSpaceApp({ onClose }: { onClose: () => void }) {
   if (!activeChar || !record) {
     return (
       <div className="w-full h-full flex flex-col items-center justify-center bg-[#faf7f4] text-[#6d5955] gap-3 p-6 text-center">
-        <div>还没有创建角色，先去档案里新建一位伴侣吧</div>
+        <div>还没有创建角色，先去档案里新建一位角色吧</div>
         <button type="button" onClick={onClose} className="px-5 py-2 rounded-full bg-[#c48b92] text-white text-[13px]">
           返回桌面
         </button>
@@ -127,6 +127,18 @@ export function PhoneCoupleSpaceApp({ onClose }: { onClose: () => void }) {
     );
   }
 
+  const kind = record.kind || "恋爱";
+  const locked=lockReason(record);
+  function visit(next:CoupleView){
+    if(locked) setShowSettings(true);
+    else setView(next);
+  }
+  if (record.detached) return <div className="h-full flex flex-col items-center justify-center gap-5 bg-stone-50">
+    <p>{activeChar.name} · 已解除，记录保留在本机</p>
+    <button onClick={()=>{if(confirm("恢复这个空间和历史记录？")) switchBond(activeChar.id,kind)}}>恢复{kind}空间</button>
+    {characters.filter(c=>c.id!==activeChar.id).map(c=><button key={c.id} onClick={()=>setSelectedCharId(c.id)}>{c.name}</button>)}
+    <button onClick={onClose}>返回</button>
+  </div>;
   if (view === "timeline") return <TimelineSubpage char={activeChar} record={record} onBack={() => setView("home")} />;
   if (view === "anniversary") return <AnniversarySubpage char={activeChar} record={record} onBack={() => setView("home")} />;
   if (view === "achievements") return <AchievementsSubpage char={activeChar} record={record} onBack={() => setView("home")} />;
@@ -159,8 +171,8 @@ export function PhoneCoupleSpaceApp({ onClose }: { onClose: () => void }) {
           className="relative w-full min-h-[320px] flex flex-col justify-between overflow-hidden"
           style={{
             background: record.coverImage
-              ? `url("${record.coverImage}") center/cover no-repeat`
-              : "linear-gradient(160deg, #ffd6dc 0%, #fce8e4 48%, #f7efe8 100%)",
+              ? `url("${record.coverImage}") center ${record.coverY??50}%/${record.coverScale?record.coverScale+"%":"cover"} no-repeat`
+              : kind==="友情" ? "linear-gradient(160deg,#bcdbef,#faf7f4)" : kind==="亲情" ? "linear-gradient(160deg,#f6d49f,#faf7f4)" : "linear-gradient(160deg, #ffd6dc 0%, #fce8e4 48%, #f7efe8 100%)",
           }}
         >
           {/* 底部渐变遮罩确保天数清晰可读 */}
@@ -207,7 +219,7 @@ export function PhoneCoupleSpaceApp({ onClose }: { onClose: () => void }) {
               <button
                 type="button"
                 onClick={() => setShowSettings(true)}
-                aria-label="情侣空间设置"
+                aria-label="羁绊空间设置"
                 className="w-9 h-9 rounded-full bg-white/75 backdrop-blur-md border border-white/80 flex items-center justify-center text-[#5b4d48] shadow-xs cursor-pointer"
               >
                 <Settings className="w-4 h-4" />
@@ -217,7 +229,7 @@ export function PhoneCoupleSpaceApp({ onClose }: { onClose: () => void }) {
 
           {/* 封面底部：DAYS WITH YOU + 精准天数 + 专属羁绊进度条 */}
           <div className="relative z-10 px-5 pb-4 pt-16 text-center space-y-2">
-            <div className="text-[10.5px] tracking-[0.26em] text-[#8d7d77] uppercase">DAYS WITH YOU</div>
+            <div className="text-[10.5px] tracking-[0.26em] text-[#8d7d77] uppercase">{kind} · {record.position || "相伴时光"}</div>
             <div className="flex items-baseline justify-center gap-1">
               <span className="text-[48px] font-serif leading-none text-[#2c2523]">{days}</span>
               <span className="text-[13px] text-[#7d6f68]">天</span>
@@ -225,7 +237,7 @@ export function PhoneCoupleSpaceApp({ onClose }: { onClose: () => void }) {
 
             <button
               type="button"
-              onClick={() => setView("bond")}
+              onClick={() => visit("bond")}
               className="w-full pt-1 space-y-1.5 text-left cursor-pointer"
             >
               <div className="flex items-center justify-between text-[11.5px] text-[#6d5955]">
@@ -245,16 +257,16 @@ export function PhoneCoupleSpaceApp({ onClose }: { onClose: () => void }) {
         <div className="px-4 pt-2 space-y-4">
           {/* 牵绊日志 */}
           <div className="space-y-2">
-            <div className="text-[11.5px] font-medium text-[#9b8b84] px-1">牵绊日志</div>
+            <div className="text-[11.5px] font-medium text-[#9b8b84] px-1">{locked || "羁绊日志"}</div>
             <button
               type="button"
-              onClick={() => setView("timeline")}
+              onClick={() => visit("timeline")}
               className="w-full rounded-[22px] bg-[#f4eee7] border border-[#ebe2d8] px-5 py-4 flex items-center justify-between text-left cursor-pointer active:scale-[0.99] transition"
             >
               <div>
-                <div className="text-[16px] font-bold text-[#3f3430]">牵绊时光</div>
+                <div className="text-[16px] font-bold text-[#3f3430]">羁绊时光</div>
                 <div className="text-[12px] text-[#8d7d77] mt-0.5">
-                  TA 收藏的我们的心动消息 · {record.collectedMoments.length} 条
+                  共同珍藏的消息 · {record.collectedMoments.length} 条
                 </div>
               </div>
               <span className="w-8 h-8 rounded-full bg-white flex items-center justify-center text-[#8d7d77] shadow-xs">
@@ -270,7 +282,7 @@ export function PhoneCoupleSpaceApp({ onClose }: { onClose: () => void }) {
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => setView("anniversary")}
+                onClick={() => visit("anniversary")}
                 className="rounded-[24px] bg-[#f4efe9] border border-[#ece3da] p-4 flex flex-col justify-between min-h-[112px] text-left cursor-pointer active:scale-[0.98] transition"
               >
                 <Heart className="w-5 h-5 text-[#b97a82]" />
@@ -282,7 +294,7 @@ export function PhoneCoupleSpaceApp({ onClose }: { onClose: () => void }) {
 
               <button
                 type="button"
-                onClick={() => setView("diary")}
+                onClick={() => visit("diary")}
                 className="rounded-[24px] bg-[#f4efe9] border border-[#ece3da] p-4 flex flex-col justify-between min-h-[112px] text-left cursor-pointer active:scale-[0.98] transition"
               >
                 <BookOpen className="w-5 h-5 text-[#9c8279]" />
@@ -294,7 +306,7 @@ export function PhoneCoupleSpaceApp({ onClose }: { onClose: () => void }) {
 
               <button
                 type="button"
-                onClick={() => setView("wishes")}
+                onClick={() => visit("wishes")}
                 className="rounded-[22px] bg-white border border-[#efe7e0] p-4 flex items-center justify-between text-left cursor-pointer active:scale-[0.98] transition"
               >
                 <div>
@@ -306,7 +318,7 @@ export function PhoneCoupleSpaceApp({ onClose }: { onClose: () => void }) {
 
               <button
                 type="button"
-                onClick={() => setView("gifts")}
+                onClick={() => visit("gifts")}
                 className="rounded-[22px] bg-white border border-[#efe7e0] p-4 flex items-center justify-between text-left cursor-pointer active:scale-[0.98] transition"
               >
                 <div>
@@ -318,7 +330,7 @@ export function PhoneCoupleSpaceApp({ onClose }: { onClose: () => void }) {
 
               <button
                 type="button"
-                onClick={() => setView("mailbox")}
+                onClick={() => visit("mailbox")}
                 className="rounded-[22px] bg-[#f4efe9] border border-[#ece3da] p-4 flex items-center justify-between text-left cursor-pointer active:scale-[0.98] transition"
               >
                 <div>
@@ -330,7 +342,7 @@ export function PhoneCoupleSpaceApp({ onClose }: { onClose: () => void }) {
 
               <button
                 type="button"
-                onClick={() => setView("achievements")}
+                onClick={() => visit("achievements")}
                 className="rounded-[22px] bg-[#f4efe9] border border-[#ece3da] p-4 flex items-center justify-between text-left cursor-pointer active:scale-[0.98] transition"
               >
                 <div>
@@ -344,12 +356,12 @@ export function PhoneCoupleSpaceApp({ onClose }: { onClose: () => void }) {
         </div>
       </div>
 
-      {/* 选择伴侣弹窗 */}
+      {/* 选择角色弹窗 */}
       {showPicker && (
         <div className="fixed inset-0 z-50 bg-black/35 backdrop-blur-xs flex items-end justify-center" onClick={() => setShowPicker(false)}>
           <div className="w-full max-h-[75%] rounded-t-[26px] bg-white p-4 space-y-3 overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between">
-              <span className="text-[16px] font-bold text-[#1d1d1f]">选择伴侣</span>
+              <span className="text-[16px] font-bold text-[#1d1d1f]">选择角色</span>
               <button type="button" onClick={() => setShowPicker(false)} className="text-[13px] text-[#8e8e93] cursor-pointer">关闭</button>
             </div>
             {worldGroups.length > 0 && (
@@ -391,7 +403,7 @@ export function PhoneCoupleSpaceApp({ onClose }: { onClose: () => void }) {
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="text-[14.5px] font-semibold truncate">{c.name}</div>
-                      {selected && <div className="text-[11px] text-[#9b8b84]">当前伴侣</div>}
+                      {selected && <div className="text-[11px] text-[#9b8b84]">当前角色</div>}
                     </div>
                     {selected && <Check className="w-4 h-4 text-[#b97a82]" />}
                   </button>
@@ -402,17 +414,47 @@ export function PhoneCoupleSpaceApp({ onClose }: { onClose: () => void }) {
         </div>
       )}
 
-      {/* 情侣空间设置弹窗（含封面图 / 恋爱开始日 / 独立美化入口） */}
+      {/* 羁绊空间设置弹窗（含封面图 / 恋爱开始日 / 独立美化入口） */}
       {showSettings && (
         <div className="fixed inset-0 z-50 bg-black/35 backdrop-blur-xs flex items-center justify-center p-4" onClick={() => setShowSettings(false)}>
-          <div className="w-full max-w-[340px] rounded-3xl bg-[#faf7f4] p-4 space-y-3.5 shadow-2xl" onClick={e => e.stopPropagation()}>
+          <div className="w-full max-w-[340px] max-h-[85dvh] overflow-y-auto rounded-3xl bg-[#faf7f4] p-4 space-y-3.5 shadow-2xl" onClick={e => e.stopPropagation()}>
             <div className="flex justify-between items-center">
-              <span className="text-[15px] font-bold">情侣空间设置</span>
+              <span className="text-[15px] font-bold">羁绊空间设置</span>
               <button type="button" onClick={() => setShowSettings(false)}><X className="w-4 h-4 text-[#8d7d77]" /></button>
             </div>
 
+            <div className="grid grid-cols-3 gap-2">
+              {(Object.keys(BONDS) as (keyof typeof BONDS)[]).map(k=><button key={k} aria-pressed={kind===k}
+                className={"rounded-2xl py-2 "+(kind===k?"bg-stone-800 text-white":"bg-white")}
+                onClick={()=>{if(k!==kind && confirm("切换后使用独立的日记、任务与封面，原记录保留。")) switchBond(activeChar.id,k)}}>{k}</button>)}
+            </div>
+            <label className="block text-sm">关系定位
+              <input className="block w-full rounded-xl bg-white p-2 mt-1" maxLength={80} placeholder={BONDS[kind]} value={record.position||""}
+                onChange={e=>updateCoupleSpace(activeChar.id,p=>({...p,position:e.target.value}))}/>
+            </label>
+            <label className="flex justify-between text-sm">功能解锁
+              <select value={record.unlock||"direct"} onChange={e=>updateCoupleSpace(activeChar.id,p=>({...p,unlock:e.target.value as typeof record.unlock}))}>
+                <option value="direct">全部开启</option><option value="days">相伴满 7 天</option><option value="pledge">约定书</option>
+              </select>
+            </label>
+            {record.unlock==="pledge" && <button onClick={()=>{const pledge=prompt("写下共同约定",record.pledge||"");if(pledge!==null)updateCoupleSpace(activeChar.id,p=>({...p,pledge:pledge.trim().slice(0,300)}))}}>{record.pledge||"写下共同约定后解锁"}</button>}
+            {locked && <p className="text-xs text-stone-600">{locked}</p>}
+            <label className="flex justify-between text-sm">空间 API
+              <select className="max-w-[60%]" value={record.apiId||""} onChange={e=>updateCoupleSpace(activeChar.id,p=>({...p,apiId:e.target.value}))}>
+                <option value="">跟随聊天</option>{loadApiConfigs().map(c=><option value={c.id} key={c.id}>{c.name}</option>)}
+              </select>
+            </label>
+            {record.coverImage && <div className="space-y-2 text-sm">
+              <img src={record.coverImage} alt="封面预览" className="h-24 w-full rounded-xl object-cover" style={{objectPosition:"center "+(record.coverY??50)+"%"}}/>
+              <label>上下位置 <input type="range" value={record.coverY??50} onChange={e=>updateCoupleSpace(activeChar.id,p=>({...p,coverY:+e.target.value}))}/></label>
+              <label className="block">封面缩放 <input type="range" min="100" max="240" value={record.coverScale||100} onChange={e=>updateCoupleSpace(activeChar.id,p=>({...p,coverScale:+e.target.value}))}/></label>
+              <button onClick={()=>updateCoupleSpace(activeChar.id,p=>({...p,coverImage:undefined,coverScale:undefined,coverY:undefined}))}>移除封面</button>
+            </div>}
+            <button className="text-sm text-red-500" onClick={()=>{if(confirm("解除后暂停空间感知、写入和日记，保留记录供恢复？")){
+                switchBond(activeChar.id,kind,true); setShowSettings(false);
+            }}}>解除空间</button>
             <label className="block text-[12px] text-[#7d6f68]">
-              在一起的日期
+              相伴起始日
               <input
                 type="date"
                 value={record.startDate}
@@ -438,7 +480,7 @@ export function PhoneCoupleSpaceApp({ onClose }: { onClose: () => void }) {
               }}
               className="w-full rounded-xl bg-white border border-[#e6dcd4] px-3.5 py-2.5 flex items-center justify-between text-[13px] cursor-pointer"
             >
-              <span className="inline-flex items-center gap-2"><Palette className="w-4 h-4 text-[#c48b92]" /> 情侣空间页面美化（CSS）</span>
+              <span className="inline-flex items-center gap-2"><Palette className="w-4 h-4 text-[#c48b92]" /> 羁绊空间页面美化（CSS）</span>
               <ChevronRight className="w-4 h-4 text-[#b4a6a0]" />
             </button>
           </div>

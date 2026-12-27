@@ -104,7 +104,18 @@ export type MailboxLetter = {
   createdAt: number;
 };
 
+export type BondKind = "恋爱" | "友情" | "亲情";
 export type CoupleSpaceRecord = {
+  kind?: BondKind;
+  position?: string;
+  unlock?: "direct" | "days" | "pledge";
+  pledge?: string;
+  coverY?: number;
+  coverScale?: number;
+  periods?: [number,number][];
+  apiId?: string;
+  detached?: boolean;
+  since?: number;
   characterId: string;
   startDate: string; // YYYY-MM-DD
   coverImage?: string;

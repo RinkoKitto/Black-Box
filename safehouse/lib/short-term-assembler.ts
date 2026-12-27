@@ -104,7 +104,8 @@ export function loadNativeTimeline(
     const sessions = loadChatSessions();
     // Include direct chat session AND group sessions where this character participates
     const session = sessions.find(s => !s.isGroup && s.contactId === characterId);
-    const groupSessions = sessions.filter(s => s.isGroup && s.participantIds?.includes(characterId));
+    const groupSessions = sessions.filter(s => options?.appId !== "group_chat" && s.isGroup
+        && !s.isSpectator && s.groupLinks?.shareMemory && s.participantIds?.includes(characterId));
 
     const personalMemory = options?.forPersonalMemory === true;
     const partyNames = [charName.trim()].filter(Boolean);
@@ -481,6 +482,9 @@ export function prepareShortTermContext(
     });
 
     const memConfig = loadMemoryConfig();
+    if (appId === "group_chat" && !loadChatSessions().find(s => s.id === options?.excludeGroupSessionId)?.groupLinks?.shareMemory) {
+        timeline = timeline.filter(e => e.sourceApp !== "chat");
+    }
     timeline = filterTimelineByAllowedSources(timeline, memConfig.shortTermAllowedSources);
 
     // Activation context: full timeline for keyword matching (not truncated)
@@ -656,9 +660,7 @@ export function prepareGroupShortTermContext(
         });
         timeline = filterTimelineByAllowedSources(timeline, allowed);
         for (const entry of timeline) {
-            if (entry.sourceApp === "chat" && entry.sourceDetail === "group" && entry.groupSessionId === options?.excludeGroupSessionId) {
-                continue;
-            }
+            if (entry.sourceApp === "chat") continue;
             timelineByKey.set(buildNativeTimelineKey(entry), entry);
         }
     }

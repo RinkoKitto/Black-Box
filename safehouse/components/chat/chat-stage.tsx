@@ -1,6 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { openApp } from "@/lib/core/app-navigation";
+import { ThoughtCard } from "./thought-card";
 import { ChatSession, ChatMessage, deleteChatMessage, isSystemInstructionMessage } from "@/lib/chat-storage";
 import { MessageBubble, BilingualTextBlock, isStandaloneHtmlPreviewContent } from "./message-bubble";
 import { StateValuesPanel } from "./state-values-panel";
@@ -69,7 +71,7 @@ type StageProps = {
     display: Pick<ReturnType<typeof useChatDisplay>, "groupCharMap" | "renderDisplayText">;
     projection: ReturnType<typeof useChatProjection>;
     timeline: Pick<ReturnType<typeof useChatTimeline>,
-        "scrollRef" | "hasMore" | "hasNewer" | "newerSentinelRef" | "loadNewer" | "loadMoreSentinelRef" | "loadMore" | "highlightMessageId" | "removeMessages">;
+        "syncMessagesFromStorage" | "scrollRef" | "hasMore" | "hasNewer" | "newerSentinelRef" | "loadNewer" | "loadMoreSentinelRef" | "loadMore" | "highlightMessageId" | "removeMessages">;
     menu: ReturnType<typeof useChatMessageMenu>;
     activeMessageId: string | null;
     editingMessageId: string | null;
@@ -678,6 +680,7 @@ export function ChatStage({
                                             defaultTranslationExpanded={expandTranslation}
                                         />
                                     </div>}
+                                        {msg.meetingRecord && <button type="button" className="block mt-2 text-xs underline" onClick={e=>{e.stopPropagation();void openApp("feature:meet",{story:msg.meetingRecord})}}>查看线下全文 →</button>}
                                         {parsedAction.actionsAfter.map((act, idx) => (
                                             <div key={`aa_${idx}`} className="im-action-strip is-after">
                                                 {act}
@@ -774,26 +777,15 @@ export function ChatStage({
                         )}
                         {/* Inner monologue card (sticky note / journal style) */}
                         {hasFoldedPanel && expandedMonologueId === msg.id && renderMsg.innerMonologue && (
-                            <div className="chat-thought-card">
-                                {/* Decorative washi tape */}
-                                <div className="chat-thought-tape-left" />
-                                <div className="chat-thought-tape-right" />
-                                {/* Title */}
-                                <div className="chat-thought-title">
-                                    💭 内心独白
-                                </div>
-                                {/* State values panel */}
-                                {cardStateValues && cardStateValues.length > 0 && (
-                                    <StateValuesPanel stateValues={cardStateValues} />
-                                )}
+                            <ThoughtCard key={msg.id} message={renderMsg} sourceId={getStoredActionMessageId(msg)}
+                                name={session.isGroup ? (msg.senderName || "群成员") : (character?.name || "TA")}
+                                actor={session.isGroup ? msg.senderCharacterId : session.contactId}
+                                close={()=>setExpandedThinkingId(null)} sync={timeline.syncMessagesFromStorage} toast={showChatToast}>
+                                {cardStateValues && cardStateValues.length > 0 && <StateValuesPanel stateValues={cardStateValues} />}
                                 <div className="chat-thought-body">
                                     <BilingualTextBlock text={msg.displayProjected ? renderMsg.innerMonologue : renderDisplayText(renderMsg.innerMonologue, 6, false)} mode="markdown" defaultExpanded={expandTranslation} />
                                 </div>
-                                {/* Signature */}
-                                <div className="chat-thought-sig">
-                                    — {session.isGroup ? (msg.senderName || "群成员") : (character?.name || "TA")}
-                                </div>
-                            </div>
+                            </ThoughtCard>
                         )}
                         {!isMultiSelectMode && !isGenerating && rerollSlot && rerollSlot.versions.length > 1 && (() => {
                             const activeVer = rerollSlot.versions[rerollSlot.activeIndex] || [];

@@ -12,6 +12,8 @@ export type MusicControlSnapshot = {
 };
 
 export type MusicControlBridge = {
+    switchTrack: (direction: 1|-1) => Promise<boolean>;
+    resumeChecked: () => Promise<boolean>;
     getState: () => MusicControlSnapshot;
     playTrack: (track: MusicTrack) => Promise<{ ok: boolean; message: string; track?: MusicTrack }>;
     playByQuery: (query: string, artist?: string) => Promise<{ ok: boolean; message: string; track?: MusicTrack }>;

@@ -187,40 +187,35 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         }
     }, []);
 
-    const loadAndPlay = useCallback(async (track: MusicTrack) => {
+    const playbackSequence = useRef(0);
+    const playSource = useCallback(async (track: MusicTrack, url?: string) => {
+        const seq = ++playbackSequence.current;
         const audio = audioRef.current;
-        if (!audio) return;
-
-        cleanupBlobUrl();
-        audio.pause();
-
-        // Netease tracks: fetch play URL from API
-        if (track.id.startsWith("netease_")) {
-            const nid = parseInt(track.id.replace("netease_", ""), 10);
-            const playUrl = await getNeteasePlayUrl(nid);
-            if (!playUrl) return;
-            audio.src = playUrl;
-        } else {
-            // Local tracks: load blob from IndexedDB
-            const blob = await getAudioBlob(track.id);
-            if (!blob) return;
-            const url = URL.createObjectURL(blob);
-            blobUrlRef.current = url;
-            audio.src = url;
-            const playedAt = new Date().toISOString();
-            void markTrackPlayed(track.id, playedAt).catch(() => undefined);
-            track = { ...track, lastPlayedAt: playedAt };
-        }
-
-        setCurrentTrack(track);
-        setCurrentTime(0);
-
+        if (!audio) return false;
         try {
+            let blob: Blob | undefined;
+            if (!url && track.id.startsWith("netease_")) {
+                url = await getNeteasePlayUrl(Number(track.id.slice(8))) || undefined;
+            } else if (!url) {
+                blob = await getAudioBlob(track.id) || undefined;
+            }
+            if (seq !== playbackSequence.current || audio !== audioRef.current || (!url && !blob)) return false;
+            audio.pause();
+            cleanupBlobUrl();
+            if (blob) url = blobUrlRef.current = URL.createObjectURL(blob);
+            audio.src = url!;
+            setCurrentTrack(track);
+            setCurrentTime(0);
             await audio.play();
+            if (seq !== playbackSequence.current || audio.paused) return false;
+            if (blob) void markTrackPlayed(track.id,new Date().toISOString()).catch(()=>undefined);
+            return true;
         } catch {
-            // Autoplay blocked — user interaction needed
+            if (seq === playbackSequence.current) setIsPlaying(!audio.paused);
+            return false;
         }
     }, [cleanupBlobUrl]);
+    const loadAndPlay = useCallback((track:MusicTrack)=>playSource(track),[playSource]);
 
     const playTrack = useCallback((track: MusicTrack) => {
         setFloatDismissed(false);
@@ -229,18 +224,12 @@ export function MusicProvider({ children }: { children: ReactNode }) {
 
     /** Play from a direct URL (for online streaming) */
     const playUrl = useCallback((url: string, track: MusicTrack) => {
-        const audio = audioRef.current;
-        if (!audio) return;
         setFloatDismissed(false);
-        cleanupBlobUrl();
-        audio.pause();
-        audio.src = url;
-        setCurrentTrack(track);
-        setCurrentTime(0);
-        audio.play().catch(() => {});
-    }, [cleanupBlobUrl]);
+        return playSource(track,url);
+    }, [playSource]);
 
     const pause = useCallback(() => {
+        playbackSequence.current++;
         audioRef.current?.pause();
     }, []);
 
@@ -302,6 +291,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     }, []);
 
     const stop = useCallback(() => {
+        playbackSequence.current++;
         const audio = audioRef.current;
         if (audio) {
             audio.pause();
@@ -351,13 +341,13 @@ export function MusicProvider({ children }: { children: ReactNode }) {
                 coverUrl: detail?.coverUrl || track.coverUrl,
                 lyrics: lyrics || track.lyrics,
             };
-            playUrl(url, resolvedTrack);
-            return { ok: true, message: `正在播放「${resolvedTrack.title}」`, track: resolvedTrack };
+            if (!await playUrl(url, resolvedTrack)) return {ok:false,message:"播放未开始，请检查音源或手动允许播放"};
+        return { ok: true, message: `正在播放「${resolvedTrack.title}」`, track: resolvedTrack };
         }
 
-        playTrack(track);
+        if (!await loadAndPlay(track)) return {ok:false,message:"播放未开始，请检查音源或手动允许播放"};
         return { ok: true, message: `正在播放「${track.title}」`, track };
-    }, [playTrack, playUrl]);
+    }, [loadAndPlay, playUrl]);
 
     const playByQuery = useCallback(async (query: string, artist?: string): Promise<{ ok: boolean; message: string; track?: MusicTrack }> => {
         const found = await findPlayableMatch(query, artist);
@@ -384,8 +374,8 @@ export function MusicProvider({ children }: { children: ReactNode }) {
             };
             setFloatDismissed(false);
             setQueueRaw(prev => prev.some(item => item.id === track.id) ? prev : [track, ...prev]);
-            playUrl(onlineUrl, track);
-            return { ok: true, message: `正在播放「${track.title}」`, track };
+            if (!await playUrl(onlineUrl, track)) return {ok:false,message:"播放未开始，请检查音源或手动允许播放"};
+        return { ok: true, message: `正在播放「${track.title}」`, track };
         }
         return { ok: false, message: "没有找到可播放的音乐" };
     }, [playResolvedTrack, playUrl]);
@@ -409,7 +399,8 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         setQueueRaw(nextQueue);
 
         if (options?.playFirst) {
-            await playResolvedTrack(cleanTracks[0]);
+            const first=await playResolvedTrack(cleanTracks[0]);
+            if(!first.ok) return {ok:false,message:"已加入列表，但"+first.message,queue:nextQueue};
         }
 
         return {
@@ -430,6 +421,17 @@ export function MusicProvider({ children }: { children: ReactNode }) {
                 queue,
                 volume,
             }),
+            switchTrack: async direction => {
+                if (!currentTrack || queue.length<2) return false;
+                const index = queue.findIndex(t=>t.id===currentTrack.id);
+                const offset = playMode==="shuffle" ? 1+Math.floor(Math.random()*(queue.length-1)) : direction;
+                return loadAndPlay(queue[(Math.max(0,index)+offset+queue.length)%queue.length]);
+            },
+            resumeChecked: async () => {
+                const audio=audioRef.current;
+                if(!audio || !currentTrack) return false;
+                try { await audio.play(); return !audio.paused; } catch { return false; }
+            },
             playTrack: playResolvedTrack,
             playByQuery,
             addToQueue,

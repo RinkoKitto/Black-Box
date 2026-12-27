@@ -9,6 +9,7 @@ import {
     CHAT_APP_SETTINGS_UPDATED_EVENT,
     CHAT_REQUEST_REPLY_EVENT,
     loadChatAppSettings,
+    loadChatContacts,
     loadChatMessages,
     loadChatSessions,
     saveChatSessions,
@@ -52,7 +53,7 @@ import { getMusicControlBridge } from "@/lib/music-control-bridge";
 import { findPlayableMatch, getNeteaseLyrics, getNeteaseSongDetail } from "@/lib/music-service";
 import { approveMemoryWriteRequest } from "@/lib/tool-executor";
 import type { MemoryWriteRequest } from "@/lib/tool-executor";
-import { kvGet, kvSet, kvRemove } from "@/lib/kv-db";
+import { kvGet, kvRemove } from "@/lib/kv-db";
 import { hasActiveGenerationLock } from "@/lib/chat-generation-lock";
 import { GROUP_SELF_KEY } from "@/lib/group-admin";
 import { hasActiveRun } from "./chat-generation-run";
@@ -64,6 +65,7 @@ import { createChatDelivery } from "./chat-delivery";
 import { createChatGeneration } from "./chat-generation";
 import { ChatRoomHeader } from "./chat-room-header";
 import { ChatReasoningSheet } from "./chat-reasoning-sheet";
+import { AttachmentDialog } from "./attachment-dialog";
 import { useChatEditor } from "./use-chat-editor";
 import { useChatDisplay } from "./use-chat-display";
 import { useChatEvents } from "./use-chat-events";
@@ -276,7 +278,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     }, []);
     const display = useChatDisplay(session, character, userIdentity, regexRevision);
     const { groupCharacters, renderDisplayText, applyEditTextRegex, stripInvalidStickerParts } = display;
-    const projection = useChatProjection(displayMessages, renderDisplayText, character, userIdentity);
+    const noticeOwner = useMemo(() => session.isGroup ? "" :
+        loadChatContacts().find(contact => contact.id === session.contactId)?.characterId || session.contactId,
+        [session.isGroup, session.contactId]);
+    const projection = useChatProjection(displayMessages, renderDisplayText, character, userIdentity, noticeOwner);
     const closePanels = useCallback(() => {
         setShowEmojiPanel(false);
         setShowStickerPanel(false);
@@ -542,6 +547,14 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
 
     const handleMeetingInviteAction = async (invite: ChatMessage, action: "accept" | "decline") => {
+        if (action==="accept") {
+            try {
+                const {acceptInvite}=await import("@/features/stories/link");
+                await acceptInvite(invite);
+                syncMessagesFromStorage();
+            } catch(e){showChatToast(e instanceof Error?e.message:"打开见面失败")}
+            return;
+        }
         if (invite.mediaData?.meetingInviteStatus && invite.mediaData.meetingInviteStatus !== "pending") return;
         const resolvedAt = new Date().toISOString();
         if (action === "decline") {
@@ -553,18 +566,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             updateMessageMediaData(invite.id, nextMediaData);
             updateMedia(invite.id, nextMediaData);
             // 按普通用户消息落库并立即触发回复，让角色真实收到拒绝而不是只改卡片外观。
-            handleSendText("不同意", { autoReply: true });
+            if(invite.role==="assistant")handleSendText("不同意", { autoReply: true });
             return;
         }
 
-        const nextMediaData: ChatMessage["mediaData"] = {
-            ...invite.mediaData,
-            meetingInviteStatus: "accepted",
-            meetingInviteResolvedAt: resolvedAt,
-        };
-        updateMessageMediaData(invite.id, nextMediaData);
-        updateMedia(invite.id, nextMediaData);
-        showChatToast("已同意线下见面邀请");
     };
 
     // 好友申请：被拉黑角色发 [好友申请:留言] → 卡片。接受=解除拉黑（与设置面板
@@ -606,16 +611,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         }
         syncMessagesFromStorage();
         window.dispatchEvent(new CustomEvent(CHAT_REQUEST_REPLY_EVENT, { detail: { sessionId: session.id } }));
-    };
-
-    const toggleTheaterMode = () => {
-        closePanels();
-        setTheaterMode(prev => {
-            const next = !prev;
-            if (next) kvSet(CHAT_THEATER_MODE_PREFIX + session.id, "1");
-            else kvRemove(CHAT_THEATER_MODE_PREFIX + session.id);
-            return next;
-        });
     };
 
     const closeTheaterMode = () => {
@@ -692,8 +687,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     };
 
     const editor = useChatEditor({
-        session, character, groupCharacters, userIdentity, customStatusActive, setActiveMessageId,
-        showChatToast, stripInvalidStickerParts, applyEditTextRegex, timeline,
+        session, setActiveMessageId, applyEditTextRegex, timeline,
     });
 
     const menu = useChatMessageMenu({
@@ -796,7 +790,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     onClosePanels={closePanels}
                 onToggleStickerPanel={() => { setShowStickerPanel(!showStickerPanel); setShowEmojiPanel(false); setShowPlusMenu(false); }}
                 onTogglePlusMenu={() => { setShowPlusMenu(!showPlusMenu); setShowEmojiPanel(false); setShowStickerPanel(false); }}
-                onToggleTheaterMode={toggleTheaterMode}
                 onCloseTheaterMode={closeTheaterMode}
                 onOpenRichModal={(modal) => { setShowPlusMenu(false); setRichModal(modal); }}
                 onRerollLastReply={() => {
@@ -837,7 +830,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 wrapperRef.current.parentElement
             )}
 
-            {/* Rich Media Input Modals */}
+            {(richModal === "file" || richModal === "video" || richModal === "gift") && (
+                <AttachmentDialog key={session.id} kind={richModal} send={sendRichMessage} close={() => setRichModal(null)} />
+            )}
             {richModal === "voice_msg" && (
                 <VoiceRecordModal
                     characterId={session.contactId}

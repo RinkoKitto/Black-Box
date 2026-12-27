@@ -132,6 +132,7 @@ export function addFavoriteMessage(params: Omit<FavoriteMessageRecord, "id" | "c
 
 export function toggleUserFavorite(
     item: Omit<FavoriteMessageRecord, "id" | "createdAt" | "savedBy">,
+    kind: "message" | "thought" = "message",
 ): ChatMessage | null {
     if (isMessageFavorited(item.messageId)) {
         removeFavoriteByMessageId(item.messageId);
@@ -141,7 +142,8 @@ export function toggleUserFavorite(
     return pushChatMessage({
         sessionId: item.sessionId,
         role: "system",
-        content: item.senderRole === "user" ? "你收藏了自己的一条消息" : `你收藏了 ${item.characterName} 的一条消息`,
+        noticeKind: kind === "thought" ? "thought" : "favorite",
+        content: kind === "thought" ? `你收藏了 ${item.characterName} 的一条心声` : item.senderRole === "user" ? "你收藏了自己的一条消息" : `你收藏了 ${item.characterName} 的一条消息`,
     });
 }
 
@@ -242,6 +244,7 @@ export function extractAndApplyAiFavoriteTag(
                 const notice = pushChatMessage({
                     sessionId,
                     role: "system",
+                    noticeKind: "favorite",
                     content: `${characterName} 收藏了你的一条消息`,
                 });
                 emitAppEvent("message-actions-updated", { sessionId, systemMessage: notice });

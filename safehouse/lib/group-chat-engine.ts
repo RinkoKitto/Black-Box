@@ -1,3 +1,5 @@
+import { groupHint } from "@/features/group-chat/links";
+import { localPrompt } from "@/features/memory/local";
 import { chatLanguageSettings, getChatLanguagePrompt } from "./chat-language";
 import { forModel } from "@/lib/ai-history";
 // lib/group-chat-engine.ts
@@ -61,10 +63,9 @@ import {
     resolveStatusRegionComposition,
     resolveStatusRegionFullExample,
 } from "./chat-status-region";
-import { loadMemoryConfig, incrementEventCounter } from "./memory-storage";
+import { loadMemoryConfig } from "./memory-storage";
 import { retrieveCoreMemoriesForPrompt, retrieveMemoriesForPrompt } from "./memory-service";
 import { formatCoreMemories, formatLongTermMemories } from "./memory-injector";
-import { groupMessageInvolvesCharacter, textMentionsCharacter } from "./group-memory-scope";
 import { prepareShortTermContext, prepareGroupShortTermContext } from "./short-term-assembler";
 import { collapseRepeatedAssistantMessages } from "./prompt-dedupe";
 import { parseActionTags, dispatchActions } from "./action-parser";
@@ -266,53 +267,6 @@ export function buildEditableGroupRoundText(
         .join("\n\n");
 }
 
-function scheduleGroupMemorySummarization(
-    session: ChatSession,
-    chars: ReturnType<typeof loadCharacters>,
-    history: ChatMessage[],
-    replies: { characterId: string; responseText: string }[],
-): void {
-    const uniqueParticipantIds = [...new Set(session.participantIds ?? [])];
-    const soloCharacterGroup = uniqueParticipantIds.length <= 1;
-    const lastMessage = history[history.length - 1];
-    const userMessage = lastMessage?.role === "user" ? lastMessage : undefined;
-    const senderByMessageId = new Map<string, { characterId?: string; senderName?: string }>();
-    if (!soloCharacterGroup) {
-        for (const msg of history) {
-            senderByMessageId.set(msg.id, {
-                characterId: msg.senderCharacterId,
-                senderName: msg.senderName,
-            });
-        }
-    }
-
-    const castNames = chars.map(character => character.name.trim()).filter(Boolean);
-    for (const characterId of uniqueParticipantIds) {
-        const character = chars.find(c => c.id === characterId);
-        if (!character) continue;
-        const names = [character.name.trim()].filter(Boolean);
-        const otherNames = castNames.filter(name => !names.includes(name));
-        let events = 0;
-        if (userMessage && groupMessageInvolvesCharacter(userMessage, { characterId, names }, {
-            soloCharacterGroup,
-            senderByMessageId,
-            otherNames,
-        })) {
-            events += 1;
-        }
-        for (const reply of replies) {
-            if (reply.characterId === characterId) {
-                events += 1;
-                continue;
-            }
-            if (textMentionsCharacter(reply.responseText, names, otherNames)) events += 1;
-        }
-        if (events <= 0) continue;
-
-        for (let i = 0; i < events; i++) incrementEventCounter(characterId);
-    }
-}
-
 /**
  * Shared prompt builder for group chat — used by both generate and preview.
  */
@@ -404,14 +358,14 @@ async function buildGroupChatPromptMessages(
         // 成员与用户的私聊近况：从该成员自己的近期时间线里取 direct-chat 条目，
         // 单独成块注入成员卡——群聊合并时间线里所有成员的私聊是混在一起的，
         // 没有归属框架模型分不清"这句是谁和用户私聊说的"。
-        const privateChatDigest = memberRecentItems
+        const privateChatDigest = !session.groupLinks?.shareMemory ? "" : memberRecentItems
             .flatMap(item => item.kind === "event" && item.sourceTag === "recent_chat" ? [item.text] : [])
             .slice(-8)
             .join("\n");
         let coreMemories = "", longTermMemories = "";
         try {
             const [coreResults, results] = await Promise.all([
-                retrieveCoreMemoriesForPrompt(charId, memConfig),
+                session.groupLinks?.shareMemory ? retrieveCoreMemoriesForPrompt(charId, memConfig) : [],
                 // surface: "group" —— 群聊只注入"在这类场合可以提起"的条目：
                 // 私聊记忆不得自动出现在群聊可传播上下文里（scope 不含 group 的一律排除）。
                 retrieveMemoriesForPrompt(charId, wbActivationContext, memConfig, { surface: "group" }),
@@ -615,6 +569,13 @@ async function buildGroupChatPromptMessages(
         typeof m.content === "string" && m.content.includes("<available_actions"))) {
         llmMessages.unshift({ role: "system", content: groupToolsPrompt });
     }
+    if (!isOfflineMode) {
+        const sessions=loadChatSessions();
+        const hint=groupHint(session,sessions);
+        if (hint) llmMessages.unshift({role:"system",content:hint});
+        const notes = await localPrompt(session, sessions);
+        if (notes) llmMessages.unshift({ role: "system", content: notes });
+    }
     return { llmMessages, config, preset, regexes, nameToId, memberNames, enabledTools, userName, appTags: activeAppTags };
 }
 
@@ -749,7 +710,7 @@ async function runNativeGroupToolLoop(params: {
                     characterId: actor.characterId,
                     requestId: turnRequestId,
                     sourceEngine: "group_chat",
-                    memoryWriteScope: "main",
+                    memoryWriteScope: "readonly",
                     signal,
                 });
                 throwIfAborted(signal);
@@ -1017,9 +978,9 @@ export async function generateGroupChatCompletion(
                         appId: "group_chat",
                         sessionId: session.id,
                         characterId: actor.characterId,
-                        requestId: `group_text_${session.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                        requestId: turnRequestId,
                         sourceEngine: "group_chat",
-                        memoryWriteScope: "main",
+                        memoryWriteScope: "readonly",
                         signal: options?.signal,
                     });
                     throwIfAborted(options?.signal);
@@ -1096,9 +1057,7 @@ export async function generateGroupChatCompletion(
         }
     }
 
-    if (!options?.skipMemorySummarization) {
-        scheduleGroupMemorySummarization(session, chars, history, finalResults);
-    }
+
 
     return finalResults;
 }

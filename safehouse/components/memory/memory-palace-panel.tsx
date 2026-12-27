@@ -1,3 +1,4 @@
+import { LocalPanel } from "@/features/memory/LocalPanel";
 "use client";
 
 import { useMemo, useRef, useState, type ChangeEvent } from "react";
@@ -278,7 +279,7 @@ export function MemoryPalacePanel({
 
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 12, paddingBottom: 96 }}>
-            {/* 顶部概览与新增按钮 */}
+            <LocalPanel key={characterId} characterId={characterId}/>
             <div
                 style={{
                     display: "flex",

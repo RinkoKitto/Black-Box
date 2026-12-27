@@ -1,0 +1,157 @@
+.story-studio {
+  --ink: #674635;
+  --page: #faf6ed;
+  --accent: #985338;
+  --wash: #efe2ce;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--page);
+  color: var(--ink);
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  font-size: 14px;
+}
+.story-studio[data-kind="world"] {
+  --ink: #3e3754;
+  --page: #f6f5fb;
+  --accent: #695493;
+  --wash: #e6e0f2;
+}
+.story-studio :is(header, .story-send, .story-tools, .story-row) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.story-studio header {
+  padding: 11px 13px;
+  border-bottom: 1px solid #82786026;
+}
+.story-studio header b {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+}
+.story-studio button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: var(--accent);
+  padding: 6px;
+  min-height: 34px;
+}
+.story-studio button:disabled {
+  opacity: 0.4;
+}
+.story-studio .primary {
+  background: var(--accent);
+  color: white;
+  padding: 11px 18px;
+  border-radius: 30px;
+}
+.story-studio > section {
+  overflow-y: auto;
+  flex: 1;
+  padding: 20px;
+  overscroll-behavior: contain;
+}
+.story-studio .story-lead {
+  background: linear-gradient(135deg, var(--wash), #ffffff80);
+  border-radius: 24px;
+  padding: 25px;
+  margin-bottom: 16px;
+}
+.story-studio h2 {
+  font: 600 27px serif;
+  margin: 12px 0 6px;
+}
+.story-studio p {
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.story-studio .story-row {
+  width: 100%;
+  text-align: left;
+  justify-content: space-between;
+  border-bottom: 1px solid #88797a30;
+  padding: 15px 6px;
+}
+.story-studio .story-row div {
+  max-width: 78%;
+  overflow-wrap: anywhere;
+}
+.story-studio .story-row p,
+.story-studio fieldset p,
+.story-caption {
+  font-size: 12px;
+  opacity: 0.75;
+}
+.story-studio .story-lead p,
+.story-studio fieldset p {
+  margin-bottom: 20px;
+}
+.story-studio label {
+  display: block;
+  margin-bottom: 16px;
+  font-weight: 600;
+}
+.story-studio :is(textarea, input, select) {
+  display: block;
+  width: 100%;
+  padding: 11px 13px;
+  background: #ffffffae;
+  color: var(--ink);
+  font-weight: 400;
+  border-radius: 14px;
+  line-height: 1.55;
+  margin-top: 5px;
+}
+.story-studio blockquote {
+  border-left: 2px solid var(--accent);
+  padding: 0 12px;
+  margin: 12px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.story-body article {
+  margin: 20px 0;
+}
+.story-body article b {
+  font-size: 12px;
+  color: var(--accent);
+}
+.story-body article p {
+  font:
+    16px/1.95 Georgia,
+    "Songti SC",
+    serif;
+  margin: 6px 0;
+}
+.story-studio .story-tools {
+  flex-wrap: wrap;
+  font-size: 12px;
+  gap: 5px;
+}
+.story-body .story-tools {
+  justify-content: flex-end;
+  opacity: 0.8;
+}
+.story-studio footer {
+  padding: 6px 14px 12px;
+  background: var(--wash);
+}
+.story-studio footer input {
+  font-size: 12px;
+  background: transparent;
+  padding: 3px 8px;
+}
+.story-studio [role="alert"] {
+  padding: 10px 16px;
+  max-height: 15vh;
+  overflow: auto;
+  background: var(--wash);
+  overflow-wrap: anywhere;
+}

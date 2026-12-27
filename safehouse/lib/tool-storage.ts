@@ -1,3 +1,4 @@
+import { listRegisteredTools } from "./core/tool-registry";
 import type {
     CompositeToolConfig,
     CompositeToolPackageConfig,
@@ -419,6 +420,13 @@ export function getEnabledTools(appId?: string): EnabledTool[] {
         });
     }
 
+    if (appId==="chat" || appId==="group_chat") {
+        for(const entry of listRegisteredTools()) {
+            if(!entry.chatScopes?.includes(appId) || !entry.parameters || tools.some(t=>t.name===entry.name)) continue;
+            tools.push({name:entry.name,description:entry.description || entry.name,
+                parameterSchema:JSON.stringify(entry.parameters),source:"internal",sourceId:"registry/"+entry.ownerFeature+"/"+entry.name});
+        }
+    }
     return tools;
 }
 

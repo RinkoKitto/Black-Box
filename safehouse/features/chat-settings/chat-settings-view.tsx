@@ -1,3 +1,4 @@
+import { GroupControls } from "@/features/group-chat/controls";
 "use client";
 
 // features/chat-settings/chat-settings-view.tsx — 唯一聊天设定页（私聊双视图分类/原生 + 群聊精简设置，彻底替代旧 chat-settings-panel.tsx）
@@ -37,6 +38,7 @@ import {
     saveChatSettings,
     saveChatSettingsUiState,
 } from "./store";
+import { noticeLabels } from "@/features/message-actions/notices";
 import type { ChatSettingsSectionId, ChatSettingsUiState, SafehouseChatSettingsData } from "./types";
 import { CategoryListRow, SettingCard, SettingSwitchRow } from "./shared-ui";
 import {
@@ -82,6 +84,7 @@ type SectionMeta = {
 };
 
 const SECTION_METAS: Record<ChatSettingsSectionId, SectionMeta> = {
+    notices: { id: "notices", title: "系统提示", keywords: Object.values(noticeLabels).join(" ") },
     advanced: { id: "advanced", title: "进阶控制", keywords: "静音 重Roll token 思维链 预设 api 模型 温度 生图 流式" },
     mood: {
         id: "mood",
@@ -100,7 +103,7 @@ const SECTION_METAS: Record<ChatSettingsSectionId, SectionMeta> = {
     call: { id: "call", title: "电话设置", keywords: "电话 语音通话 视频通话 沉默 挂断" },
     vision: { id: "vision", title: "视觉能力 (Vision)", keywords: "图片 质量 识图 头像" },
     scenario: { id: "scenario", title: "场景与玩法 (Scenario)", keywords: "文件 动作 npc 线下 延迟 回复 名片 潜台词 特效 拍一拍" },
-    autonomy: { id: "autonomy", title: "角色自主行为", keywords: "日程 emoji 分享歌 键盘 反复删除 社交模拟" },
+    autonomy: { id: "autonomy", title: "角色自主行为", keywords: "日程 emoji 分享歌 社交模拟" },
     streak: {
         id: "streak",
         title: "互动标识（续火花）",
@@ -223,19 +226,25 @@ export function SafehouseChatSettings({
     const [confirmBlacklist, setConfirmBlacklist] = useState(false);
 
     const importInputRef = useRef<HTMLInputElement>(null);
-    const committedAliasRef = useRef<string>((session.alias || data.charNickname || "").trim());
-
-    const commitAliasChangeNotice = () => {
-        const next = data.charNickname.trim();
-        if (next === committedAliasRef.current) return;
-        committedAliasRef.current = next;
-        if (!next || session.isGroup) return;
+    const committed = useRef({
+        charNickname: data.charNickname, userNickname: data.userNickname,
+        userPerceivedRelation: data.userPerceivedRelation, charPerceivedRelation: data.charPerceivedRelation,
+    });
+    const commitChange = (key: keyof typeof committed.current) => {
+        const value = data[key].trim();
+        if (session.isGroup || committed.current[key].trim() === value) return;
+        committed.current[key] = value;
+        const labels = {
+            charNickname: `你把 ${charDisplayName} 的备注`,
+            userNickname: `${charDisplayName} 把你的备注`,
+            userPerceivedRelation: `你把与 ${charDisplayName} 的关系`,
+            charPerceivedRelation: `${charDisplayName} 把与你的关系`,
+        };
         pushChatMessage({
-            sessionId: session.id,
-            role: "system",
-            content: `你把 ${charDisplayName} 的备注改成了「${next}」`,
+            sessionId: session.id, role: "system",
+            noticeKind: key.endsWith("Nickname") ? "nickname" : "relation",
+            content: labels[key] + (value ? `改成了「${value}」` : "清空了"),
         });
-        showNotice(`已修改备注为「${next}」`);
     };
 
     const showNotice = (msg: string) => {
@@ -431,6 +440,13 @@ export function SafehouseChatSettings({
             onChangeBackgroundImage: updateBackground,
         };
         switch (id) {
+            case "notices": return <>
+                <p className="px-4 py-3 text-xs text-slate-500">只影响与这位角色的聊天。关闭后仍保留记录，错误和操作确认始终显示。</p>
+                {(Object.keys(noticeLabels) as (keyof typeof noticeLabels)[]).map(key => (
+                    <SettingSwitchRow key={key} label={noticeLabels[key]} checked={data.notices?.[key] !== false}
+                        onChange={value => updateData({ notices: { ...data.notices, [key]: value } })} />
+                ))}
+            </>;
             case "advanced": return <AdvancedSection {...coreProps} />;
             case "mood": return <MoodSection {...coreProps} />;
             case "output": return <OutputSection {...coreProps} />;
@@ -502,6 +518,7 @@ export function SafehouseChatSettings({
                 {session.isGroup ? (
                     /* 群聊精简设定 */
                     <SettingCard title="群聊信息">
+            <GroupControls sessionId={session.id}/>
                         <div className="flex items-center justify-between gap-3 px-4 py-3">
                             <span className="text-[13.5px] text-slate-700 shrink-0">群聊名称</span>
                             <input
@@ -643,7 +660,7 @@ export function SafehouseChatSettings({
                                             type="text"
                                             value={data.charNickname}
                                             onChange={(e) => updateData({ charNickname: e.target.value })}
-                                            onBlur={commitAliasChangeNotice}
+                                            onBlur={() => commitChange("charNickname")}
                                             onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
                                             placeholder={charDisplayName}
                                             className="text-right text-[13.5px] text-slate-800 bg-transparent outline-none flex-1"
@@ -654,16 +671,16 @@ export function SafehouseChatSettings({
                                             <div className="text-[13.5px] text-slate-700">我的昵称</div>
                                             <div className="text-[11px] text-slate-400">TA 对你的称呼，聊天中可由 TA 随时更换</div>
                                         </div>
-                                        <input type="text" value={data.userNickname} onChange={(e) => updateData({ userNickname: e.target.value })} placeholder={userIdentity?.name || "你的名字"} className="text-right text-[13.5px] text-slate-800 bg-transparent outline-none flex-1" />
+                                        <input type="text" value={data.userNickname} onBlur={() => commitChange("userNickname")} onChange={(e) => updateData({ userNickname: e.target.value })} placeholder={userIdentity?.name || "你的名字"} className="text-right text-[13.5px] text-slate-800 bg-transparent outline-none flex-1" />
                                     </div>
                                     <SettingSwitchRow label="允许 TA 在聊天中自主换称呼" checked={data.allowCharEditUserNickname} onChange={(v) => updateData({ allowCharEditUserNickname: v })} />
                                     <div className="flex items-center justify-between gap-3 px-4 py-2.5">
                                         <span className="text-[13.5px] text-slate-700 shrink-0">你认为的关系</span>
-                                        <input type="text" value={data.userPerceivedRelation} onChange={(e) => updateData({ userPerceivedRelation: e.target.value })} placeholder="例如：恋人 / 搭档" className="text-right text-[13.5px] text-slate-800 bg-transparent outline-none flex-1" />
+                                        <input type="text" value={data.userPerceivedRelation} onBlur={() => commitChange("userPerceivedRelation")} onChange={(e) => updateData({ userPerceivedRelation: e.target.value })} placeholder="例如：恋人 / 搭档" className="text-right text-[13.5px] text-slate-800 bg-transparent outline-none flex-1" />
                                     </div>
                                     <div className="flex items-center justify-between gap-3 px-4 py-2.5">
                                         <span className="text-[13.5px] text-slate-700 shrink-0">角色认为的关系</span>
-                                        <input type="text" value={data.charPerceivedRelation} onChange={(e) => updateData({ charPerceivedRelation: e.target.value })} placeholder="例如：恋人 / 搭档" className="text-right text-[13.5px] text-slate-800 bg-transparent outline-none flex-1" />
+                                        <input type="text" value={data.charPerceivedRelation} onBlur={() => commitChange("charPerceivedRelation")} onChange={(e) => updateData({ charPerceivedRelation: e.target.value })} placeholder="例如：恋人 / 搭档" className="text-right text-[13.5px] text-slate-800 bg-transparent outline-none flex-1" />
                                     </div>
                                     <SettingSwitchRow label="允许角色自主更改关系" checked={data.allowCharEditRelation} onChange={(v) => updateData({ allowCharEditRelation: v })} />
                                 </SettingCard>

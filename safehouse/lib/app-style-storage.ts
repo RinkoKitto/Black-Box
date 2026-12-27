@@ -152,10 +152,10 @@ export const APP_STYLE_META: Record<
     ],
   },
   couple_space: {
-    title: "情侣空间美化",
+    title: "羁绊空间美化",
     scope: '[data-app-style="couple_space"]',
     selectors: [
-      { code: '[data-app-style="couple_space"]', desc: "情侣空间整体容器" },
+      { code: '[data-app-style="couple_space"]', desc: "羁绊空间整体容器" },
       { code: "button", desc: "入口卡片与交互按钮" },
     ],
   },

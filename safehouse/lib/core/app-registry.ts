@@ -3,7 +3,7 @@
 // a feature requires only its own folder + 1 registration call instead of editing desktop-shell.tsx.
 
 import type { ComponentType } from "react";
-import type { IconId } from "@/lib/desktop-config";
+import { ICONS, PAGE_2_DEFAULT, type IconId } from "@/lib/desktop-config";
 import type { AppNavigationParams } from "./app-navigation";
 import {
   registerAppChatContext,
@@ -30,6 +30,7 @@ export interface SafehouseAppManifest {
   label: string;
   /** Optional CSS tone color */
   tone?: string;
+  iconPath?: string;
   /** Lazy or eager React component rendered inside DesktopShell's AppChunkBoundary */
   Component: ComponentType<SafehouseAppHostProps>;
   /** Optional async storage hydration executed during desktop startup */
@@ -47,10 +48,20 @@ const registry = new Map<string, SafehouseAppManifest>();
 
 export function registerApp(manifest: SafehouseAppManifest): void {
   registry.set(manifest.id, manifest);
+  if(manifest.id.startsWith("feature:")){
+    const {id,label,tone,iconPath}=manifest;
+    ICONS[id]={id,label,tone:tone||"var(--c-icon-teal)",placeholder:false,iconPath};
+    if(!PAGE_2_DEFAULT.includes(id)) PAGE_2_DEFAULT.push(id);
+  }
 }
 
 export function unregisterApp(id: string): void {
   registry.delete(id);
+  if(id.startsWith("feature:")){
+    delete ICONS[id as IconId];
+    const index=PAGE_2_DEFAULT.indexOf(id as IconId);
+    if(index>=0) PAGE_2_DEFAULT.splice(index,1);
+  }
 }
 
 /**
@@ -76,6 +87,7 @@ export function defineApp(definition: SafehouseAppDefinition): {
         id: definition.id,
         label: definition.label,
         tone: definition.tone,
+        iconPath: definition.iconPath,
         Component: definition.Component,
         hydrate: definition.hydrate,
       });
@@ -106,7 +118,7 @@ export function defineApp(definition: SafehouseAppDefinition): {
 
 /** Remove an App's UI manifest, read-only Chat Context, and registered AI tools in one step. */
 export function unregisterFullApp(id: string): void {
-  registry.delete(id);
+  unregisterApp(id);
   unregisterAppChatContext(id);
   unregisterFeatureTools(id);
 }

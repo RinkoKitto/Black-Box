@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { ChatMessage, isReadingDiscussMessage } from "@/lib/chat-storage";
 import { parseAIResponse } from "@/lib/rich-message-parser";
 import { normalizeTextBubbleContent } from "./message-bubble";
@@ -11,6 +11,9 @@ import type { UserIdentity } from "@/components/settings/user-identity";
 import { buildGroupAdminNoticeText } from "@/lib/group-admin";
 import { isTransientMessage } from "./chat-message-window";
 
+import { loadChatSettings } from "@/features/chat-settings/store";
+import { onAppEvent } from "@/lib/core/event-bus";
+import { noticeKind, type NoticePreferences } from "@/features/message-actions/notices";
 import { CALL_NOTICE, isSystemAction } from "@/features/chat-history/model";
 
 function messageText(content: unknown): string {
@@ -98,6 +101,7 @@ export function useChatProjection(
     renderDisplayText: DisplayText,
     character: Character | null,
     userIdentity: UserIdentity | null,
+    noticeOwner: string,
 ) {
     const getMessageDisplayContent = useCallback((message: RenderChatMessage): string => {
         const content = messageText(message.content);
@@ -156,15 +160,29 @@ export function useChatProjection(
     }, [character?.name, userIdentity?.name]);
     // ── Voice call message grouping ──────────────────
     // Deduplicate messages (staggered timeouts + concurrent reloads can cause duplicates)
+    const [prefs, setPrefs] = useState<NoticePreferences>(() => loadChatSettings(noticeOwner).notices ?? {});
+    useEffect(() => {
+        if (!noticeOwner) {
+            setPrefs({});
+            return;
+        }
+        const refresh = () => setPrefs(loadChatSettings(noticeOwner).notices ?? {});
+        refresh();
+        return onAppEvent("chat-settings-updated", ({ characterId }) => {
+            if (characterId === noticeOwner) refresh();
+        });
+    }, [noticeOwner]);
     const dedupedMessages = useMemo(() => {
         const seen = new Set<string>();
         return displayMessages.filter(m => {
+            const kind=noticeKind(m);
+            if(kind && prefs[kind]===false)return false;
             if (isReadingDiscussMessage(m)) return false;
             if (seen.has(m.id)) return false;
             seen.add(m.id);
             return true;
         });
-    }, [displayMessages]);
+    }, [displayMessages, prefs]);
 
     // 批次解析缓存见下方 projectedMessages；正则/解析参数变化时整体失效。
     const batchProjectionCacheRef = useRef<Map<string, { parsed: ReturnType<typeof parseAIResponse>; parts: ReturnType<typeof normalizeDisplayParts> } | null>>(new Map());

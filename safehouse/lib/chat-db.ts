@@ -18,6 +18,8 @@ export type CloudDeliveredRecord = {
 };
 
 class ChatDatabase extends Dexie {
+    localNotes!: Dexie.Table<import("@/features/memory/local").LocalNote, string>;
+    noteQueue!: Dexie.Table<{ id: string; sessionId: string; at: string }, string>;
     messages!: Dexie.Table<ChatMessage, string>;
     sessions!: Dexie.Table<ChatSession, string>;
     contacts!: Dexie.Table<ChatContact, string>;
@@ -49,6 +51,10 @@ class ChatDatabase extends Dexie {
             historyDays: "[sessionId+day]",
             historyState: "id",
             historyDirty: "id",
+        });
+        this.version(4).stores({
+            localNotes: "id, sessionId, [sessionId+at]",
+            noteQueue: "id, sessionId, [sessionId+at]",
         });
     }
 }
@@ -90,10 +96,25 @@ function scheduleHistoryUpdate() {
     }, 200);
 }
 
-const messageStores = [chatDb.messages, chatDb.historyDirty, chatDb.historyState];
+async function queueNotes(rows: ChatMessage[]) {
+    const items = rows.filter(row => (row.role === "assistant" || row.role === "user") && typeof row.content==="string" && row.content.trim());
+    if (!items.length) return;
+    const old = await chatDb.messages.bulkGet(items.map(row => row.id));
+    const fresh = items.filter((_, i) => !old[i]);
+    if (!fresh.length) return;
+    await chatDb.noteQueue.bulkPut(fresh.map(({ id, sessionId, createdAt }) => ({ id, sessionId, at: createdAt })));
+    Dexie.currentTransaction?.on("complete", () => {
+        void import("@/features/memory/local").then(({ scheduleNotes }) => {
+            for (const id of new Set(fresh.map(row => row.sessionId))) scheduleNotes(id);
+        }).catch(error => console.warn("[LocalMemory] 初始化失败", error));
+    });
+}
+
+const messageStores = [chatDb.messages, chatDb.noteQueue, chatDb.historyDirty, chatDb.historyState];
 
 function writeMessages(rows: ChatMessage[]) {
     return chatDb.transaction("rw", messageStores, async () => {
+        await queueNotes(rows);
         await chatDb.messages.bulkPut(rows);
         await markHistory(rows.map(row => row.id));
     });
@@ -309,6 +330,7 @@ export async function dbPutCloudMessageAtomic(
                 order: Math.max(dbMaxOrder + 1, requestedOrder),
             };
 
+            await queueNotes([committedMsg]);
             await chatDb.messages.put(committedMsg);
             await markHistory([committedMsg.id]);
             await chatDb.cloudDelivered.put({
@@ -368,6 +390,7 @@ async function dbClearSessionHistory(sessionId: string) {
 export function dbDeleteMessagesBySession(sessionId: string): void {
     trackWrite(chatDb.transaction("rw", [...messageStores, chatDb.history, chatDb.historyDays, chatDb.historyBlocks], async () => {
         await chatDb.messages.where("sessionId").equals(sessionId).delete();
+        await chatDb.noteQueue.where("sessionId").equals(sessionId).delete();
         await dbClearSessionHistory(sessionId);
         await markHistory([]);
     }))
@@ -376,6 +399,7 @@ export function dbDeleteMessagesBySession(sessionId: string): void {
 
 export function dbDeleteMessagesByIds(ids: string[]): void {
     trackWrite(chatDb.transaction("rw", messageStores, async () => {
+        await chatDb.noteQueue.bulkDelete(ids);
         await chatDb.messages.bulkDelete(ids);
         await markHistory(ids);
     })).catch(err => console.warn("[ChatDB] bulkDelete messages failed:", err));

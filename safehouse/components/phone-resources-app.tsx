@@ -32,7 +32,7 @@ export function PhoneResourcesApp({
       setEntries([]);
       return;
     }
-    const list = await loadMemoryEntries(selectedCharId);
+    const list = await loadMemoryEntries(selectedCharId).catch(error=>{console.warn("[Memory] 读取失败",error);onNotice?.("记忆宫殿读取失败，请检查设备存储");return []});
     setEntries(list);
   }, [selectedCharId]);
 

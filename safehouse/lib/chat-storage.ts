@@ -102,6 +102,7 @@ export type ChatSession = {
     allowAdminActionsOnUser?: boolean; // characters may kick/mute the user (default off)
     isSpectator?: boolean; // 围观群：用户不在群内，只能生成/线下
     /** 群成员自动闲聊：开启后按随机间隔让群成员主动发言。nextFireAt 为内部调度戳。 */
+    groupLinks?: { toPrivate?: boolean; toGroup?: boolean; shareMemory?: boolean };
     groupAutoChat?: {
         enabled?: boolean;
         minMinutes?: number;
@@ -122,6 +123,7 @@ export type ChatMessage = {
     id: string;
     sessionId: string;
     role: ChatMessageRole;
+    noticeKind?: "favorite" | "thought" | "nickname" | "relation" | "avatar";
     content: string;
     status: ChatMessageStatus;
     createdAt: string; // ISO date
@@ -155,6 +157,7 @@ export type ChatMessage = {
         | "group_admin_notice"
         | "media_file"
         | `plugin:${string}`; // 聊天插件自定义消息类型（由注册该 kind 的插件渲染气泡）
+    meetingRecord?: string;
     origin?: "chat" | "reading_discuss" | "custom_app" | "custom_app_background" | "story_floating_phone";
     mediaUrl?: string;
     mediaData?: {
@@ -545,6 +548,7 @@ function resolvePendingAvatarRecommendation(message: ChatMessage): void {
 
 // ── Media Preview Map ─────────────────────────
 const MEDIA_PREVIEW_MAP: Record<string, string> = {
+    meeting_invite: "[见面邀请函]",
     image: "[图片]", audio: "[语音]", video: "[视频]",
     red_packet: "[红包]", transfer: "[转账]", location: "[位置]",
     poke: "[拍了拍你]", sticker: "[表情]", quote: "[引用]", dice: "[掷骰子]",
@@ -1607,11 +1611,16 @@ export async function persistCloudChatMessage(input: {
     content: string;
     createdAt?: string;
     cloudMessageId: string;
+    meetingRecord?: string;
+    senderCharacterId?: string;
+    senderName?: string;
 }): Promise<{ inserted: boolean; message?: ChatMessage }> {
     return enqueueSessionCloudWrite(input.sessionId, async () => {
         const deterministicId = `cloud_${input.cloudMessageId}`;
         let newMsg: ChatMessage = {
             id: deterministicId,
+            meetingRecord:input.meetingRecord,
+            senderCharacterId: input.senderCharacterId, senderName: input.senderName,
             sessionId: input.sessionId,
             role: "assistant",
             content: input.content,
@@ -2087,23 +2096,32 @@ export function deleteChatMessagesByIds(sessionId: string, messageIds: string[])
     return deletedIds.length;
 }
 
-export function editChatMessage(messageId: string, newContent: string) {
-    const msgIdx = _messagesCache.findIndex(m => m.id === messageId);
-    if (msgIdx !== -1) {
-        _messagesCache[msgIdx] = { ..._messagesCache[msgIdx], content: newContent };
-    touchMessages();
-        dbPutMessage(_messagesCache[msgIdx]);
-
-        const sessionId = _messagesCache[msgIdx].sessionId;
-        const lastMsg = getLastVisibleSessionMessage(sessionId);
-
-        const sessions = loadChatSessions();
-        const sessIdx = sessions.findIndex(s => s.id === sessionId);
-        if (sessIdx !== -1 && lastMsg && sessions[sessIdx].lastMessageId === lastMsg.id) {
-            sessions[sessIdx].lastMessagePreview = getChatMessagePreview(lastMsg);
-            saveChatSessions(sessions);
-        }
+// Edited bubbles become authoritative. Retire the shared parser input so it cannot
+// recreate edited text or a deleted monologue on the next projection.
+export function editBubble(id:string,patch:Partial<Pick<ChatMessage,"innerMonologue"|"content"|"mediaData">>) {
+    const original=_messagesCache.find(row=>row.id===id);
+    if(!original || original.isRetracted) return false;
+    const changed:ChatMessage[]=[];
+    for(let i=0;i<_messagesCache.length;i++){
+        const row=_messagesCache[i];
+        if(row.sessionId!==original.sessionId)continue;
+        const sameBatch=original.responseBatchId && row.responseBatchId===original.responseBatchId;
+        const sameRound=original.responseRoundId && row.responseRoundId===original.responseRoundId;
+        if(row!==original && !(sameBatch && row.rawResponseText) && !(sameRound && row.editableResponseText))continue;
+        const next={...row,...(row===original?patch:{}),editableResponseText:undefined};
+        if(row===original || sameBatch)next.rawResponseText=undefined;
+        _messagesCache[i]=next;
+        changed.push(next);
     }
+    touchMessages();
+    dbPutMessages(changed);
+    const sessions=loadChatSessions();
+    const session=sessions.find(item=>item.id===original.sessionId);
+    if(session?.lastMessageId===id){
+        session.lastMessagePreview=getChatMessagePreview(changed.find(row=>row.id===id)!);
+        saveChatSessions(sessions);
+    }
+    return true;
 }
 
 export function retractChatMessage(messageId: string) {

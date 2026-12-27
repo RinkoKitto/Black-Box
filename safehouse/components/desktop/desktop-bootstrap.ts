@@ -2,6 +2,7 @@
 // Desktop startup bootstrap: storage hydration, stale state cleanup,
 // orphan DB cleanup, and idle-deferred background service startup.
 
+import { watchAvatarNotices } from "@/features/message-actions/avatar-notices";
 import { bgTimerCleanup } from "@/lib/bg-timer";
 import { hydrateChatStorage } from "@/lib/chat-storage";
 import { hydrateRegisteredApps } from "@/lib/core";
@@ -16,8 +17,7 @@ import { ensureGlobalBindingDefaults } from "@/lib/settings-storage";
  */
 export function startDesktopBootstrap(): () => void {
   let cancelled = false;
-  let servicesStarted = false;
-  let stops: Array<() => void> = [];
+  const stops: Array<() => void> = [];
 
   void (async () => {
     try {
@@ -46,6 +46,8 @@ export function startDesktopBootstrap(): () => void {
 
     if (cancelled) return;
 
+    stops.push(watchAvatarNotices());
+
     // Defer background engines until an idle window so first-frame desktop gestures stay smooth.
     await new Promise<void>((resolve) => {
       type IdleWin = Window & {
@@ -64,8 +66,7 @@ export function startDesktopBootstrap(): () => void {
       const [followUp] = await Promise.all([import("@/lib/follow-up-service")]);
       if (cancelled) return;
       followUp.startFollowUpService();
-      stops = [followUp.stopFollowUpService];
-      servicesStarted = true;
+      stops.push(followUp.stopFollowUpService);
     } catch (error) {
       console.warn("[Desktop] background services failed to start:", error);
     }
@@ -73,9 +74,7 @@ export function startDesktopBootstrap(): () => void {
 
   return () => {
     cancelled = true;
-    if (servicesStarted) {
-      for (const stop of stops) stop();
-    }
+    for (const stop of stops) stop();
     bgTimerCleanup();
   };
 }

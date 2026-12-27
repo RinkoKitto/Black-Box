@@ -13,8 +13,6 @@ import { defineApp, type SafehouseAppHostProps } from "@/lib/core/app-registry";
 import type { AppChatContextProvider } from "@/lib/core/app-chat-context";
 import {
   buildListenTogetherPromptHint,
-  loadListenTogetherSession,
-  loadNowPlayingSnapshot,
 } from "@/lib/listen-together";
 import { getMusicCloudSummary, getMusicLocalSummary, getMusicOnlineHint } from "@/lib/music-sync";
 import { MUSIC_TOOLS } from "./tools";
@@ -29,15 +27,7 @@ export const MUSIC_CHAT_CONTEXT: AppChatContextProvider = {
         ? (buildListenTogetherPromptHint(ctx.characterId) ?? undefined)
         : undefined;
 
-    let summary: string | undefined;
-    if (!ctx.isGroup && ctx.characterId) {
-      const lt = loadListenTogetherSession();
-      const snap = loadNowPlayingSnapshot();
-      if (lt && lt.characterId === ctx.characterId && snap) {
-        summary = `正在一起听：《${snap.title}》— ${snap.artist || "未知歌手"}`;
-      }
-    }
-
+    const summary = promptBlock?.split("\n").slice(1,3).join(" ");
     return {
       summary,
       promptBlock,

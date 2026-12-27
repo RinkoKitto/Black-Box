@@ -103,8 +103,6 @@ export function createDefaultChatSettings(): SafehouseChatSettingsData {
         allowEditUserSchedule: false,
         allowEmojiReact: true,
         allowShareMusic: true,
-        keyboardDeleteSense: false,
-        keyboardDeleteThreshold: 8,
         socialSimEnabled: false,
 
         streakEnabled: true,
@@ -198,6 +196,15 @@ function currentSettings<T extends Partial<SafehouseChatSettingsData>>(input: T)
     delete (result as Record<string, unknown>).streakDays;
     delete (result as Record<string, unknown>).lastChatDate;
     delete (result as Record<string, unknown>).avatarShape;
+    delete (result as Record<string, unknown>).keyboardDeleteSense;
+    delete (result as Record<string, unknown>).keyboardDeleteThreshold;
+    if (result.notices) {
+        const {favorite,thought,nickname,relation,avatar,tools} = result.notices;
+        result.notices = {favorite,thought,nickname,relation,avatar,tools};
+        for (const key of Object.keys(result.notices) as (keyof typeof result.notices)[]) {
+            if (result.notices[key] !== false) delete result.notices[key];
+        }
+    }
     return result;
 }
 
@@ -256,6 +263,15 @@ export function loadChatSettingsUiState(): ChatSettingsUiState {
     const savedOrder = Array.isArray(raw.sectionOrder)
         ? raw.sectionOrder.filter((id): id is ChatSettingsSectionId => valid.has(id))
         : [];
+    // Preserve custom orders. Move only the former default and older layouts missing this section.
+    const previous: ChatSettingsSectionId[] = DEFAULT_SECTION_ORDER.filter(id => id !== "notices");
+    previous.splice(1, 0, "notices");
+    if (savedOrder.length === previous.length && savedOrder.every((id,i) => previous[i] === id)) {
+        savedOrder.splice(1,1);
+    }
+    if (!savedOrder.includes("notices") && savedOrder.includes("phonePeek")) {
+        savedOrder.splice(savedOrder.indexOf("phonePeek")+1,0,"notices");
+    }
     for (const id of DEFAULT_SECTION_ORDER) {
         if (!savedOrder.includes(id)) savedOrder.push(id);
     }

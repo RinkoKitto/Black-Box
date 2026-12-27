@@ -1,3 +1,4 @@
+import { GroupControls } from "@/features/group-chat/controls";
 "use client";
 
 import { useState } from "react";
@@ -185,6 +186,7 @@ export function BackgroundActivitySettings({ onNotice }: { onNotice?: (msg: stri
             </div>
 
             {/* 已启用的角色列表 */}
+            <GroupControls/>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 4px" }}>
                 <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text-secondary)" }}>已启用的角色</span>
                 {availableChars.length > 0 && (

@@ -1,3 +1,8 @@
+import { workshop } from "@/features/workshop";
+import {meet,worlds} from "@/features/stories";
+import { reader } from "@/features/reader";
+import { linkTool } from "@/features/group-chat/links";
+import { registerToolHandler } from "./tool-registry";
 // lib/core/builtin-apps.ts
 // Single registration entry for all built-in Safehouse feature modules and system tools.
 // Every App lives under `features/<name>/` and declares its UI, read-only chatContext, and AI tools via `defineApp`.
@@ -24,6 +29,10 @@ export function ensureBuiltinAppsRegistered(): void {
   calendarApp.register();
   healthApp.register();
   cinemaApp.register();
+  reader.register();
+  meet.register();
+  worlds.register();
+  workshop.register();
   charactersApp.register();
   mcpToolsApp.register();
   coupleSpaceApp.register();
@@ -31,4 +40,5 @@ export function ensureBuiltinAppsRegistered(): void {
   // Pluggable core AI tool modules (Memory + System utilities)
   registerMemoryFeatureTools();
   registerSystemTools();
+  registerToolHandler(linkTool);
 }

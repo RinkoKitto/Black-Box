@@ -69,6 +69,7 @@ export interface RegisteredToolEntry {
   description?: string;
   /** Optional parameter schema metadata for self-describing tools. */
   parameters?: Record<string, unknown>;
+  chatScopes?: ("chat" | "group_chat")[];
   /** Optional human-readable preview of a pending call (e.g. "添加日程：明天 19:00 晚饭"). */
   preview?: (args: Record<string, unknown>) => string;
   /** Side-effect classification for permission & replay protection (defaults to "read"). */

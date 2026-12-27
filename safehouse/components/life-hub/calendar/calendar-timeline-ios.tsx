@@ -7,10 +7,8 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Clock,
   Eye,
   EyeOff,
-  Lock,
   Plus,
   Sparkles,
   Trash2,
@@ -308,41 +306,6 @@ export function CalendarTimelineIos({
               <span className="sh-cal-num ml-1.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#007aff]/12 text-[#007aff]">
                 此刻 {clockText}
               </span>
-            </div>
-          )}
-
-          {/* Progressive Reveal Footer ("后续轨迹仍在推进中...") */}
-          {lockedItems.length > 0 && (
-            <div className="relative flex items-start">
-              <div className="w-[44px] pr-1 pt-3 text-right shrink-0">
-                <div className="sh-cal-num text-[11px] text-[#8a9bb3]">{normTime(lockedItems[0].startTime)}</div>
-              </div>
-              <div className="w-[20px] pt-3.5 flex justify-center shrink-0 relative z-10">
-                <div className="w-2.5 h-2.5 rounded-full border-2 border-white bg-[#9fb5d6]" />
-              </div>
-              <div className="flex-1 min-w-0 pl-1.5">
-                <div className="sh-cal-card p-3.5 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-8 h-8 rounded-full bg-[#007aff]/10 text-[#007aff] flex items-center justify-center shrink-0">
-                      <Lock className="w-3.5 h-3.5" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[13px] font-semibold text-[#354056]">后续轨迹仍在推进中...</div>
-                      <div className="sh-cal-num text-[11px] text-[#7b849b] flex items-center gap-1 mt-0.5">
-                        <Clock className="w-3 h-3" />
-                        下一段将在 {normTime(lockedItems[0].startTime)} 解锁（共 {lockedItems.length} 项）
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={toggleReveal}
-                    className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#007aff]/12 text-[#007aff] shrink-0"
-                  >
-                    预览全天
-                  </button>
-                </div>
-              </div>
             </div>
           )}
 

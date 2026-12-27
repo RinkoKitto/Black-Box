@@ -87,6 +87,7 @@ export function calcAnniversaryCountdown(item: AnniversaryItem): {
 function createEmptyRecord(characterId: string): CoupleSpaceRecord {
   return {
     characterId,
+    kind: "恋爱",
     startDate: todayIso(),
     collectedMoments: [],
     anniversaries: [],
@@ -138,6 +139,34 @@ export function loadCoupleSpace(characterId: string): CoupleSpaceRecord {
     ...found,
     diarySettings: { ...DEFAULT_DIARY_SETTINGS, ...(found.diarySettings || {}) },
   };
+}
+
+export const BONDS = { 恋爱:"恋人，相互珍惜", 友情:"朋友，平等自在，不使用恋爱称谓", 亲情:"家人，关心彼此，不使用恋爱称谓" } as const;
+export function switchBond(id:string, kind:keyof typeof BONDS, detached=false) {
+  const all=loadAllRecords();
+  const current=loadCoupleSpace(id);
+  const prev=current.kind || "恋爱";
+  if (prev===kind && !current.detached && !detached && all[id]) return;
+  const now=Date.now();
+  if(!current.detached && (prev!==kind || detached)){
+    current.periods=[...(current.periods||[]),[current.since||0,now]];
+  }
+  if(prev!==kind){
+    all[JSON.stringify([id,prev])]=current;
+    all[id]={...(all[JSON.stringify([id,kind])] || createEmptyRecord(id)),since:now,kind,detached};
+    delete all[JSON.stringify([id,kind])];
+  } else all[id]={...current,kind,detached,since:current.detached?now:current.since};
+  saveAllRecords(all);
+}
+export function lockReason(rec:CoupleSpaceRecord) {
+  if(rec.detached) return "空间已解除";
+  if(rec.unlock==="days" && calcExactDays(rec.startDate)<7) return "相伴满 7 天后解锁";
+  if(rec.unlock==="pledge" && !rec.pledge?.trim()) return "请在空间设定中写下约定书";
+  return "";
+}
+function bondDescription(record:CoupleSpaceRecord) {
+  const kind=record.kind || "恋爱";
+  return kind+" · "+BONDS[kind]+(record.position ? "（"+record.position+"）":"");
 }
 
 export function updateCoupleSpace(
@@ -239,7 +268,11 @@ export function computeLiveFixedTaskCounts(
 
   try {
     const sessions = loadChatSessions().filter((s) => !s.isGroup && s.contactId === characterId);
-    const msgs = sessions.flatMap((s) => loadChatMessages(s.id, 400)).filter((m) => m.role !== "system");
+    const belongs = (ts:number) => (!record.detached && ts >= (record.since || 0))
+        || record.periods?.some(([start,end])=>ts>=start && ts<end);
+    const msgs = sessions.flatMap((s) => loadChatMessages(s.id)).filter(m =>
+      (m.role==="user" || m.role==="assistant") && !m.isRetracted && m.status!=="failed" &&
+      m.status!=="rejected" && belongs(Date.parse(m.createdAt)));
 
     let todayChat = 0;
     let todayMorning = 0;
@@ -278,7 +311,7 @@ export function computeLiveFixedTaskCounts(
     // 通话记录近 7 天统计
     const calls = loadCallHistory(characterId).filter((c) => {
       const ts = Date.parse(c.createdAt || "");
-      return !Number.isNaN(ts) && ts >= weekCutoffMs && c.endedBy !== "declined";
+      return !Number.isNaN(ts) && ts >= weekCutoffMs && belongs(ts) && c.endedBy !== "declined";
     });
     const weekCalls = calls.length;
     const weekVideoCalls = calls.filter((c) => c.mode === "video").length;
@@ -307,7 +340,8 @@ export function computeLiveFixedTaskCounts(
     counts.streak_7 = streak;
     counts.streak_30 = streak;
     counts.story_3 = record.storyAchievements.length;
-  } catch {
+  } catch (err) {
+    console.warn("[羁绊] 任务读取失败",err);
     counts.story_3 = record.storyAchievements.length;
   }
 
@@ -345,7 +379,7 @@ export function calcBondBreakdown(record: CoupleSpaceRecord): BondBreakdown {
     { label: "纪念日", detail: `${record.anniversaries.length} × 50`, xp: annivXp },
     { label: "时光信箱问答", detail: `${record.letters.filter(l => l.userReply || l.charReply).length} × 15`, xp: lettersXp },
     { label: "交换日记", detail: `${record.diaries.filter(d => !d.draft).length} × 10`, xp: diaryXp },
-    { label: "在一起的天数", detail: `${days} × 2`, xp: daysXp },
+    { label: "相伴的天数", detail: `${days} × 2`, xp: daysXp },
     { label: "约好任务与日常", detail: "按任务点数", xp: agreedXp + extraXp },
     { label: "剧情成就", detail: `${record.storyAchievements.length} × 30`, xp: storyXp },
     { label: "随机任务", detail: "每日一个", xp: randomXp },
@@ -378,8 +412,8 @@ export function evaluateMilestoneBadges(record: CoupleSpaceRecord): MilestoneBad
   const diaryCount = record.diaries.filter(d => !d.draft).length;
   const letterCount = record.letters.filter(l => l.userReply).length;
   return [
-    { id: "d7", title: "七日之约", desc: "在一起满一周", tier: "pink", unlocked: days >= 7 },
-    { id: "d30", title: "满月之喜", desc: "在一起满一个月", tier: "silver", unlocked: days >= 30 },
+    { id: "d7", title: "七日之约", desc: "相伴满一周", tier: "pink", unlocked: days >= 7 },
+    { id: "d30", title: "满月之喜", desc: "相伴满一个月", tier: "silver", unlocked: days >= 30 },
     { id: "d100", title: "百日纪念", desc: "相伴一百天", tier: "gold", unlocked: days >= 100 },
     { id: "d365", title: "一载春秋", desc: "携手走过一整年", tier: "cyan", unlocked: days >= 365 },
     { id: "d500", title: "五百佳日", desc: "相伴五百个日夜", tier: "gold", unlocked: days >= 500 },
@@ -402,7 +436,8 @@ export function evaluateMilestoneBadges(record: CoupleSpaceRecord): MilestoneBad
 /** Inject upcoming anniversaries, recent diaries & agreed tasks into chat system prompt */
 export function buildCoupleSpacePromptSummary(characterId: string): string {
   const rec = loadCoupleSpace(characterId);
-  const parts: string[] = [];
+  if (lockReason(rec) || !loadAllRecords()[characterId]) return "";
+  const parts: string[] = ["关系："+bondDescription(rec)];
 
   // 1. Strong anniversary reminder (today or within 3 days)
   const upcoming = rec.anniversaries
@@ -440,12 +475,14 @@ export function buildCoupleSpacePromptSummary(characterId: string): string {
     }
   }
 
-  if (parts.length === 0) return "";
-  return `\n[情侣空间同步]\n${parts.join("\n")}\n`;
+  if (rec.unlock==="pledge" && rec.pledge) parts.push("共同约定："+rec.pledge);
+  return `\n[羁绊空间同步]\n${parts.join("\n")}\n`;
 }
 
 function resolveCharApiConfig(characterId: string) {
   const configs = loadApiConfigs();
+  const custom=loadCoupleSpace(characterId).apiId;
+  if(custom)return configs.find(c=>c.id===custom)||null;
   const binding = resolveBinding(loadBindingConfig(), characterId, "chat");
   return configs.find(c => c.id === binding.apiConfigId) || configs[0] || null;
 }
@@ -460,11 +497,13 @@ export async function generateCoupleAiText(
   if (!char || !apiConfig) {
     return { ok: false, error: "请先在设置里配置可用的 API" };
   }
+  const space=loadCoupleSpace(characterId);
+  if (lockReason(space)) return {ok:false,error:lockReason(space)};
   const charPersona = (char.persona || char.personality || "").trim();
   const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
     {
       role: "system",
-      content: `你是角色「${char.name}」。人设：${charPersona}\n${systemInstruction}`,
+      content: `你是角色「${char.name}」。人设：${charPersona}\n${systemInstruction}\n当前羁绊：${bondDescription(space)}`,
     },
     { role: "user", content: userPrompt },
   ];
@@ -477,6 +516,8 @@ export async function generateCoupleAiText(
       { characterName: char.name },
       { skipOutputRegex: true },
     );
+    const latest=loadCoupleSpace(characterId);
+    if(lockReason(latest) || latest.kind!==space.kind || latest.since!==space.since) return {ok:false,error:"空间已切换"};
     return { ok: true, text: raw.trim() };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -484,7 +525,7 @@ export async function generateCoupleAiText(
 }
 
 export function getEasterEggTitle(lv: number): string {
-  if (lv === 52) return "Lv.52 · 五二 · 我爱";
+  if (lv === 52) return "Lv.52 · 一路同行";
   return `Lv.${lv} · 这段时间的感想`;
 }
 
@@ -494,14 +535,14 @@ const autoDiaryInflight = new Set<string>();
 export async function maybeAutoWriteDailyDiary(characterId: string): Promise<boolean> {
   if (!characterId) return false;
   const rec = loadCoupleSpace(characterId);
-  if (!rec.diarySettings.autoWriteEnabled) return false;
+  if (lockReason(rec) || !rec.diarySettings.autoWriteEnabled) return false;
   const nowHour = new Date().getHours();
   if (nowHour < (rec.diarySettings.autoWriteHour ?? 23)) return false;
 
   const today = todayIso();
   if (rec.diaries.some((d) => d.author === "character" && d.date === today)) return false;
 
-  const key = `${characterId}:${today}`;
+  const key = `${characterId}:${rec.kind}:${today}`;
   if (autoDiaryInflight.has(key)) return false;
   autoDiaryInflight.add(key);
 
@@ -509,10 +550,10 @@ export async function maybeAutoWriteDailyDiary(characterId: string): Promise<boo
     const recentUserDiary = rec.diaries.find((d) => d.author === "user" && !d.draft);
     const res = await generateCoupleAiText(
       characterId,
-      `你正在写今天（${today}）给伴侣的交换日记。字数约 ${rec.diarySettings.minWords}~${rec.diarySettings.maxWords} 字。风格要求：${rec.diarySettings.styleHint}`,
+      `你正在写今天（${today}）给对方的交换日记。字数约 ${rec.diarySettings.minWords}~${rec.diarySettings.maxWords} 字。风格要求：${rec.diarySettings.styleHint}`,
       recentUserDiary
         ? `对方最近一篇日记写了：「${recentUserDiary.content.slice(0, 260)}」。请自然写下你今天的日记。`
-        : "请写下你今天想对伴侣说的一篇交换日记。",
+        : "请写下你今天想对对方说的一篇交换日记。",
     );
     if (!res.ok || !res.text) return false;
     updateCoupleSpace(characterId, (prev) => {

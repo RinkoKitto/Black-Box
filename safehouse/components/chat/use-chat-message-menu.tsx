@@ -35,7 +35,7 @@ type MenuOptions = {
     setForwardQueue: (items: { senderLabel: string; content: string }[]) => void;
     showChatToast: (text: string) => void;
     handleDeleteMessage: (id: string) => void;
-    editor: Pick<ReturnType<typeof useChatEditor>, "handleEditResponseStart" | "handleEditMessageStart">;
+    editor: Pick<ReturnType<typeof useChatEditor>, "handleEditMessageStart">;
     reactionsMap: Record<string, string[]>;
     setReactionsMap: (value: Record<string, string[]>) => void;
     appendMessages: (message: ChatMessage) => void;
@@ -46,7 +46,7 @@ export function useChatMessageMenu({
     startMultiSelectFromMessage, setForwardQueue, showChatToast, handleDeleteMessage, editor,
     reactionsMap, setReactionsMap, appendMessages,
 }: MenuOptions) {
-    const { handleEditResponseStart, handleEditMessageStart } = editor;
+    const { handleEditMessageStart } = editor;
     const [contextMenuAnchor, setContextMenuAnchor] = useState<ContextMenuAnchor | null>(null);
     const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
     const startPosRef = useRef<{ x: number, y: number } | null>(null);
@@ -203,8 +203,7 @@ export function useChatMessageMenu({
                     else if (favorited) showChatToast("已取消收藏");
                 }}
                 onEdit={() => {
-                    if (m.role === "assistant") handleEditResponseStart(m);
-                    else handleEditMessageStart(m);
+                    handleEditMessageStart({ ...m, id: storedMessageId });
                 }}
                 onMultiSelect={() => {
                     if (options?.allowMultiSelect !== false) startMultiSelectFromMessage(m);
@@ -303,7 +302,7 @@ export function useChatMessageMenu({
                 {(msg.rawResponseText || msg.responseBatchId || msg.editableResponseText) && (
                     <button
                         onClick={() => {
-                            handleEditResponseStart(msg);
+                            handleEditMessageStart({ ...msg, id: storedMessageId });
                         }}
                         className="ctx-menu-btn"
                     >编辑</button>

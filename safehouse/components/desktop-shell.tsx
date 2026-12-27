@@ -275,6 +275,11 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
 
   const [resourcesInitialPage, setResourcesInitialPage] = useState<ResourceSubPage>("main");
   const [widgets, setWidgets] = useState<WidgetInstance[]>([]);
+  useEffect(() => {
+    const syncIcons = () => setLayout(prev => normalizeLayout(prev,widgets,new Set(dock),folders));
+    window.addEventListener("safehouse-apps-changed",syncIcons);
+    return () => window.removeEventListener("safehouse-apps-changed",syncIcons);
+  },[widgets,dock,folders]);
   // 全局聊天提示音（新消息/发送消息）：监听消息落库事件，按各会话配置播放（角色专属优先于全局）
   useEffect(() => installChatSoundListener(), []);
   const [chatMessageNotice, setChatMessageNotice] = useState<{
@@ -336,6 +341,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     // Listen for iframe communication (DIY Widgets)
     const onIframeMessage = (e: MessageEvent) => {
       if (e.data?.type === "OS_CMD") {
+        if (Array.from(document.querySelectorAll<HTMLIFrameElement>("iframe[data-local-app]")).some(frame=>frame.contentWindow===e.source)) return;
         if (e.data.action === "open_app" && typeof e.data.appId === "string") {
           void navigateToApp(e.data.appId as IconId, e.data.params && typeof e.data.params === "object" ? e.data.params : undefined);
         } else if (e.data.action === "show_notice" && typeof e.data.message === "string") {
