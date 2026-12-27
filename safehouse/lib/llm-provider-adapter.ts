@@ -26,17 +26,19 @@ export type LlmToolCall = {
     thoughtSignature?: string;
 };
 
-export type LlmRequestMessage =
+export type LlmRequestMessage = { trace?: LLMMessage["_debugMeta"] } & (
     | { role: "system"; content: string | LLMContentPart[]; marker?: string; cacheBreakpoint?: boolean }
     | { role: "user"; content: string | LLMContentPart[]; marker?: string; cacheBreakpoint?: boolean }
     | { role: "assistant"; content: string; marker?: string; cacheBreakpoint?: boolean; reasoning?: string; openRouterReasoningDetails?: unknown[]; toolCalls?: LlmToolCall[] }
-    | { role: "tool"; content: string; name: string; toolCallId: string; marker?: string };
+    | { role: "tool"; content: string; name: string; toolCallId: string; marker?: string });
 
 export type LlmRequestPayload = {
     url: string;
     headers: Record<string, string>;
     body: Record<string, unknown>;
     providerKind: LlmProviderKind;
+    modules?: LlmDebugMessage[];
+    omitted?: string[];
     messagesForLog: { role: string; content: string | LLMContentPart[]; marker?: string }[];
 };
 
@@ -101,7 +103,7 @@ export function toLlmRequestMessages(messages: LLMMessage[]): LlmRequestMessage[
                 content: typeof message.content === "string" ? message.content : textFromContent(message.content),
                 name: message.name || "",
                 toolCallId: message.toolCallId || "",
-                marker: message._debugMeta?.marker,
+                marker: message._debugMeta?.marker, trace: message._debugMeta,
             };
         }
         const role = message.role;
@@ -109,7 +111,7 @@ export function toLlmRequestMessages(messages: LLMMessage[]): LlmRequestMessage[
             return {
                 role,
                 content: typeof message.content === "string" ? message.content : textFromContent(message.content),
-                marker: message._debugMeta?.marker,
+                marker: message._debugMeta?.marker, trace: message._debugMeta,
                 cacheBreakpoint: message.cacheBreakpoint,
                 reasoning: message.reasoning,
                 openRouterReasoningDetails: message.openRouterReasoningDetails,
@@ -119,7 +121,7 @@ export function toLlmRequestMessages(messages: LLMMessage[]): LlmRequestMessage[
         return {
             role,
             content: message.content,
-            marker: message._debugMeta?.marker,
+            marker: message._debugMeta?.marker, trace: message._debugMeta,
             cacheBreakpoint: message.cacheBreakpoint,
         } as LlmRequestMessage;
     });
@@ -264,13 +266,19 @@ export function buildProviderRequest(
     const guardedMessages = config.enableImageRecognition === true ? messages : stripVisionParts(messages);
     const providerMessages = ensureProviderHasUserMessage(normalizeNativeToolMessageAdjacency(guardedMessages));
 
-    if (providerKind === "anthropic") {
-        return buildAnthropicRequest(config, preset, baseUrl, providerMessages, options);
-    }
-    if (providerKind === "gemini") {
-        return buildGeminiRequest(config, preset, baseUrl, providerMessages, options);
-    }
-    return buildOpenAICompatibleRequest(config, preset, baseUrl, providerMessages, options);
+    const build = providerKind === "anthropic" ? buildAnthropicRequest
+        : providerKind === "gemini" ? buildGeminiRequest : buildOpenAICompatibleRequest;
+    const payload = build(config, preset, baseUrl, providerMessages, options);
+    payload.omitted = messages.flatMap(m => m.trace?.omitted ?? []);
+    payload.modules = providerMessages.flatMap((m, index): LlmDebugMessage[] => {
+        const parts = m.trace?.parts;
+        const logged = payload.messagesForLog[index];
+        if (parts?.length && parts.map(p => p.content).join("\n\n") === logged.content) {
+            return parts.map(p => ({ role: m.role, marker: p.marker, content: p.content }));
+        }
+        return [{ ...logged, marker: m.marker || (m.role === "tool" ? "工具结果" : "运行时 · " + m.role) }];
+    });
+    return payload;
 }
 
 // 剥离逻辑收敛到 api-helpers（更底层，微信助手运行时也照抄同一份正则）；
@@ -406,6 +414,9 @@ export function debugMessagesFromRequest(request: LlmRequestPayload): LlmDebugMe
         const messages: LlmDebugMessage[] = [];
         if (typeof body.system === "string" && body.system.trim()) {
             messages.push({ role: "system", content: body.system });
+        }
+        if (Array.isArray(body.system)) {
+            messages.push({ role: "system", content: debugTextFromUnknownContent(body.system) });
         }
         const bodyMessages = Array.isArray(body.messages) ? body.messages : [];
         for (const message of bodyMessages) {

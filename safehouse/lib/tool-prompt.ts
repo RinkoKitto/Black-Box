@@ -1,6 +1,33 @@
 import type { EnabledTool } from "./tool-storage";
 import { MacroEngine, postProcessTrim } from "./macro-engine";
 
+export const toolResultBoundary = "以实际返回结果为准，不要再次执行相同的动作。";
+
+export const groupToolTemplate = [
+    "<available_actions>",
+    "下面是系统可自动处理的动作类别，只在需要时按格式输出动作指令，不需要时正常聊天即可：",
+    "",
+    "{{toolList}}",
+    "",
+    "使用步骤：",
+    '1. 需要系统处理某个动作类别时，先用 ["角色名"获取指令:动作类别名] 获取可执行动作格式。',
+    '2. 获取指令后，用 ["角色名"执行动作:动作名(参数JSON)] 输出动作指令；必须用引号标注是哪个角色在执行动作，同一次回复中只能有一个角色执行动作。不要编造动作，不需要动作时正常聊天即可。*如果上下文中已经获取过某个指令，则不要重复获取，需要时，直接执行前面获取过的指令即可*',
+    "",
+    "</available_actions>",
+].join("\n");
+export const toolTemplate = [
+    "<available_actions>",
+    "下面是系统可自动处理的动作类别，只在需要时按格式输出动作指令，不需要时正常聊天即可：",
+    "",
+    "{{toolList}}",
+    "",
+    "使用步骤：",
+    "1. 需要系统处理某个动作类别时，先用 [获取指令:动作类别名] 获取可执行动作格式。",
+    "2. 获取指令后，用 [执行动作:动作名(参数JSON)] 输出动作指令；不要编造动作，不需要动作时正常聊天即可。*如果上下文中已经获取过某个指令，则不要重复获取，需要时，直接执行前面获取过的指令即可*",
+    "",
+    "</available_actions>",
+].join("\n");
+
 export type ToolSchemaFormatContext = {
     characterName?: string;
     userName?: string;
@@ -21,18 +48,7 @@ export function formatToolsForPrompt(tools: EnabledTool[]): string {
 
     const toolList = tools.map(t => `${t.name}: ${t.description}`).join("\n");
 
-    return [
-        "<available_actions>",
-        "下面是系统可自动处理的动作类别，只在需要时按格式输出动作指令，不需要时正常聊天即可：",
-        "",
-        toolList,
-        "",
-        "使用步骤：",
-        "1. 需要系统处理某个动作类别时，先用 [获取指令:动作类别名] 获取可执行动作格式。",
-        "2. 获取指令后，用 [执行动作:动作名(参数JSON)] 输出动作指令；不要编造动作，不需要动作时正常聊天即可。*如果上下文中已经获取过某个指令，则不要重复获取，需要时，直接执行前面获取过的指令即可*",
-        "",
-        "</available_actions>",
-    ].join("\n");
+    return toolTemplate.replace("{{toolList}}", () => toolList);
 }
 
 /**
@@ -43,18 +59,7 @@ export function formatGroupToolsForPrompt(tools: EnabledTool[]): string {
 
     const toolList = tools.map(t => `${t.name}: ${t.description}`).join("\n");
 
-    return [
-        "<available_actions>",
-        "下面是系统可自动处理的动作类别，只在需要时按格式输出动作指令，不需要时正常聊天即可：",
-        "",
-        toolList,
-        "",
-        "使用步骤：",
-        '1. 需要系统处理某个动作类别时，先用 ["角色名"获取指令:动作类别名] 获取可执行动作格式。',
-        '2. 获取指令后，用 ["角色名"执行动作:动作名(参数JSON)] 输出动作指令；必须用引号标注是哪个角色在执行动作，同一次回复中只能有一个角色执行动作。不要编造动作，不需要动作时正常聊天即可。*如果上下文中已经获取过某个指令，则不要重复获取，需要时，直接执行前面获取过的指令即可*',
-        "",
-        "</available_actions>",
-    ].join("\n");
+    return groupToolTemplate.replace("{{toolList}}", () => toolList);
 }
 
 /**

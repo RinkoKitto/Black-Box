@@ -1,9 +1,14 @@
 "use client";
 
 import { useState, useEffect, useRef, useSyncExternalStore, useMemo, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { getDebugChatState, getDebugPromptSnapshot, subscribeDebugChatState, subscribeDebugPromptSnapshot, type DebugPromptSnapshot } from "@/lib/debug-store";
+import { getDebugChatState, getPromptHistory, subscribeDebugChatState, subscribeDebugPromptSnapshot, type DebugPromptSnapshot } from "@/lib/debug-store";
 import { previewPromptRequestSnapshot, ChatEngineError } from "@/lib/chat-engine";
 import { previewGroupPromptRequestSnapshot } from "@/lib/group-chat-engine";
+import { Studio, CopyButton } from "@/features/prompt-studio/Studio";
+import { createBuiltinPreset } from "@/lib/builtin-preset";
+import { slots } from "@/features/prompt-studio/store";
+import { estimateTokens } from "@/lib/token-counter";
+import { clearPromptHistory } from "@/lib/debug-store";
 import { FileText, X } from "lucide-react";
 import { previewCalendarPromptPayload } from "@/lib/calendar-engine";
 import { loadChatContacts, loadChatMessages, loadChatSessions, type ChatSession } from "@/lib/chat-storage";
@@ -47,7 +52,10 @@ function splitMarkerBadges(marker?: string): string[] {
 
 export function DebugPromptPanel() {
     const chatState = useSyncExternalStore(subscribeDebugChatState, getDebugChatState, () => null);
-    const promptSnapshot = useSyncExternalStore(subscribeDebugPromptSnapshot, getDebugPromptSnapshot, () => null);
+    const known = useMemo(() => new Set(createBuiltinPreset().prompts.map(p => p.identifier)), []);
+    const snapshots = useSyncExternalStore(subscribeDebugPromptSnapshot, getPromptHistory, getPromptHistory);
+    const [selected, select] = useState("");
+    const [studio, setStudio] = useState<string | null>(null);
     const [collapsed, setCollapsed] = useState(true);
     const [mode, setMode] = useState<DebugMode>("chat");
     const [floatingPosition, setFloatingPosition] = useState<FloatingPosition | null>(null);
@@ -98,18 +106,10 @@ export function DebugPromptPanel() {
     const activeChatSession = chatSessionOptions.find(option => option.session.id === selectedChatSessionId)?.session
         ?? chatState?.session
         ?? null;
-    const activeChatSnapshot: DebugPromptSnapshot | null = (() => {
-        if (!activeChatSession) return null;
-        if (!promptSnapshot) return null;
-        const appTags = promptSnapshot.appTags || [];
-        const isChatRequest = promptSnapshot.appId === "chat"
-            || promptSnapshot.appId === "group_chat"
-            || appTags.includes("chat")
-            || appTags.includes("group_chat");
-        if (!isChatRequest) return null;
-        if (promptSnapshot.sessionId !== activeChatSession.id) return null;
-        return promptSnapshot;
-    })();
+    const history = snapshots.filter(s => activeChatSession && s.sessionId === activeChatSession.id);
+    const activeChatSnapshot: DebugPromptSnapshot | null = history.find(s => s.id === selected) ?? history[0] ?? null;
+    const body = JSON.stringify(activeChatSnapshot?.body, null, 2);
+    useEffect(() => select(""), [snapshots, activeChatSession?.id]);
 
     // Clear on mode/session change
     useEffect(() => {
@@ -436,11 +436,37 @@ export function DebugPromptPanel() {
             <div ref={scrollRef} className="pv-body">
                 {error && <div className="pv-error">{error}</div>}
 
+                {studio !== null && <Studio initial={studio} close={() => setStudio(null)}/>}
+                {mode === "chat" && activeChatSnapshot && <div className="sh-trace">
+                    <select aria-label="请求记录" value={activeChatSnapshot.id} onChange={e => select(e.target.value)}>
+                        {history.map(s => <option key={s.id} value={s.id}>
+                            {s.preview ? "配置预览" : s.round > 1 ? "工具后请求 · 第 " + s.round + " 轮" : "实际请求"} · {new Date(s.timestamp).toLocaleTimeString()} · {s.providerKind}
+                        </option>)}
+                    </select>
+                    <div>仅本机内存 · 包含私人内容，复制前请检查</div>
+                    <details key={activeChatSnapshot.id}>
+                        <summary>完整请求体 · 已脱敏，省略媒体与推理字段</summary>
+                        <CopyButton text={body}/><pre>{body}</pre>
+                    </details>
+                    <details><summary>过滤与历史窗口</summary>
+                        <pre>{activeChatSnapshot.omitted.join("\n") || "没有记录"}</pre>
+                    </details>
+                    <button onClick={() => setStudio("")}>管理内置指令</button>
+                    <button onClick={clearPromptHistory}>清空快照</button>
+                    <div>模块顺序 · 合并前分块，协议转换以请求体为准</div>
+                </div>}
                 {displayMessages.map((msg, idx) => {
                     const isExpanded = expandedIdx.has(idx);
                     const textContent = stringifyContent(msg.content);
                     const preview = textContent.slice(0, 120);
                     const needsTruncation = textContent.length > 120;
+                    const source = msg.marker?.split(" · ")[0] || "";
+                    const targets: string[] = [...(slots[source] ?? [])];
+                    if (known.has(source) || source === "history.reminder") targets.push(source);
+                    if (source === "聊天间隔") targets.push("gap");
+                    if (source === "工具发现") targets.push("tools");
+                    if (source === "群聊工具发现") targets.push("groupTools");
+                    if (source === "工具执行结果" || msg.role === "tool") targets.push("tool.result");
                     const markerBadges = splitMarkerBadges(msg.marker);
 
                     return (
@@ -455,7 +481,7 @@ export function DebugPromptPanel() {
                                 )}
                                 <span style={{ flex: 1 }} />
                                 <span className="pv-msg-toggle">
-                                    {isExpanded ? "▼" : "▶"} {textContent.length}c
+                                    {isExpanded ? "▼" : "▶"} {textContent.length}c · ≈{estimateTokens(textContent)}t
                                 </span>
                             </div>
                             <div className="pv-msg-body" style={{
@@ -464,6 +490,10 @@ export function DebugPromptPanel() {
                             }}>
                                 {isExpanded ? textContent : (needsTruncation ? preview + "..." : preview)}
                             </div>
+                            {isExpanded && <div className="sh-trace">
+                                已注入 <CopyButton text={textContent}/>
+                                {targets.map(key => <button key={key} onClick={() => setStudio(key)}>管理 {key}</button>)}
+                            </div>}
                         </div>
                     );
                 })}

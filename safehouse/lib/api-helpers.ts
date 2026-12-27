@@ -167,7 +167,7 @@ export async function simpleLLMCall(
 
         if (!res.ok) {
             const errText = await res.text().catch(() => "");
-            console.warn("[simpleLLMCall] API error:", res.status, errText.slice(0, 300));
+            console.warn("[simpleLLMCall] API error:", res.status);
             appendApiLog({
                 source: "辅助/整理调用",
                 apiLabel: config.name || config.provider,
@@ -175,7 +175,7 @@ export async function simpleLLMCall(
                 endpointHost: safeHostOf(fetchUrl.split("?")[0]),
                 durationMs,
                 ok: false,
-                errorMessage: `API 错误 ${res.status}: ${errText.slice(0, 200)}`,
+                errorMessage: "API 错误 " + res.status,
             });
             return { content: null, error: `API 错误 ${res.status}: ${errText.slice(0, 200)}` };
         }

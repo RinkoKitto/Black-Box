@@ -1,3 +1,7 @@
+## 2026-12-27 · [Prompt Studio](docs/prompt-studio/README.md)
+
+已接入预设页与原聊天请求出口。Safehouse 85 项测试、类型检查、Web 构建通过。本机 HTTP 与独立 Edge 组件重启已验证。未测真实模型、APK 或真机。
+
 **最新交接请先读 [HANDOFF.md](HANDOFF.md) 与 [blackbox/NEXT_SESSION.md](blackbox/NEXT_SESSION.md)。** 旧版本段落仅作历史。
 
 # Safehouse & Black Box 项目总状态

@@ -1,3 +1,4 @@
+import { refreshFactoryText } from "@/features/prompt-studio/upgrade";
 import type {
     PresetConfig,
     WorldBookConfig,
@@ -15,7 +16,7 @@ import type {
     OpenAiImagePreset,
 } from "./settings-types";
 import type { UserIdentity } from "@/components/settings/user-identity";
-import { createBuiltinPreset, BUILTIN_PRESET_VERSION } from "./builtin-preset";
+import { createBuiltinPreset } from "./builtin-preset";
 import { applyPresetRepetitionFixes } from "./preset-migrations";
 import { areTagsEqual, normalizePromptScopeTags, normalizeTags } from "./content-tag-utils";
 import {
@@ -196,13 +197,6 @@ export function loadPresets(): PresetConfig[] {
             presets.unshift(builtin);
             savePresets(presets);
             shouldPersistCleanup = false;
-        } else if ((existingBuiltin.builtInVersion ?? 0) < BUILTIN_PRESET_VERSION) {
-            const fresh = preserveCustomAppPresetPrompts(createBuiltinPreset(), existingBuiltin);
-            fresh.id = existingBuiltin.id;
-            const idx = presets.indexOf(existingBuiltin);
-            presets[idx] = fresh;
-            savePresets(presets);
-            shouldPersistCleanup = false;
         } else if (shouldPersistCleanup) {
             savePresets(presets);
         }
@@ -214,6 +208,7 @@ export function loadPresets(): PresetConfig[] {
             savePresets(presets);
         }
 
+        if (existingBuiltin) refreshFactoryText(existingBuiltin, createBuiltinPreset);
         return presets;
     } catch {
         return [];

@@ -1,0 +1,20 @@
+.sh-studio {
+  margin: auto; padding: 18px; width: min(92vw, 560px); max-height: 86dvh;
+  background: #fafbfc; color: #203041; border: 0; border-radius: 20px;
+  font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; overscroll-behavior: contain;
+}
+.sh-studio::backdrop { background: #0a192b66; }
+.sh-studio header { display: flex; justify-content: space-between; align-items: center; font-size: 18px; }
+.sh-studio :is(input[type=search],select,textarea) {
+  width: 100%; margin: 4px 0; padding: 10px; background: white; color: inherit;
+  border: 1px solid #ced9e1; border-radius: 10px; font: inherit;
+}
+.sh-studio button, .sh-trace button, .sh-studio-open {
+  border-radius: 9px; padding: 6px 10px; margin: 4px; background: #e3ecf4; color: #20476b; cursor: pointer;
+}
+.sh-studio :is(p,details,h3) { margin: 12px 0; }
+.sh-studio small { color: #51697c; }
+.sh-studio pre, .sh-trace pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; user-select: text; }
+.sh-trace { padding: 6px; font-size: 12px; }
+.sh-trace select { width: 100%; padding: 6px; color: inherit; background: transparent; }
+.sh-trace summary,.sh-studio summary { cursor: pointer; font-weight: 600; }

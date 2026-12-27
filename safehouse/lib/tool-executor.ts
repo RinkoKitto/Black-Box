@@ -1,3 +1,4 @@
+import { toolResultBoundary } from "./tool-prompt";
 // lib/tool-executor.ts
 // Pure AI tool call parser, composite orchestrator, and dispatcher.
 // All feature-specific tool implementations live in their own modules and register
@@ -627,5 +628,5 @@ export function formatToolResults(results: ToolResult[]): string {
         }
         return `<action_result name="${r.name}" error="${r.error || "未知错误"}"></action_result>`;
     }).join("\n");
-    return `以下是系统处理结果：\n${items}\n请基于以上结果，继续以角色身份回复用户。不要重复你之前已经说过的内容，不要再次执行相同的动作。`;
+    return `以下是系统处理结果：\n${items}\n请基于以上结果，继续以角色身份回复用户。${toolResultBoundary}`;
 }

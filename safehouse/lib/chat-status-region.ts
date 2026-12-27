@@ -3,7 +3,7 @@
 //
 // 机制：默认预设的「内心想法」章节改为宏 {{statusRegionSection}}（主动消息示例行
 // 对应 {{statusRegionExampleLine}}），按本模块的会话配置解析：
-//   native（默认）→ 原章节文本，字节级等于历史版本，所有存量用户无感；
+//   native（默认）→ 内置状态协议与虚构角色独白；
 //   off           → 空，整节从提示词消失，AI 自然不再输出 [内心]；
 //   custom        → 「## 状态栏」+ 契约整段正文（契约自带【逻辑】【格式】与包裹要求）。
 // 只有包含宏的预设（默认预设天生包含；社区预设作者可自愿声明）支持自定义——
@@ -49,7 +49,7 @@ export const STATUS_REGION_EXAMPLE_MACRO = "{{statusRegionExampleLine}}";
 export const STATUS_REGION_COMPOSITION_MACRO = "{{statusRegionComposition}}";
 export const STATUS_REGION_FULL_EXAMPLE_MACRO = "{{statusRegionFullExample}}";
 
-/** 原「## 状态数值」+「## 内心想法」章节原文——native 挡解析值，必须与历史版本逐字一致。
+/** 原「## 状态数值」+「## 内心想法」章节的 native 协议。
  *  状态数值也归入状态区：关闭原生后 [好感度:X] 等标签一并从提示词移除（好感度等会话状态随之停更）。 */
 export const NATIVE_STATUS_REGION_SECTION = [
     "## 状态数值",
@@ -58,11 +58,11 @@ export const NATIVE_STATUS_REGION_SECTION = [
     "【示例】[好感度:85][占有欲:60][焦虑值:45]",
     "",
     "## 内心想法",
-    "【逻辑】反映角色在回复前的真实心理活动、潜台词或情绪波动。",
+    "【逻辑】这里是虚构角色的心声，只写角色感受，不写推理过程。",
     "【格式】[内心]在此处填写内心的潜台词[/内心]",
 ].join("\n");
 
-/** 群聊「### 状态值与内心」章节原文——群聊 native 挡的解析值，必须与历史版本逐字一致。
+/** 群聊「### 状态值与内心」章节的 native 协议。
  *  与单聊那份不同：群聊要求每个发言角色在自己的 [角色名]: 块内各输出一份，且互不混用。 */
 export const NATIVE_STATUS_REGION_SECTION_GROUP = [
     "### 状态值与内心",
@@ -70,7 +70,7 @@ export const NATIVE_STATUS_REGION_SECTION_GROUP = [
     "每个本轮发言角色都必须先输出自己的状态值和内心想法，且必须放在该角色的同一个 [角色名]: 块内。",
     "同一个角色块只写一次 [角色名]: 前缀；不要把状态值/内心单独拆成一个角色块，也不要在正文前重复 [角色名]:。",
     "[角色名]: [好感度:X][占有欲:X][焦虑值:X]",
-    "[内心]该角色此刻没有说出口的真实想法[/内心]",
+    "[内心]该角色此刻的感受，不写推理过程[/内心]",
     "消息正文",
     "【规则】",
     "- 状态值继承该角色 <member> 内的 current_state，并根据本轮群聊互动更新。",
@@ -83,7 +83,7 @@ export const NATIVE_STATUS_REGION_SECTION_GROUP = [
 export const NATIVE_STATUS_REGION_EXAMPLE_LINE = [
     "如果决定静默，按照以下格式输出：",
     "[好感度:X][占有欲:X][焦虑值:X]",
-    "[内心]你的所有内心想法写在这里。[/内心]",
+    "[内心]角色的心情。[/内心]",
 ].join("\n");
 
 /** 文字聊天模式开头的【输出构成】行原文 */
@@ -93,7 +93,7 @@ export const NATIVE_STATUS_REGION_COMPOSITION =
 /** 「## 完整示例」里的状态值+内心两行原文 */
 export const NATIVE_STATUS_REGION_FULL_EXAMPLE = [
     "[好感度:72][占有欲:25][焦虑值:15]",
-    "[内心]等了{{user}}一整晚，回复这么冷淡，心里有点堵得慌。[/内心]",
+    "[内心]角色的心情。[/内心]",
 ].join("\n");
 
 export const DEFAULT_STATUS_REGION_CONFIG: StatusRegionConfig = {

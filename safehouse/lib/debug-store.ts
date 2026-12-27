@@ -9,6 +9,10 @@ export type DebugPromptSnapshot = {
     id: string;
     timestamp: string;
     requestKind: "completion" | "native-tools" | "native-tools-stream";
+    preview: boolean;
+    round: number;
+    body: Record<string, unknown>;
+    omitted: string[];
     provider: string;
     providerKind: string;
     model: string;
@@ -23,7 +27,7 @@ export type DebugPromptSnapshot = {
 
 let _state: DebugChatState = null;
 const _listeners = new Set<() => void>();
-let _promptSnapshot: DebugPromptSnapshot | null = null;
+let snapshots: DebugPromptSnapshot[] = [];
 const _promptListeners = new Set<() => void>();
 
 export function setDebugChatState(s: DebugChatState): void {
@@ -41,15 +45,23 @@ export function subscribeDebugChatState(fn: () => void): () => void {
 }
 
 export function setDebugPromptSnapshot(snapshot: DebugPromptSnapshot): void {
-    _promptSnapshot = snapshot;
+    const rest = snapshots.filter(s => !snapshot.preview || !s.preview);
+    snapshots = [snapshot, ...rest].slice(0, 8);
     _promptListeners.forEach(fn => fn());
 }
 
 export function getDebugPromptSnapshot(): DebugPromptSnapshot | null {
-    return _promptSnapshot;
+    return snapshots[0] ?? null;
 }
 
 export function subscribeDebugPromptSnapshot(fn: () => void): () => void {
     _promptListeners.add(fn);
     return () => { _promptListeners.delete(fn); };
+}
+
+export function getPromptHistory() { return snapshots; }
+
+export function clearPromptHistory() {
+    snapshots = [];
+    _promptListeners.forEach(fn => fn());
 }

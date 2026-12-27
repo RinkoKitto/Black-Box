@@ -1,3 +1,4 @@
+export const gapTemplate = "[时间流逝提示] 这条消息距你们上一次说话已过去约 {{gap}}（上次说话 {{last}}）。";
 import { loadChatAppSettings } from "./chat-storage";
 import { formatZonedPromptTimestamp, getSystemTimeZone } from "./character-time";
 
@@ -81,7 +82,7 @@ export function stripPromptEventTimestamps(text: string): string {
  *
  * 模型不擅长从历史消息的逐条时间戳里做减法——典型错位：用户 11 点说"快去吃饭"，
  * 15 点再说话时模型回"好的我马上吃"，因为它没意识到那顿饭早该吃完了。
- * 在末位注入已算好的差值 + 明确的语义指令，让它按"此刻"接话而不是按"刚说完"接话。
+ * 仅提供已算好的差值，不能从计划推断完成情况。
  *
  * 只在前一条消息与最新一条消息之间差值 ≥30 分钟时返回提示；连续对话不注入。
  */
@@ -113,11 +114,7 @@ export function buildTurnGapNote(
         gapText = h ? `${d} 天 ${h} 小时` : `${d} 天`;
     }
     const lastLabel = formatPromptTimestamp(prevTs, options) || prevTs;
-    return [
-        `[时间流逝提示] 这条消息距你们上一次说话已过去约 ${gapText}（上次说话 ${lastLabel}）。`,
-        "请把这段时间当作真实流逝：之前提到要做的事（吃饭、出门、睡觉、上课、见面等）到现在应该已经发生或结束；",
-        "回复请符合此刻的时间与状态——该吃完的说吃完了，该到家的说到家了，不要当成上一轮刚刚说完来接话。",
-    ].join(" ");
+    return gapTemplate.replace("{{gap}}", gapText).replace("{{last}}", lastLabel);
 }
 
 export function formatStoredPromptEventContent(

@@ -1,3 +1,4 @@
+import { readModule, runtimePrompts, slots } from "@/features/prompt-studio/store";
 // lib/llm-prompt-assembler.ts
 
 import { Character } from "./character-types";
@@ -43,6 +44,8 @@ export type LLMMessage = {
         depth?: number;
         order?: number;
         _fromHistory?: boolean;
+        parts?: { marker: string; content: string }[];
+        omitted?: string[];
     };
 };
 
@@ -328,9 +331,10 @@ export function buildUserPersonaText(userIdentity: UserIdentity | null | undefin
 const SYNTHESIZED_MARKERS = ["characterSkills"];
 
 function buildProcessingOrder(preset: PresetConfig): Prompt[] {
-    if (!preset.prompt_order?.length) return preset.prompts;
+    const prompts = runtimePrompts(preset);
+    if (!preset.prompt_order?.length) return prompts;
 
-    const map = new Map(preset.prompts.map(p => [p.identifier, p]));
+    const map = new Map(prompts.map(p => [p.identifier, p]));
     const ordered: Prompt[] = [];
     const seen = new Set<string>();
 
@@ -354,7 +358,7 @@ function buildProcessingOrder(preset: PresetConfig): Prompt[] {
         }
     }
 
-    for (const p of preset.prompts) {
+    for (const p of prompts) {
         if (!seen.has(p.identifier)) {
             ordered.push(p);
             seen.add(p.identifier);
@@ -694,6 +698,7 @@ function finalizePromptBlocks(
         const processedText = b.role === "tool" ? b.text : applyInputRegex(b.text, regexes, inputCtx);
         const carriesNativeToolData = b.role === "tool" || Boolean(b.toolCalls?.length);
 
+        const part = { marker: b.marker, content: processedText };
         const previous = finalPayload[finalPayload.length - 1];
         const canMerge = previous && previous.role === b.role
             && !carriesNativeToolData && !previous.toolCalls?.length
@@ -712,12 +717,13 @@ function finalizePromptBlocks(
                 toolCalls: b.toolCalls,
                 toolCallId: b.toolCallId,
                 name: b.toolName,
-                _debugMeta: { marker: b.marker, depth: b.depth, order: b.order, _fromHistory: b.fromHistory },
+                _debugMeta: { parts: [part], marker: b.marker, depth: b.depth, order: b.order, _fromHistory: b.fromHistory },
             });
         } else if (canMerge && typeof previous.content === "string") {
             (previous.content as string) += "\n\n" + processedText;
             previous._debugMeta = {
                 ...previous._debugMeta,
+                parts: [...previous._debugMeta?.parts ?? [], part],
                 marker: mergeMarkerText(previous._debugMeta?.marker, b.marker),
             };
         } else {
@@ -730,7 +736,7 @@ function finalizePromptBlocks(
                 toolCallId: b.toolCallId,
                 name: b.toolName,
                 cacheBreakpoint: b.cacheBreakpoint,
-                _debugMeta: { marker: b.marker, depth: b.depth, order: b.order, _fromHistory: b.fromHistory },
+                _debugMeta: { parts: [part], marker: b.marker, depth: b.depth, order: b.order, _fromHistory: b.fromHistory },
             });
         }
     });
@@ -754,6 +760,7 @@ function finalizePromptBlocks(
             prev.content = prev.content + "\n\n" + cur.content;
             prev._debugMeta = {
                 ...prev._debugMeta,
+                parts: [...prev._debugMeta?.parts ?? [], ...cur._debugMeta?.parts ?? []],
                 marker: mergeMarkerText(prev._debugMeta?.marker, cur._debugMeta?.marker),
             };
             finalPayload.splice(i, 1);
@@ -794,6 +801,7 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
     const timedWakeIntent = input.timedWakeIntent ?? "";
     const periodCareContext = input.periodCareContext ?? "";
     const resolvedUserName = userIdentity?.name || userName;
+    const omitted: string[] = [];
     const blocks: PromptBlock[] = [];
     const timeAware = resolveTimeAware(input.timeAware);
     const promptTimeContext = input.timeContext ?? buildCharacterTimeContext(character.timeZone);
@@ -930,12 +938,12 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                 continue;
             }
 
-            if (!isPromptEnabled(p, preset!.prompt_order)) continue;
+            if (!isPromptEnabled(p, preset!.prompt_order)) { omitted.push(p.identifier + " · 未启用"); continue; }
 
             // Tag-based filtering: entry's tags must ALL be present in activeTags
             if (filterEnabled && !p.marker) {
                 const entryTags = getPromptTags(p);
-                if (entryTags && !entryTags.every(t => activeTags.includes(t))) continue;
+                if (entryTags && !entryTags.every(t => activeTags.includes(t))) { omitted.push(p.identifier + " · 场景不匹配"); continue; }
             }
 
             if (p.marker) {
@@ -950,6 +958,7 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                     input.characterRelations,
                     recentHistoryStr,
                 );
+                if (!markerContent) omitted.push(p.identifier + " · 未命中或无数据");
                 if (markerContent) {
                     // Expand macros in marker content ({{char}}/{{user}} in char descriptions etc.)
                     markerContent = engine.expand(markerContent);
@@ -986,9 +995,12 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
             }
 
             // Expand macros in prompt content
+            if (preset?.builtIn) for (const id of slots[p.identifier] ?? []) {
+                if (!readModule(id).enabled) omitted.push(id + " · 已关闭");
+            }
             let content = engine.expand(p.content);
             content = postProcessTrim(content).trim();
-            if (!content) continue;
+            if (!content) { omitted.push(p.identifier + " · 展开为空"); continue; }
 
             const role = normalizeRole(p.role);
 
@@ -1001,7 +1013,7 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                         role,
                         depth: 0,
                         order: 10 + afterOrderIdx++,
-                        marker: p.name || p.identifier,
+                        marker: p.identifier + " · " + p.name,
                     });
                 } else {
                     // Before chatHistory marker -> system prompt area above the current history range.
@@ -1010,7 +1022,7 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                         role,
                         depth: beforeHistoryDepth,
                         order: orderIdx++,
-                        marker: p.name || p.identifier,
+                        marker: p.identifier + " · " + p.name,
                     };
                     blocks.push(block);
                     // 还在开头连续静态区里 → 记为候选断点（每推一个就后移，最后的成为断点）
@@ -1042,7 +1054,7 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                 role: normalizeRole(entry.prompt.role),
                 depth: d,
                 order: absDepthOrder++, // lower than history's 999 → appears before history at same depth
-                marker: entry.prompt.name || entry.prompt.identifier,
+                marker: entry.prompt.identifier + " · " + entry.prompt.name,
             });
         });
 
@@ -1271,6 +1283,7 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
         });
     }
 
+    if (finalPayload[0]?._debugMeta) finalPayload[0]._debugMeta.omitted = [...new Set(omitted)];
     return finalPayload;
 }
 
@@ -1610,6 +1623,7 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
     } = input;
     const activeTags = input.appTags ? [...input.appTags] : ["group_chat"];
     const resolvedUserName = userIdentity?.name || userName;
+    const omitted: string[] = [];
     const blocks: PromptBlock[] = [];
     const timeAware = resolveTimeAware(input.timeAware);
     const groupTimeContext = input.timeContext
@@ -1767,7 +1781,7 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
 
         if (preset) {
             for (const p of processingOrder) {
-                if (!isPromptEnabled(p, preset!.prompt_order)) continue;
+                if (!isPromptEnabled(p, preset!.prompt_order)) { omitted.push(p.identifier + " · 未启用"); continue; }
                 if (!p.marker) continue; // only process markers inside member blocks
 
                 // Skip markers handled at group level
@@ -1909,19 +1923,22 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
                 continue;
             }
 
-            if (!isPromptEnabled(p, preset!.prompt_order)) continue;
+            if (!isPromptEnabled(p, preset!.prompt_order)) { omitted.push(p.identifier + " · 未启用"); continue; }
 
             const gcTags = getPromptTags(p);
-            if (gcTags && !gcTags.every(t => activeTags.includes(t))) continue;
+            if (gcTags && !gcTags.every(t => activeTags.includes(t))) { omitted.push(p.identifier + " · 场景不匹配"); continue; }
 
             if (p.marker) {
                 // Skip markers (handled in <member> blocks or at group level)
                 continue;
             }
 
+            if (preset?.builtIn) for (const id of slots[p.identifier] ?? []) {
+                if (!readModule(id).enabled) omitted.push(id + " · 已关闭");
+            }
             let content = groupEngine.expand(p.content);
             content = postProcessTrim(content).trim();
-            if (!content) continue;
+            if (!content) { omitted.push(p.identifier + " · 展开为空"); continue; }
 
             const role = normalizeRole(p.role);
 
@@ -1932,7 +1949,7 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
                         role,
                         depth: 0,
                         order: 10 + afterOrderIdx++,
-                        marker: p.name || p.identifier,
+                        marker: p.identifier + " · " + p.name,
                     });
                 } else {
                     const block: PromptBlock = {
@@ -1940,7 +1957,7 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
                         role,
                         depth: beforeHistoryDepth,
                         order: orderIdx++,
-                        marker: p.name || p.identifier,
+                        marker: p.identifier + " · " + p.name,
                     };
                     blocks.push(block);
                     lastStaticBlock = block;
@@ -1952,7 +1969,7 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
                     role,
                     depth: p.injection_depth ?? 0,
                     order: promptIndex,
-                    marker: p.name || p.identifier,
+                    marker: p.identifier + " · " + p.name,
                 });
             }
         }
@@ -2100,5 +2117,7 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
         });
     }
 
-    return finalizePromptBlocks(blocks, regexes, activeTags, "history");
+    const finalPayload = finalizePromptBlocks(blocks, regexes, activeTags, "history");
+    if (finalPayload[0]?._debugMeta) finalPayload[0]._debugMeta.omitted = [...new Set(omitted)];
+    return finalPayload;
 }

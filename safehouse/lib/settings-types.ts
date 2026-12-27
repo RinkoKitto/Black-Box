@@ -34,6 +34,7 @@ export type PromptOrderEntry = {
 };
 
 export type Prompt = {
+    factoryFingerprint?: string;
     identifier: string;
     name: string;
     role: "system" | "user" | "assistant" | string;

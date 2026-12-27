@@ -1,3 +1,4 @@
+import { instruction, readModule } from "@/features/prompt-studio/store";
 import { groupHint } from "@/features/group-chat/links";
 import { localPrompt } from "@/features/memory/local";
 import { chatLanguageSettings, getChatLanguagePrompt } from "./chat-language";
@@ -406,7 +407,9 @@ async function buildGroupChatPromptMessages(
     const {
         history: promptHistorySource,
         recentCollapsedCount: collapsedRepeatCount,
-    } = collapseRepeatedAssistantMessages(annotatedHistory);
+    } = readModule("history.collapse").enabled
+        ? collapseRepeatedAssistantMessages(annotatedHistory)
+        : { history: annotatedHistory, recentCollapsedCount: 0 };
     const {
         truncatedHistory: truncatedAnnotatedHistory,
         wbActivationContext,
@@ -510,30 +513,38 @@ async function buildGroupChatPromptMessages(
         offlineSummaryTag: preset?.story_summary_tag?.trim() || "summary",
         nativeToolHistory: usesNativeActions,
     });
+    const trace = llmMessages.find(m => m._debugMeta)?._debugMeta;
+    if (trace) {
+        trace.omitted ??= [];
+        trace.omitted.push("历史折叠 " + (annotatedHistory.length - promptHistorySource.length) + " 条，短期窗口外 " +
+            Math.max(0, promptHistorySource.length - truncatedAnnotatedHistory.length) + " 条");
+    }
     const languagePrompt = getChatLanguagePrompt(session.id);
-    if (languagePrompt) llmMessages.push({ role: "system", content: languagePrompt });
+    if (languagePrompt) llmMessages.push({ role: "system", _debugMeta: { marker: "会话语言" }, content: languagePrompt });
     if (promptProfile?.output === "plain_text") {
         llmMessages.push({
             role: "system",
+            _debugMeta: { marker: "应用输出约束" },
             content: "本次自定义 APP AI 任务只输出纯文本结果。每个角色的发言以 [角色名]: 开头，除此之外不要输出聊天富媒体指令、状态面板、内心想法、XML 包裹或 Markdown 代码块。",
         });
     } else if (promptProfile?.output === "json") {
         llmMessages.push({
             role: "system",
+            _debugMeta: { marker: "应用输出约束" },
             content: "本次自定义 APP AI 任务只输出严格 JSON。不要输出 Markdown 代码块、解释文字或聊天富媒体指令。",
         });
     }
     // 货币感知：按群成员各自币种校准金额量级；全员默认人民币则不注入
     const groupMoneyHint = buildGroupMoneyHint(participantIds.map(id => charMap.get(id)).filter((c): c is Character => Boolean(c)));
-    if (groupMoneyHint) llmMessages.push({ role: "system", content: groupMoneyHint });
+    if (groupMoneyHint) llmMessages.push({ role: "system", _debugMeta: { marker: "群聊货币" }, content: groupMoneyHint });
 
     // 时间锚点 + 间隔感知：与私聊同法——末位压"现在"，超过 30 分钟的
     // 说话间隔把算好的差值一起注入，防止群成员把几小时前的话当刚发生。
     if (resolvePromptTimeAware(loadChatAppSettings().timeAware)) {
-        llmMessages.push({ role: "system", content: `[${groupTimeContext.timeContext}]` });
+        llmMessages.push({ role: "system", _debugMeta: { marker: "当前时间" }, content: `[${groupTimeContext.timeContext}]` });
         // 各成员当前日程也挪到尾部锚点——它随时间变，留在格式手册里会打断前缀缓存
         if (currentSchedule && currentSchedule !== "无") {
-            llmMessages.push({ role: "system", content: `当前正在进行的日程：${currentSchedule}` });
+            llmMessages.push({ role: "system", _debugMeta: { marker: "日程" }, content: `当前正在进行的日程：${currentSchedule}` });
         }
         // 各成员当前位置：与"查找"地图 App 同步——地图上看到的钉点必须和成员自述一致
         const memberPresences = members
@@ -546,15 +557,19 @@ async function buildGroupChatPromptMessages(
             });
         }
         const gapNote = buildTurnGapNote(history, groupPromptTimestampOptions);
-        if (gapNote) llmMessages.push({ role: "system", content: gapNote });
+        if (gapNote) llmMessages.push({ role: "system", _debugMeta: { marker: "聊天间隔" }, content: gapNote });
     }
 
     // 复读提醒：群聊同样会整段复读（同一成员反复讲同一件事）——只在"最近还在复读"
     // 时追加一次行为约束，不落库，不再复读后自动消失。
-    if (collapsedRepeatCount > 0) {
+    const reminder = instruction("history.reminder");
+    if (!readModule("history.collapse").enabled) trace?.omitted?.push("history.collapse · 已关闭");
+    if (!reminder || !collapsedRepeatCount) trace?.omitted?.push("history.reminder · " + (reminder ? "未触发" : "已关闭"));
+    if (reminder && collapsedRepeatCount > 0) {
         llmMessages.push({
             role: "system",
-            content: `[复读提醒] 最近几轮群里出现了高度重复的发言（系统已折叠 ${collapsedRepeatCount} 条重复的历史消息）。本轮必须给出新信息或推进新话题：不要重提同一件事、同一段回忆或同一句开场。不要向群里提及这条系统提醒。`,
+            _debugMeta: { marker: "history.reminder" },
+            content: "[复读提醒] 已折叠 " + collapsedRepeatCount + " 条。" + reminder,
         });
     }
     const regenerationHint = options?.regenerationHint?.trim();
@@ -567,14 +582,14 @@ async function buildGroupChatPromptMessages(
 
     if (options?.forceEnableTools && !usesNativeActions && groupToolsPrompt && !llmMessages.some(m =>
         typeof m.content === "string" && m.content.includes("<available_actions"))) {
-        llmMessages.unshift({ role: "system", content: groupToolsPrompt });
+        llmMessages.unshift({ role: "system", _debugMeta: { marker: "群聊工具发现" }, content: groupToolsPrompt });
     }
     if (!isOfflineMode) {
         const sessions=loadChatSessions();
         const hint=groupHint(session,sessions);
-        if (hint) llmMessages.unshift({role:"system",content:hint});
+        if (hint) llmMessages.unshift({role:"system", _debugMeta: { marker: "群聊联系" }, content:hint});
         const notes = await localPrompt(session, sessions);
-        if (notes) llmMessages.unshift({ role: "system", content: notes });
+        if (notes) llmMessages.unshift({ role: "system", _debugMeta: { marker: "本地记忆" }, content: notes });
     }
     return { llmMessages, config, preset, regexes, nameToId, memberNames, enabledTools, userName, appTags: activeAppTags };
 }
@@ -662,7 +677,7 @@ async function runNativeGroupToolLoop(params: {
             result = await sendLLMToolRequest(config, preset, requestMessages, nativeBundle.definitions, regexes, meta, {
                 appId: "group_chat",
                 appTags,
-                debugSessionId: session.id,
+                debugSessionId: session.id, debugRound: round + 1,
                 signal,
             });
         } catch (err) {
@@ -874,7 +889,7 @@ export async function generateGroupChatCompletion(
             filteredOutput = await sendLLMRequest(config, preset, llmMessages, regexes, meta, {
                 appId: "group_chat",
                 appTags,
-                debugSessionId: session.id,
+                debugSessionId: session.id, debugRound: round + 1,
                 signal: options?.signal,
                 onReasoning: callbacks?.onReasoning,
             });
@@ -957,8 +972,8 @@ export async function generateGroupChatCompletion(
                 callbacks?.onToolResult?.(schemaContent);
                 const idx = findInsertIdx();
                 llmMessages.splice(idx, 0,
-                    { role: "assistant", content: assistantForToolContext, _debugMeta: { _fromHistory: true } },
-                    { role: "user", content: schemaContent, _debugMeta: { _fromHistory: true } },
+                    { role: "assistant", content: assistantForToolContext, _debugMeta: { marker: "工具调用", _fromHistory: true } },
+                    { role: "user", content: schemaContent, _debugMeta: { marker: "工具参数说明", _fromHistory: true } },
                 );
             }
             continue;
@@ -1005,8 +1020,8 @@ export async function generateGroupChatCompletion(
                 callbacks?.onToolResult?.(toolResultContent, { toolExecutionId });
                 const idx = findInsertIdx();
                 llmMessages.splice(idx, 0,
-                    { role: "assistant", content: assistantForToolContext, _debugMeta: { _fromHistory: true } },
-                    { role: "user", content: toolResultContent, _debugMeta: { _fromHistory: true } },
+                    { role: "assistant", content: assistantForToolContext, _debugMeta: { marker: "工具调用", _fromHistory: true } },
+                    { role: "user", content: toolResultContent, _debugMeta: { marker: "工具执行结果", _fromHistory: true } },
                 );
             }
 
@@ -1019,7 +1034,7 @@ export async function generateGroupChatCompletion(
                     finalRawOutput = await sendLLMRequest(config, preset, llmMessages, regexes, meta, {
                         appId: "group_chat",
                         appTags,
-                        debugSessionId: session.id,
+                        debugSessionId: session.id, debugRound: round + 2,
                         signal: options?.signal,
                         onReasoning: callbacks?.onReasoning,
                     });
@@ -1084,6 +1099,7 @@ export async function previewGroupPromptRequestSnapshot(
         });
         const request = buildProviderRequest(config, preset, requestMessages, { tools: nativeBundle.definitions });
         return publishDebugPromptSnapshot({
+            preview: true,
             request,
             config,
             preset,
@@ -1100,6 +1116,7 @@ export async function previewGroupPromptRequestSnapshot(
 
     const request = buildProviderRequest(config, preset, requestMessages);
     return publishDebugPromptSnapshot({
+        preview: true,
         request,
         config,
         preset,

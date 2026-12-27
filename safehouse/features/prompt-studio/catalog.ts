@@ -1,0 +1,88 @@
+import { createBuiltinPreset } from "@/lib/builtin-preset";
+import { loadPresets } from "@/lib/settings-storage";
+import { groupToolTemplate, toolTemplate, toolResultBoundary } from "@/lib/tool-prompt";
+import { CORE_MEMORY_HEADER, LONG_TERM_MEMORY_HEADER } from "@/lib/memory-injector";
+import { gapTemplate } from "@/lib/prompt-time";
+import * as status from "@/lib/chat-status-region";
+import * as bilingual from "@/lib/bilingual-prompt-defaults";
+import { defaults, titles, type ModuleId } from "./defaults";
+import { readModule, runtimePrompts, slots } from "./store";
+
+export type Entry = {
+    id: string; title: string; category: string; scene: string; source: string;
+    raw: string; current: string; state: string; edit?: ModuleId; previous?: string;
+};
+
+function category(id: string, marker?: boolean) {
+    if (/memory/i.test(id)) return "记忆系统";
+    if (/calendar/i.test(id)) return "时间与情境";
+    if (marker) return "角色与世界观";
+    if (/wake|followup|reconnect|care/.test(id)) return "后台任务";
+    if (/format|blacklist|actions|reminder/.test(id)) return "交互行为";
+    return id.startsWith("chat_") ? "基础聊天" : "其他 App";
+}
+
+export function catalog(): Entry[] {
+    const factory = createBuiltinPreset();
+    const local = loadPresets().find(p => p.builtIn) ?? factory;
+    const effective = runtimePrompts(local);
+    const entries: Entry[] = (Object.keys(defaults) as ModuleId[]).map(id => {
+        const v = readModule(id);
+        const history = id.startsWith("history.");
+        const parent = Object.keys(slots).find(k => slots[k]?.includes(id));
+        const parentPrompt = local.prompts.find(p => p.identifier === parent);
+        const present = !parent || (parentPrompt?.content.split("\n").includes(defaults[id]) &&
+            (local.prompt_order?.find(p => p.identifier === parent)?.enabled ?? parentPrompt.enabled));
+        return {
+            id, edit: id, title: titles[id], category: history ? "记忆系统" : "基础聊天",
+            scene: history ? "私聊与群聊 · 所有预设 · 提醒仅在近期折叠时触发" : "内置预设 · " + (id === "group.style" ? "群聊" : "私聊") + "文字模式",
+            source: "features/prompt-studio/defaults.ts → " + (history ? "chat-engine / group-chat-engine" : "runtimePrompts → " + parent),
+            raw: defaults[id], current: v.enabled && present ? v.text : "", previous: v.previous,
+            state: (v.changed ? "已覆盖" : "默认") + (v.enabled ? " · 开启" : " · 关闭") + (present ? "" : " · 上级模板关闭或已改写，未注入"),
+        };
+    });
+    for (const p of factory.prompts) {
+        const actual = effective.find(item => item.identifier === p.identifier);
+        const enabled = actual && (local.prompt_order?.find(item => item.identifier === p.identifier)?.enabled ?? actual.enabled);
+        const customized = local.prompts.find(item => item.identifier === p.identifier)?.content !== p.content;
+        entries.push({
+            id: p.identifier, title: p.name, category: category(p.identifier, p.marker),
+            scene: p.tags?.join(" + ") || "按预设顺序与上下文命中",
+            source: "lib/builtin-preset.ts → lib/llm-prompt-assembler.ts · " + (p.marker ? "getMarkerContent" : "buildProcessingOrder"),
+            raw: p.content, current: enabled ? actual.content : "",
+            state: (p.marker ? "动态数据 · 展开值见请求" : "协议或专用模板 · 只读") +
+                (enabled ? " · 按场景" : " · 未启用或缺失") + (customized && actual ? " · 本地编辑" : ""),
+        });
+    }
+    function locked(id: string, title: string, category: string, scene: string, source: string, raw: string) {
+        entries.push({ id, title, category, scene, source, raw, current: raw, state: "动态模板 · 只读 · 按条件触发" });
+    }
+    locked("core.header", "核心记忆前言", "记忆系统", "有核心记忆时", "lib/memory-injector.ts → formatCoreMemories", CORE_MEMORY_HEADER);
+    locked("long.header", "长期记忆前言", "记忆系统", "检索命中时", "lib/memory-injector.ts → formatLongTermMemories", LONG_TERM_MEMORY_HEADER);
+    locked("gap", "聊天间隔", "时间与情境", "时间感知开启且相隔至少 30 分钟", "lib/prompt-time.ts → buildTurnGapNote", gapTemplate);
+    locked("tool.result", "执行结果约束", "工具调用", "原生及文本工具返回后", "lib/chat-engine.ts / lib/tool-executor.ts → toolResultBoundary", toolResultBoundary);
+    locked("tools", "私聊动作发现", "工具调用", "启用文本工具", "lib/tool-prompt.ts → formatToolsForPrompt", toolTemplate);
+    locked("groupTools", "群聊动作发现", "工具调用", "群聊启用文本工具", "lib/tool-prompt.ts → formatGroupToolsForPrompt", groupToolTemplate);
+    for (const [key, value] of Object.entries(status)) {
+        if (key.startsWith("NATIVE_STATUS_REGION_") && typeof value === "string") {
+            locked(key, key.replace("NATIVE_STATUS_REGION_", "原生状态栏 · "), "交互行为", "会话使用原生状态栏", "lib/chat-status-region.ts → resolveStatusRegion*", value);
+        }
+    }
+    for (const [key, value] of Object.entries(bilingual)) {
+        if (typeof value === "string") locked(key, key, "交互行为", "双语开启 · 可由会话覆盖", "lib/bilingual-prompt-defaults.ts → resolveBilingualPrompt", value);
+    }
+    return entries;
+}
+
+export const macros: Record<string, string> = {
+    state: "上一轮角色状态", char: "角色名", user: "用户名", group: "群名", groupRoster: "群成员", timeContext: "当前时间与时区",
+    gap: "聊天间隔", last: "上条时间", toolList: "已授权工具列表", customStickers: "可用表情包", stickerExample: "表情示例",
+    statusRegionComposition: "状态区组成", statusRegionSection: "状态区格式", statusRegionExampleLine: "状态示例行",
+    statusRegionFullExample: "完整状态示例", chatBilingualInstruction: "双语协议", offlineBilingualInstruction: "线下双语协议",
+    offlineSummaryTag: "总结标签", customAppRichMediaDirectives: "应用富媒体标记", count: "跟进次数", delay: "跟进延迟",
+    timedWakeElapsedMinutes: "唤醒间隔分钟", timedWakeIntent: "唤醒意图", periodCareContext: "关怀上下文",
+    diaryEntryContext: "日记素材", noteWallContext: "留言墙", vnBeats: "剧情节拍", vnCurrentBeat: "当前节拍",
+    vnScenes: "场景", vnSprites: "立绘", affinity: "好感度", xiaohongshuBilingualInstruction: "双语规则",
+    xiaohongshuCommentContext: "评论", xiaohongshuMentionContext: "提及", xiaohongshuFeedContext: "动态",
+    xiaohongshuUserPostContext: "用户帖子",
+};

@@ -1,5 +1,6 @@
 "use client";
 
+import { Studio } from "@/features/prompt-studio/Studio";
 import { useState, useEffect, useRef, useContext, useCallback, useMemo } from "react";
 import { Plus, Upload, Download, Trash2, RotateCcw, ChevronLeft, ChevronDown, GripVertical, MessageSquare, AlertCircle, Maximize2, Copy, Replace } from "lucide-react";
 import {
@@ -116,6 +117,7 @@ const AutoResizeTextarea = ({ value, onChange, placeholder, style, rows = 1, cla
 };
 
 export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) {
+    const [studio, setStudio] = useState(false);
     const [presets, setPresets] = useState<PresetConfig[]>([]);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [viewMode, setViewMode] = useState<"list" | "detail">("list");
@@ -635,6 +637,8 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
                 <>
                     <div className="flex items-center">
                         <h2 className="m-0 mx-2 ts-28 font-bold italic leading-none text-black">Presets</h2>
+                        <button className="sh-studio-open" onClick={() => setStudio(true)}>Prompt Studio · 内置</button>
+                        {studio && <Studio close={() => setStudio(false)}/>}
                     </div>
 
                     {presets.length === 0 ? (
