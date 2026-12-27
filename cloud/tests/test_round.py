@@ -68,12 +68,12 @@ class RoundTests(unittest.TestCase):
 
     def test_competing_round_has_only_one_winner(self):
         def competing_model(*args):
-            other = HeartbeatEngine(CloudStore(self.store.db_path), llm_caller=lambda *a: SEND)
+            other = HeartbeatEngine(CloudStore(self.store.db_path), llm_caller=lambda *a: self.fail("duplicate call"))
             other.tick(now_ms=NOW)
             return SEND
 
         engine = HeartbeatEngine(self.store, llm_caller=competing_model)
-        self.assertEqual(engine.tick(now_ms=NOW), [])
+        self.assertEqual(engine.tick(now_ms=NOW)[0]["status"], "sent")
         self.assertEqual(len(self.store.pull_undelivered()), 2)
 
     def test_schedule_failure_rolls_back_messages(self):
@@ -138,3 +138,39 @@ class RoundTests(unittest.TestCase):
         row = self.store.get_schedule("A")
         self.assertEqual((row["daily_date"], row["daily_count"]), ("1970-01-02", 1))
         self.assertEqual(row["last_sent_ms"], 86401000)
+
+    def test_expired_lease_cannot_commit_or_remove_successor(self):
+        other = CloudStore(self.store.db_path)
+        sched = self.store.get_schedule("A")
+        with patch("safehouse_cloud.store.time.time", return_value=10):
+            with self.store.generation_lease("A", sched) as old:
+                with other.generation_lease("A", sched) as blocked:
+                    self.assertIsNone(blocked)
+                with patch("safehouse_cloud.store.time.time", return_value=131):
+                    with other.generation_lease("A", sched) as fresh:
+                        self.assertTrue(fresh)
+                        self.assertIsNone(self.store.finish_round(
+                            "A", "A", sched, NOW, "day", 0, NOW, ["stale"], False, lambda _: True, old))
+        self.assertFalse(self.store.pull_undelivered())
+
+    def test_second_process_cannot_acquire_active_lease(self):
+        import subprocess
+        import sys
+        from pathlib import Path
+        from safehouse_cloud import store
+        script = """
+import sys
+from safehouse_cloud.store import CloudStore
+db = CloudStore(sys.argv[1])
+with db.generation_lease('A', db.get_schedule('A')) as lease:
+    print('acquired' if lease else 'busy')
+"""
+        def probe():
+            return subprocess.check_output(
+                [sys.executable, "-B", "-c", script, str(self.store.db_path)],
+                cwd=Path(store.__file__).resolve().parents[1], text=True, timeout=10,
+            ).strip()
+
+        with self.store.generation_lease("A", self.store.get_schedule("A")):
+            self.assertEqual(probe(), "busy")
+        self.assertEqual(probe(), "acquired")

@@ -233,6 +233,8 @@ class HeartbeatEngine:
             if not force and sched and cur_ms < int(sched["next_wake_ms"]):
                 continue
 
+            owner = None
+
             def finish(messages: list[str], followup: bool = False):
                 completed = clock_ms()
                 day = datetime.fromtimestamp(completed / 1000, tz=device_zone).date().isoformat()
@@ -241,7 +243,7 @@ class HeartbeatEngine:
                     str(char.get("frequency") or "medium"),
                 )
                 return self.store.finish_round(char_id, char_name, sched, next_wake, day,
-                                               count_for(day), completed, messages, followup, is_current)
+                                               count_for(day), completed, messages, followup, is_current, owner)
 
             if not force and (sched is None or (
                 char.get("limitCountEnabled")
@@ -268,28 +270,34 @@ class HeartbeatEngine:
                 f"【最近对话】\n{recent_lines}\n"
             )
 
-            if not is_current(self.store.load_state() or {}):
-                continue
-            try:
-                decision = self.llm_caller(api, DECISION_SYSTEM_PROMPT, user_prompt)
-            except Exception as exc:
-                finish([])
-                results.append({"characterId": char_id, "characterName": char_name, "status": "error", "error": str(exc)})
-                continue
-
-            should_send = decision.get("send") is True
-            raw_msgs = decision.get("messages") if isinstance(decision.get("messages"), list) else []
-            clean_msgs = []
-            for message in raw_msgs:
-                if not isinstance(message, str):
+            with self.store.generation_lease(char_id, sched) as owner:
+                if owner is None:
+                    if force:
+                        results.append({"characterId": char_id, "characterName": char_name,
+                                        "status": "error", "error": "该角色正在生成消息，请稍后再试"})
                     continue
-                text = re.sub(r"[\[【]\s*(?:表情包?|贴纸|貼紙|sticker|stamp|スタンプ|CHAT_EMOJI)\s*[:：][^\]】]*[\]】]", "", message, flags=re.I).strip()
-                if text:
-                    clean_msgs.append(text)
-                if len(clean_msgs) == 3:
-                    break
+                if not is_current(self.store.load_state() or {}):
+                    continue
+                try:
+                    decision = self.llm_caller(api, DECISION_SYSTEM_PROMPT, user_prompt)
+                except Exception as exc:
+                    finish([])
+                    results.append({"characterId": char_id, "characterName": char_name, "status": "error", "error": str(exc)})
+                    continue
 
-            emitted = finish(clean_msgs if should_send else [], decision.get("toolFollowup") is True)
+                should_send = decision.get("send") is True
+                raw_msgs = decision.get("messages") if isinstance(decision.get("messages"), list) else []
+                clean_msgs = []
+                for message in raw_msgs:
+                    if not isinstance(message, str):
+                        continue
+                    text = re.sub(r"[\[【]\s*(?:表情包?|贴纸|貼紙|sticker|stamp|スタンプ|CHAT_EMOJI)\s*[:：][^\]】]*[\]】]", "", message, flags=re.I).strip()
+                    if text:
+                        clean_msgs.append(text)
+                    if len(clean_msgs) == 3:
+                        break
+
+                emitted = finish(clean_msgs if should_send else [], decision.get("toolFollowup") is True)
             if emitted is None:
                 continue
             if not emitted:

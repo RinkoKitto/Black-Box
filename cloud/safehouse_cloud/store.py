@@ -52,6 +52,11 @@ class CloudStore:
                     daily_date TEXT NOT NULL DEFAULT '',
                     daily_count INTEGER NOT NULL DEFAULT 0
                 );
+                CREATE TABLE IF NOT EXISTS generation_leases (
+                    character_id TEXT PRIMARY KEY,
+                    owner TEXT NOT NULL,
+                    expires_at REAL NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS outbox_messages (
                     id TEXT PRIMARY KEY,
                     character_id TEXT NOT NULL,
@@ -230,13 +235,43 @@ class CloudStore:
             "toolFollowup": tool_followup,
         }
 
+    @contextmanager
+    def generation_lease(self, character_id: str, expected_schedule: dict | None) -> Iterator[str | None]:
+        """Serialize callers sharing one database without holding SQLite open during HTTP."""
+        owner = uuid.uuid4().hex
+        acquired = False
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM character_schedule WHERE character_id = ?",
+                               (character_id,)).fetchone()
+            if (dict(row) if row else None) == expected_schedule:
+                now = time.time()
+                acquired = conn.execute("""
+                    INSERT INTO generation_leases VALUES (?, ?, ?)
+                    ON CONFLICT(character_id) DO UPDATE SET owner=excluded.owner, expires_at=excluded.expires_at
+                    WHERE generation_leases.expires_at <= ?
+                """, (character_id, owner, now + 120, now)).rowcount == 1
+        try:
+            yield owner if acquired else None
+        finally:
+            if acquired:
+                with self._lock, self._connect() as conn:
+                    conn.execute("DELETE FROM generation_leases WHERE character_id=? AND owner=?",
+                                 (character_id, owner))
+
     def finish_round(self, character_id: str, character_name: str, expected_schedule: dict | None,
                      next_wake: int, today: str, daily_count: int, now_ms: int,
-                     messages: list[str], followup: bool, is_current: Callable[[dict], bool]
+                     messages: list[str], followup: bool, is_current: Callable[[dict], bool],
+                     owner: str | None = None
                      ) -> list[dict] | None:
         """Commit only if no other worker advanced this schedule. None means stale."""
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            if owner is not None and not conn.execute(
+                "SELECT 1 FROM generation_leases WHERE character_id=? AND owner=? AND expires_at>?",
+                (character_id, owner, time.time()),
+            ).fetchone():
+                return None
             state = conn.execute("SELECT payload_json FROM sync_state WHERE id = 1").fetchone()
             if not state or not is_current(json.loads(state[0])):
                 return None
