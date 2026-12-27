@@ -154,9 +154,11 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
         };
     }, []);
 
-    const tagGroups = useMemo(() => [
-        ...CONTENT_SCOPE_TAG_GROUPS,
-    ], [presets]);
+    const tagGroups = useMemo(() => {
+        const legacy = new Set(["moments", "diary", "xiaohongshu", "story", "vn", "game", "reading", "cocreate"]);
+        const used = new Set(presets.find(p => p.id === editingId)?.prompts.flatMap(p => getScopedPromptTags(p)));
+        return CONTENT_SCOPE_TAG_GROUPS.filter(group => !legacy.has(group.id) || used.has(group.id));
+    }, [editingId, presets]);
 
     const tagProfiles = useMemo(() => flattenTagGroups(tagGroups), [tagGroups]);
 

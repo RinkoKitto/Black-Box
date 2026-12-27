@@ -297,7 +297,10 @@ export const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
             </div>
 
             {showPlusMenu && <PlusMenu close={onClosePanels} open={onOpenRichModal}
-                extensions={!isGroup && sessionId && getRegisteredApp("feature:meet") ?{invite:()=>void openApp("feature:meet",{invite:sessionId})}:undefined}
+                extensions={!isGroup && sessionId ? {
+                    invite: getRegisteredApp("feature:meet") ? () => void openApp("feature:meet",{invite:sessionId}) : undefined,
+                    viewPhone: getRegisteredApp("feature:bot-phone") ? () => void openApp("feature:bot-phone",{sessionId}) : undefined,
+                } : undefined}
                 generating={isGenerating} more={onTriggerAIResponse} reroll={onRerollLastReply} />}
             {showEmojiPanel && (
                 <EmojiPanel

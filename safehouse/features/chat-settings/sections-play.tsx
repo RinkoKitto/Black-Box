@@ -3,10 +3,10 @@
 // features/chat-settings/sections-play.tsx — 场景与玩法、自主行为、续火花、表情包、一起听、翻译、异地天气、语音进阶、翻手机、桌宠、外观接口
 
 import { useRef, useState } from "react";
-import { Bookmark, Flame, Heart, MessageCircleHeart, Sailboat, Ship, Trash2, Upload, Lock } from "lucide-react";
+import { Bookmark, Flame, Heart, MessageCircleHeart, Sailboat, Ship, Trash2, Upload } from "lucide-react";
 import type { ChatSettingsUiState, SafehouseChatSettingsData, VoiceLibraryItem } from "./types";
-import { loadChatSessions, loadChatContacts } from "@/lib/chat-storage";
-import { loadCharacters } from "@/lib/character-storage";
+import { getRegisteredApp } from "@/lib/core/app-registry";
+import { openApp } from "@/lib/core/app-navigation";
 import { translationLanguages } from "@/lib/chat-language";
 import { CssCodeEditor } from "@/components/ui/css-code-editor";
 import { StreakCount } from "@/features/chat-history/interaction";
@@ -410,53 +410,12 @@ export function VoiceSection({ data, onChange, uiState, onUpdateUiState }: PlayS
     );
 }
 
-export function PhonePeekSection({ data, onChange }: PlaySectionProps) {
-    const sessions = loadChatSessions();
-    const contacts = loadChatContacts();
-    const chars = loadCharacters();
-
-    const toggleLock = (sid: string) => {
-        const exists = data.lockedSessionIds.includes(sid);
-        onChange({ lockedSessionIds: exists ? data.lockedSessionIds.filter((id) => id !== sid) : [...data.lockedSessionIds, sid] });
-    };
-
-    const sessionLabel = (sid: string) => {
-        const s = sessions.find((x) => x.id === sid);
-        if (!s) return sid;
-        if (s.isGroup) return s.groupName || "群聊";
-        const c = contacts.find((ct) => ct.id === s.contactId);
-        const ch = chars.find((x) => x.id === (c?.characterId || s.contactId));
-        return s.alias || ch?.name || "会话";
-    };
-
-    return (
-        <>
-            <SettingSwitchRow label="允许角色翻我的手机" desc="上锁的对话不会被读取" checked={data.phonePeekEnabled} onChange={(v) => onChange({ phonePeekEnabled: v })} />
-            {data.phonePeekEnabled && (
-                <>
-                    <SettingSwitchRow label="消息（你和其他人的对话）" checked={data.peekApps.messages} onChange={(v) => onChange({ peekApps: { ...data.peekApps, messages: v } })} />
-                    <SettingSwitchRow label="日历（接下来的行程）" checked={data.peekApps.calendar} onChange={(v) => onChange({ peekApps: { ...data.peekApps, calendar: v } })} />
-                    <SettingSwitchRow label="每次翻之前先问我" checked={data.peekAskFirst} onChange={(v) => onChange({ peekAskFirst: v })} />
-                    <SettingSwitchRow label="允许 TA 动我的手机（可撤销）" badge="入口" checked={data.peekAllowActions} onChange={(v) => onChange({ peekAllowActions: v })} />
-                    <div className="px-4 py-3 space-y-2">
-                        <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-slate-700">
-                            <Lock className="w-3.5 h-3.5 text-slate-400" /> 上锁的对话
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                            {sessions.map((s) => {
-                                const locked = data.lockedSessionIds.includes(s.id);
-                                return (
-                                    <button key={s.id} type="button" onClick={() => toggleLock(s.id)} className={`px-2.5 py-1 rounded-lg text-[12px] border ${locked ? "bg-slate-900 text-white border-slate-900" : "bg-slate-50 text-slate-600 border-slate-200"}`}>
-                                        {locked ? "🔒 " : ""}{sessionLabel(s.id)}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    </div>
-                </>
-            )}
-        </>
-    );
+export function PhonePeekSection({ actor }: { actor: string }) {
+    if (!actor || !getRegisteredApp("feature:bot-phone")) return <p className="p-4">请从角色私聊打开查手机。</p>;
+    return <button type="button" className="w-full px-4 py-3 text-left" onClick={() => void openApp("feature:bot-phone", { actor })}>
+        看看 TA 的手机
+        <small className="block opacity-60">仅限角色的虚构手机，锁屏密码由 TA 设置。</small>
+    </button>;
 }
 
 export function MascotSection({ data, onChange }: PlaySectionProps) {

@@ -1,4 +1,5 @@
 import { allowModelTool } from "@/features/memory/policy";
+import { isAppToolEffectAllowed } from "./core/app-permissions";
 import { listRegisteredTools } from "./core/tool-registry";
 import type {
     CompositeToolConfig,
@@ -302,7 +303,7 @@ export type EnabledTool = {
     mcpTools?: McpDiscoveredTool[];
 };
 
-export function getEnabledTools(appId?: string): EnabledTool[] {
+export function getEnabledTools(appId?: string, characterId?: string): EnabledTool[] {
     const tools: EnabledTool[] = [];
 
     const restTools = loadRestTools();
@@ -425,6 +426,8 @@ export function getEnabledTools(appId?: string): EnabledTool[] {
     if (appId==="chat" || appId==="group_chat") {
         for(const entry of listRegisteredTools()) {
             if(!entry.chatScopes?.includes(appId) || !entry.parameters || tools.some(t=>t.name===entry.name)) continue;
+            if (characterId && (!isAppToolEffectAllowed(entry.ownerFeature, entry.effect ?? "read", characterId) ||
+                (entry.availableTo && !entry.availableTo(characterId)))) continue;
             tools.push({name:entry.name,description:entry.description || entry.name,
                 parameterSchema:JSON.stringify(entry.parameters),source:"internal",sourceId:"registry/"+entry.ownerFeature+"/"+entry.name});
         }

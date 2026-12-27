@@ -70,6 +70,8 @@ export interface RegisteredToolEntry {
   /** Optional parameter schema metadata for self-describing tools. */
   parameters?: Record<string, unknown>;
   chatScopes?: ("chat" | "group_chat")[];
+  /** Only advertise an app action after its character-specific resource exists. */
+  availableTo?: (characterId: string) => boolean;
   /** Optional human-readable preview of a pending call (e.g. "添加日程：明天 19:00 晚饭"). */
   preview?: (args: Record<string, unknown>) => string;
   /** Side-effect classification for permission & replay protection (defaults to "read"). */
@@ -181,7 +183,10 @@ export async function executeRegisteredTool(
   // 3. Tool replay / idempotency protection: mutating tools (`write` | `delete`) with a `requestId`
   // return their cached successful result on retry instead of duplicating side effects.
   const isMutating = effect === "write" || effect === "delete";
-  const replayKey = isMutating && ctx.requestId ? buildReplayKey(call, ctx.requestId) : null;
+  // The same incoming request id can be reused by separate characters or branches.
+  const scope = JSON.stringify([ctx.characterId, ctx.sessionId, !!ctx.isGroup, !!ctx.isIsolatedBranch, ctx.memoryWriteScope]);
+  const scopedRequest = ctx.requestId && `${ctx.requestId}::${scope}`;
+  const replayKey = isMutating && scopedRequest ? buildReplayKey(call, scopedRequest) : null;
   if (replayKey) {
     const cached = replayCache.get(replayKey);
     if (cached) {
@@ -191,7 +196,7 @@ export async function executeRegisteredTool(
 
   // 4. Optional per-request call count cap (prevents runaway tool loops).
   if (ctx.requestId && typeof entry.maxCallsPerRequest === "number" && entry.maxCallsPerRequest > 0) {
-    const countKey = `${ctx.requestId}::${call.name}`;
+    const countKey = `${scopedRequest}::${call.name}`;
     const used = requestCallCounts.get(countKey) ?? 0;
     if (used >= entry.maxCallsPerRequest) {
       return {

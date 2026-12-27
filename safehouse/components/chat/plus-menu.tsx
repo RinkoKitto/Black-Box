@@ -8,12 +8,11 @@ import {
   CreditCard,
   Mail,
   CalendarPlus,
-  Smartphone,
   ScanEye,
 } from "lucide-react";
 import type { RichModalKind } from "./chat-text-input-bar";
 
-type FutureAction = "invite" | "sharePhone" | "viewPhone";
+type FutureAction = "invite" | "viewPhone";
 type Props = {
   close: () => void;
   open: (kind: RichModalKind) => void;
@@ -55,8 +54,7 @@ export function PlusMenu({ close, open, generating, more, reroll, extensions }: 
         {row(CreditCard, "转账", () => open("transfer"))}
         {row(Mail, "发红包", () => open("red_packet"))}
         {row(CalendarPlus, "发邀请函", extensions?.invite)}
-        {row(Smartphone, "让 TA 看我的手机", extensions?.sharePhone)}
-        {row(ScanEye, "看看 TA 的手机", extensions?.viewPhone)}
+        {extensions?.viewPhone && row(ScanEye, "看看 TA 的手机", extensions.viewPhone)}
       </div>
     </>
   );

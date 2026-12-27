@@ -145,7 +145,7 @@ const SECTION_METAS: Record<ChatSettingsSectionId, SectionMeta> = {
         getQuickToggle: (d) => d.voiceEnabled,
         setQuickToggle: (_, v) => ({ voiceEnabled: v }),
     },
-    phonePeek: { id: "phonePeek", title: "谁能翻我的手机", keywords: "翻手机 查手机 上锁 权限" },
+    phonePeek: { id: "phonePeek", title: "查手机", keywords: "翻手机 查手机 锁屏 密码" },
     mascot: {
         id: "mascot",
         title: "桌宠设置",
@@ -462,7 +462,7 @@ export function SafehouseChatSettings({
             case "translation": return <TranslationSection {...playProps} />;
             case "world": return <WorldSection {...playProps} characterId={characterId} roleZone={character?.timeZone} />;
             case "voice": return <VoiceSection {...playProps} />;
-            case "phonePeek": return <PhonePeekSection {...playProps} />;
+            case "phonePeek": return <PhonePeekSection actor={characterId} />;
             case "mascot": return <MascotSection {...playProps} />;
             case "appearance": return <AppearanceSection {...playProps} />;
         }

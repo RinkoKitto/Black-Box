@@ -29,8 +29,8 @@ function Detail({ item, refresh }: { item: Entry; refresh: () => void }) {
             setBusy(false);
         }
     };
-    const plain = item.id === "history.reminder";
-    const keys = new Set([...((item.edit && !item.id.startsWith("history.")) ? ["char","user","timeContext"] : []),
+    const plain = item.id === "history.reminder" || item.id.startsWith("phone.");
+    const keys = new Set([...((item.edit && !plain && !item.id.startsWith("history.")) ? ["char","user","timeContext"] : []),
         ...Array.from((plain ? "" : text + item.raw).matchAll(/{{([^{}]+)}}/g), m => m[1])]);
     const update = (reset: boolean) => {
         if (!item.edit) return;
@@ -55,7 +55,7 @@ function Detail({ item, refresh }: { item: Entry; refresh: () => void }) {
         {item.edit && <>
             <label><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} /> 启用</label>
             {item.id !== "history.collapse" && <textarea aria-label="覆盖内容" rows={5} value={text} onChange={e => setText(e.target.value)}/>}
-            {plain && <small>纯文本追加，不展开宏。</small>}
+            {plain && <small>纯文本，不展开宏。</small>}
             <div><button disabled={enabled && !text.trim()} onClick={() => update(false)}>保存</button>
             <button onClick={() => update(true)}>恢复默认</button></div>
         </>}

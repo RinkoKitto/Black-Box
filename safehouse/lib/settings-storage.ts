@@ -1,4 +1,4 @@
-import { refreshFactoryText } from "@/features/prompt-studio/upgrade";
+import { pruneRetired, refreshFactoryText } from "@/features/prompt-studio/upgrade";
 import type {
     PresetConfig,
     WorldBookConfig,
@@ -208,7 +208,11 @@ export function loadPresets(): PresetConfig[] {
             savePresets(presets);
         }
 
-        if (existingBuiltin) refreshFactoryText(existingBuiltin, createBuiltinPreset);
+        if (existingBuiltin) {
+            const pruned = pruneRetired(existingBuiltin);
+            refreshFactoryText(existingBuiltin, createBuiltinPreset);
+            if (pruned) savePresets(presets);
+        }
         return presets;
     } catch {
         return [];

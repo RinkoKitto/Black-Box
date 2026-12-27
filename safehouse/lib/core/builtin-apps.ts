@@ -14,6 +14,7 @@ import { healthApp } from "@/features/health";
 import { cinemaApp } from "@/features/cinema";
 import { charactersApp } from "@/features/characters";
 import { mcpToolsApp } from "@/features/mcp";
+import { botPhone } from "@/features/bot-phone";
 import { coupleSpaceApp } from "@/features/couple-space";
 import { registerMemoryFeatureTools } from "@/features/memory/tools";
 import { registerSystemTools } from "@/lib/tools/system-tools";
@@ -36,6 +37,7 @@ export function ensureBuiltinAppsRegistered(): void {
   charactersApp.register();
   mcpToolsApp.register();
   coupleSpaceApp.register();
+  botPhone.register();
 
   // Pluggable core AI tool modules (Memory + System utilities)
   registerMemoryFeatureTools();

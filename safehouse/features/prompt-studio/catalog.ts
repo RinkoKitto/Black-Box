@@ -15,6 +15,7 @@ export type Entry = {
 };
 
 function category(id: string, marker?: boolean) {
+    if (id.endsWith("_tools")) return "工具调用";
     if (/memory/i.test(id)) return "记忆系统";
     if (/calendar/i.test(id)) return "时间与情境";
     if (marker) return "角色与世界观";
@@ -45,19 +46,20 @@ export function catalog(presetId?: string): Entry[] {
     const entries: Entry[] = (Object.keys(defaults) as ModuleId[]).map(id => {
         const v = readModule(id);
         const history = id.startsWith("history.");
+        const phone = id.startsWith("phone.");
         const parent = Object.keys(slots).find(k => slots[k]?.includes(id));
         const parentPrompt = local.prompts.find(p => p.identifier === parent);
         const present = !parent || (parentPrompt?.content.split("\n").includes(defaults[id]) &&
             (local.prompt_order?.find(p => p.identifier === parent)?.enabled ?? parentPrompt.enabled));
         return {
-            id, edit: id, title: titles[id], category: history ? "记忆系统" : "基础聊天",
-            scene: history ? "私聊与群聊 · 所有预设 · 提醒仅在近期折叠时触发" : "内置预设 · " + (id === "group.style" ? "群聊" : "私聊") + "文字模式",
-            source: "features/prompt-studio/defaults.ts → " + (history ? "chat-engine / group-chat-engine" : "runtimePrompts → " + parent),
+            id, edit: id, title: titles[id], category: phone ? "查手机" : history ? "记忆系统" : "基础聊天",
+            scene: phone ? (id === "phone.setup" ? "首次创建 · 所有角色" : "已创建手机的主线私聊 · 所有预设") : history ? "私聊与群聊 · 所有预设 · 提醒仅在近期折叠时触发" : "内置预设 · " + (id === "group.style" ? "群聊" : "私聊") + "文字模式",
+            source: phone ? "features/bot-phone" : "features/prompt-studio/defaults.ts → " + (history ? "chat-engine / group-chat-engine" : "runtimePrompts → " + parent),
             raw: defaults[id], current: v.enabled && present ? v.text : "", previous: v.previous,
             state: (v.changed ? "已覆盖" : "默认") + (v.enabled ? " · 开启" : " · 关闭") + (present ? "" : " · 上级模板关闭或已改写，未注入"),
         };
     });
-    if (!local.builtIn) entries.splice(0, entries.length, ...entries.filter(e => e.id.startsWith("history.")));
+    if (!local.builtIn) entries.splice(0, entries.length, ...entries.filter(e => e.id.startsWith("history.") || e.id.startsWith("phone.")));
     for (const p of local.builtIn ? factory.prompts : local.prompts) {
         const stored = local.prompts.find(item => item.identifier === p.identifier);
         const actual = effective.find(item => item.identifier === p.identifier);
@@ -96,6 +98,7 @@ export function catalog(presetId?: string): Entry[] {
 }
 
 export const macros: Record<string, string> = {
+    tools: "私聊可用工具，原生调用时由接口提供", groupTools: "群聊可用工具",
     state: "上一轮角色状态", char: "角色名", user: "用户名", group: "群名", groupRoster: "群成员", timeContext: "当前时间与时区",
     gap: "聊天间隔", last: "上条时间", toolList: "已授权工具列表", customStickers: "可用表情包", stickerExample: "表情示例",
     statusRegionComposition: "状态区组成", statusRegionSection: "状态区格式", statusRegionExampleLine: "状态示例行",
