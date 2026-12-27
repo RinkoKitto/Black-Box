@@ -2,8 +2,10 @@
 from array import array
 from contextlib import closing
 import hashlib
+import heapq
 import json
 import math
+from operator import mul
 import re
 import sqlite3
 import time
@@ -167,7 +169,7 @@ def _cosine_blob(query_arr, query_norm, blob, norm):
     vec.frombytes(blob)
     if len(vec) != len(query_arr):
         return 0.0
-    dot = math.fsum(a * b for a, b in zip(query_arr, vec))
+    dot = math.fsum(map(mul, query_arr, vec))
     return dot / (query_norm * norm)
 
 
@@ -606,14 +608,22 @@ class Store:
             f'JOIN memories m ON m.id = e.owner_id '
             f'WHERE e.owner_type="memory" AND e.tenant=? AND e.character=? AND e.model=? AND e.dim=? '
             f'AND m.tenant=? AND m.character=? AND m.status IN ({placeholders})',
-            (tenant, character, model, qdim, tenant, character, *statuses)).fetchall()
-        scored = []
-        for mid, text, blob, norm in rows:
-            score = _cosine_blob(qarr, qnorm, blob, norm)
-            if score >= min_score:
-                scored.append((score, mid, text))
-        scored.sort(key=lambda item: (-item[0], -item[1]))
-        return [(mid, text, score) for score, mid, text in scored[:limit]]
+            (tenant, character, model, qdim, tenant, character, *statuses))
+
+        # At most one vector per memory/model. On ties the newer ID wins.
+        best = []
+        with closing(rows):
+            if limit <= 0:
+                return []
+            for mid, text, blob, norm in rows:
+                score = _cosine_blob(qarr, qnorm, blob, norm)
+                if score >= min_score:
+                    hit = (score, mid, text)
+                    if len(best) < limit:
+                        heapq.heappush(best, hit)
+                    elif hit > best[0]:
+                        heapq.heapreplace(best, hit)
+        return [(mid, text, score) for score, mid, text in sorted(best, reverse=True)]
 
     def search_rows(self, tenant, character, query, limit=5, *, include_cold=False):
         self.scope(tenant, character)
