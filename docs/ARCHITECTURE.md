@@ -80,8 +80,11 @@ export const demoApp = defineApp({
 | 修改内容 | 维护位置 | 边界 |
 | --- | --- | --- |
 | 桌面聊天横幅 | components/desktop/chat-notice.tsx | 组件持有事件监听、计时器与手势。桌面只负责提供当前会话和打开回调 |
-| 音乐浮层 | features/music/shell-overlays.tsx | 播放器和悬浮窗按需加载，桌面通过控制器收起播放器 |
+| 音乐浮层 | features/music/shell-overlays.tsx | 通过 defineApp 的 ShellOverlay 注册，监听 collapse-app-overlays 收起播放器。浮层负责样式及监听清理 |
 | 旧应用卡片 | components/chat/app-card-bubble.tsx | 历史内容只读。保留沙箱与可读标签，不恢复旧启动协议 |
+| 会话与联系人合并 | lib/chat/normalize.ts | 通过参数读取最后可见消息，返回最终会话映射，不写库 |
+| 聊天流式解析 | lib/chat/stream.ts | SSE 分帧、时间戳处理、文本和推理增量。工具调用编排仍在 chat-engine |
+| 旧表升级 | lib/chat-db.ts | 同一事务导入三个旧表，提交成功后标记。原始数据损坏时保留旧键，排查后再重试 |
 | 聊天记录、会话、提示音类型 | lib/chat/types.ts | 只声明类型。数据库读写和迁移仍留在 chat-storage 与 chat-db |
 | 视觉上下文限额 | lib/chat/vision-policy.ts | 纯规则，不访问数据库和网络。会替换传入数组中的元素，传入提示词专用数组 |
 | 图片读取与转换 | lib/chat/vision.ts | 负责 Blob、远程图片、GIF 和压缩。请求编排留在 chat-engine |
