@@ -9,7 +9,8 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
+from datetime import datetime, timezone
 
 from .world import normalize_world, zone
 
@@ -177,18 +178,22 @@ class CloudStore:
             final_last = last_sent_ms if last_sent_ms is not None else (prev["last_sent_ms"] if prev else 0)
             final_date = daily_date if daily_date is not None else (prev["daily_date"] if prev else "")
             final_count = daily_count if daily_count is not None else (prev["daily_count"] if prev else 0)
-            conn.execute(
-                """
-                INSERT INTO character_schedule (character_id, next_wake_ms, last_sent_ms, daily_date, daily_count)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(character_id) DO UPDATE SET
-                    next_wake_ms = excluded.next_wake_ms,
-                    last_sent_ms = excluded.last_sent_ms,
-                    daily_date = excluded.daily_date,
-                    daily_count = excluded.daily_count
-                """,
-                (character_id, int(next_wake_ms), int(final_last), final_date, int(final_count)),
-            )
+            self._write_schedule(conn, character_id, next_wake_ms, final_last, final_date, final_count)
+
+    @staticmethod
+    def _write_schedule(conn, character_id, next_wake_ms, final_last, final_date, final_count):
+        conn.execute(
+            """
+            INSERT INTO character_schedule (character_id, next_wake_ms, last_sent_ms, daily_date, daily_count)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(character_id) DO UPDATE SET
+                next_wake_ms = excluded.next_wake_ms,
+                last_sent_ms = excluded.last_sent_ms,
+                daily_date = excluded.daily_date,
+                daily_count = excluded.daily_count
+            """,
+            (character_id, int(next_wake_ms), int(final_last), final_date, int(final_count)),
+        )
 
     def enqueue_message(
         self,
@@ -200,15 +205,21 @@ class CloudStore:
         created_at_ms: int,
         tool_followup: bool = False,
     ) -> dict[str, Any]:
-        msg_id = f"cloud_msg_{created_at_ms}_{uuid.uuid4().hex[:8]}"
         with self._lock, self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO outbox_messages (id, character_id, character_name, content, created_at_iso, created_at_ms, tool_followup, delivered)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 0)
-                """,
-                (msg_id, character_id, character_name, content, created_at_iso, int(created_at_ms), int(tool_followup)),
-            )
+            return self._insert_message(conn, character_id, character_name, content,
+                                        created_at_iso, created_at_ms, tool_followup)
+
+    @staticmethod
+    def _insert_message(conn, character_id, character_name, content,
+                        created_at_iso, created_at_ms, tool_followup):
+        msg_id = f"cloud_msg_{created_at_ms}_{uuid.uuid4().hex[:8]}"
+        conn.execute(
+            """
+            INSERT INTO outbox_messages (id, character_id, character_name, content, created_at_iso, created_at_ms, tool_followup, delivered)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+            """,
+            (msg_id, character_id, character_name, content, created_at_iso, int(created_at_ms), int(tool_followup)),
+        )
         return {
             "id": msg_id,
             "characterId": character_id,
@@ -218,6 +229,31 @@ class CloudStore:
             "createdAtMs": int(created_at_ms),
             "toolFollowup": tool_followup,
         }
+
+    def finish_round(self, character_id: str, character_name: str, expected_schedule: dict | None,
+                     next_wake: int, today: str, daily_count: int, now_ms: int,
+                     messages: list[str], followup: bool, is_current: Callable[[dict], bool]
+                     ) -> list[dict] | None:
+        """Commit only if no other worker advanced this schedule. None means stale."""
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            state = conn.execute("SELECT payload_json FROM sync_state WHERE id = 1").fetchone()
+            if not state or not is_current(json.loads(state[0])):
+                return None
+            row = conn.execute("SELECT * FROM character_schedule WHERE character_id = ?",
+                               (character_id,)).fetchone()
+            if (dict(row) if row else None) != expected_schedule:
+                return None
+            emitted = []
+            for idx, text in enumerate(messages):
+                stamp = now_ms + idx * 1200
+                iso = datetime.fromtimestamp(stamp / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+                emitted.append(self._insert_message(conn, character_id, character_name, text, iso,
+                                                    stamp, followup and idx == len(messages) - 1))
+            last_sent = now_ms if emitted else (row["last_sent_ms"] if row else 0)
+            self._write_schedule(conn, character_id, next_wake, last_sent, today,
+                                 daily_count + int(bool(emitted)))
+            return emitted
 
     def pull_undelivered(self, *, mark_delivered: bool = False, limit: int = 50) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:

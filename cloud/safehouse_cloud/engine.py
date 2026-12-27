@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+import logging
 import random
 import re
 import threading
@@ -208,36 +209,28 @@ class HeartbeatEngine:
             sched = self.store.get_schedule(char_id)
             daily_count = sched["daily_count"] if (sched and sched["daily_date"] == today) else 0
 
-            if not force:
-                if sched is None:
-                    # 初次启用：排一个随机下次醒来时间，不立刻狂发
-                    first_wake = compute_next_wake_ms(
-                        cur_ms,
-                        int(bg.get("intervalValue") or 5),
-                        str(bg.get("intervalUnit") or "hours"),
-                        str(char.get("frequency") or "medium"),
-                    )
-                    self.store.upsert_schedule(char_id, first_wake, daily_date=today, daily_count=0)
-                    continue
-                if cur_ms < int(sched["next_wake_ms"]):
-                    continue
-                if char.get("limitCountEnabled") and daily_count >= int(char.get("maxProactiveCount") or 3):
-                    next_wake = compute_next_wake_ms(
-                        cur_ms,
-                        int(bg.get("intervalValue") or 5),
-                        str(bg.get("intervalUnit") or "hours"),
-                        str(char.get("frequency") or "medium"),
-                    )
-                    self.store.upsert_schedule(char_id, next_wake, daily_date=today, daily_count=daily_count)
-                    continue
+            def is_current(current: dict) -> bool:
+                return (current.get("bgConfig", {}) == bg
+                        and (current.get("api") or {}) == api
+                        and char in current.get("characters", []))
 
+            if not force and sched and cur_ms < int(sched["next_wake_ms"]):
+                continue
             next_wake = compute_next_wake_ms(
-                cur_ms,
-                int(bg.get("intervalValue") or 5),
-                str(bg.get("intervalUnit") or "hours"),
+                cur_ms, int(bg.get("intervalValue") or 5), str(bg.get("intervalUnit") or "hours"),
                 str(char.get("frequency") or "medium"),
             )
 
+            def finish(messages: list[str], followup: bool = False):
+                return self.store.finish_round(char_id, char_name, sched, next_wake, today,
+                                               daily_count, cur_ms, messages, followup, is_current)
+
+            if not force and (sched is None or (char.get("limitCountEnabled")
+                              and daily_count >= int(char.get("maxProactiveCount") or 3))):
+                finish([])
+                continue
+            if not is_current(self.store.load_state() or {}):
+                continue
             world = char.get("world")
             context = world_prompt(world, cur_ms, self.weather) if world else f"当前时间：{now_dt:%Y-%m-%d %H:%M}"
             recent_lines = char.get("recentActivity") or "\n".join(
@@ -255,14 +248,16 @@ class HeartbeatEngine:
                 f"【最近对话】\n{recent_lines}\n"
             )
 
+            if not is_current(self.store.load_state() or {}):
+                continue
             try:
                 decision = self.llm_caller(api, DECISION_SYSTEM_PROMPT, user_prompt)
             except Exception as exc:
-                self.store.upsert_schedule(char_id, next_wake, daily_date=today, daily_count=daily_count)
+                finish([])
                 results.append({"characterId": char_id, "characterName": char_name, "status": "error", "error": str(exc)})
                 continue
 
-            should_send = bool(decision.get("send"))
+            should_send = decision.get("send") is True
             raw_msgs = decision.get("messages") if isinstance(decision.get("messages"), list) else []
             clean_msgs = []
             for message in raw_msgs:
@@ -274,42 +269,23 @@ class HeartbeatEngine:
                 if len(clean_msgs) == 3:
                     break
 
-            # A user may have disabled or changed a world while the weather/model was in flight.
-            current = self.store.load_state() or {}
-            latest = next((c for c in current.get("characters", []) if c.get("characterId") == char_id), None)
-            if not latest or latest.get("world") != world or (not force and not current.get("bgConfig", {}).get("enabled")):
+            emitted = finish(clean_msgs if should_send else [], decision.get("toolFollowup") is True)
+            if emitted is None:
                 continue
-
-            if not should_send or not clean_msgs:
-                self.store.upsert_schedule(char_id, next_wake, daily_date=today, daily_count=daily_count)
+            if not emitted:
                 results.append({"characterId": char_id, "characterName": char_name, "status": "skipped", "messages": []})
                 continue
 
-            emitted: list[dict[str, Any]] = []
-            for idx, text in enumerate(clean_msgs):
-                stamp_ms = cur_ms + idx * 1200
-                stamp_iso = datetime.fromtimestamp(stamp_ms / 1000.0, tz=timezone.utc).isoformat().replace("+00:00", "Z")
-                msg_obj = self.store.enqueue_message(
-                    char_id,
-                    char_name,
-                    text,
-                    created_at_iso=stamp_iso,
-                    created_at_ms=stamp_ms,
-                    tool_followup=idx == len(clean_msgs) - 1 and decision.get("toolFollowup") is True,
-                )
-                emitted.append(msg_obj)
+            # SQLite is authoritative. A failed live notification can be recovered by pulling.
+            for msg_obj in emitted:
                 if self.on_new_message:
-                    self.on_new_message(msg_obj)
+                    try:
+                        self.on_new_message(msg_obj)
+                    except Exception:
+                        logging.warning("Live notification failed for %s", msg_obj["id"])
                 if self.push_webhook_url:
-                    send_push_webhook(self.push_webhook_url, char_name, text)
+                    send_push_webhook(self.push_webhook_url, char_name, msg_obj["content"])
 
-            self.store.upsert_schedule(
-                char_id,
-                next_wake,
-                last_sent_ms=cur_ms,
-                daily_date=today,
-                daily_count=daily_count + 1,
-            )
             results.append({"characterId": char_id, "characterName": char_name, "status": "sent", "messages": emitted})
 
         return results
