@@ -4,17 +4,24 @@ permissions:
   contents: read
 jobs:
   python:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       matrix:
         service: [blackbox, cloud]
+        os: [ubuntu-latest]
+        include:
+          - service: blackbox
+            os: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - working-directory: ${{ matrix.service }}
-        run: PYTHONPATH=src:. python -B -m unittest discover -s tests
+        shell: bash
+        env:
+          PYTHONPATH: src
+        run: python -B -X utf8 -m unittest discover -s tests
   safehouse:
     runs-on: ubuntu-latest
     defaults:
