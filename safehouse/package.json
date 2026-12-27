@@ -53,6 +53,7 @@
     "@vitejs/plugin-react": "^4.7.0",
     "eslint": "^10.14.0",
     "eslint-plugin-react-hooks": "^7.1.1",
+    "fake-indexeddb": "^6.2.9",
     "globals": "^17.14.0",
     "sharp": "^0.34.5",
     "tailwindcss": "^4.2.1",

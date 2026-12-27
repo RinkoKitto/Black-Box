@@ -16,6 +16,7 @@ import {
     dbReplaceSessions,
     dbBulkPutMessages,
 } from "./chat-db";
+import { normalizeChatContacts, normalizeChatSessions, parseIsoTime, type NormalizedList } from "./chat/normalize";
 import { validRecordTime } from "@/features/chat-history/model";
 import { filterAssistantStickers } from "@/features/stickers/policy";
 import { resolveUserIdentity } from "./settings-storage";
@@ -560,129 +561,6 @@ function getSessionMessageIndex(): Map<string, ChatMessage[]> {
 let _hydrated = false;
 let _hydratePromise: Promise<void> | null = null;
 
-type NormalizedList<T> = { items: T[]; changed: boolean };
-type NormalizedSessionList = NormalizedList<ChatSession> & { redirects: Map<string, string> };
-
-function parseIsoTime(value: string | undefined): number {
-    if (!value) return 0;
-    const parsed = new Date(value).getTime();
-    return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function isPreferredContact(candidate: ChatContact, current: ChatContact): boolean {
-    const candidateTime = parseIsoTime(candidate.addedAt);
-    const currentTime = parseIsoTime(current.addedAt);
-    if (candidateTime !== currentTime) return candidateTime > currentTime;
-    return candidate.id.localeCompare(current.id) > 0;
-}
-
-function normalizeChatContacts(contacts: ChatContact[]): NormalizedList<ChatContact> {
-    const normalized: ChatContact[] = [];
-    const indexByCharacter = new Map<string, number>();
-    let changed = false;
-
-    for (const contact of contacts) {
-        const characterId = contact.characterId?.trim();
-        if (!contact.id || !characterId) {
-            changed = true;
-            continue;
-        }
-        const item = characterId === contact.characterId ? contact : { ...contact, characterId };
-        const existingIndex = indexByCharacter.get(characterId);
-        if (existingIndex === undefined) {
-            indexByCharacter.set(characterId, normalized.length);
-            normalized.push(item);
-            if (item !== contact) changed = true;
-            continue;
-        }
-
-        changed = true;
-        if (isPreferredContact(item, normalized[existingIndex])) {
-            normalized[existingIndex] = item;
-        }
-    }
-
-    return { items: normalized, changed };
-}
-
-function getSessionActivityTime(session: ChatSession): number {
-    const lastVisible = getLastVisibleSessionMessage(session.id);
-    return Math.max(parseIsoTime(lastVisible?.createdAt), parseIsoTime(session.updatedAt));
-}
-
-function isPreferredSession(candidate: ChatSession, current: ChatSession): boolean {
-    const candidateActivity = getSessionActivityTime(candidate);
-    const currentActivity = getSessionActivityTime(current);
-    if (candidateActivity !== currentActivity) return candidateActivity > currentActivity;
-
-    const candidateUpdated = parseIsoTime(candidate.updatedAt);
-    const currentUpdated = parseIsoTime(current.updatedAt);
-    if (candidateUpdated !== currentUpdated) return candidateUpdated > currentUpdated;
-
-    return candidate.id.localeCompare(current.id) > 0;
-}
-
-function normalizeChatSessions(sessions: ChatSession[]): NormalizedSessionList {
-    const byId = new Map<string, ChatSession>();
-    const idOrder: string[] = [];
-    const redirects = new Map<string, string>();
-    let changed = false;
-
-    for (const session of sessions) {
-        const id = session.id?.trim();
-        const contactId = session.contactId?.trim();
-        if (!id || !contactId) {
-            changed = true;
-            continue;
-        }
-        const item = id === session.id && contactId === session.contactId
-            ? session
-            : { ...session, id, contactId };
-        const existing = byId.get(id);
-        if (!existing) {
-            byId.set(id, item);
-            idOrder.push(id);
-            if (item !== session) changed = true;
-            continue;
-        }
-
-        changed = true;
-        if (isPreferredSession(item, existing)) {
-            byId.set(id, item);
-        }
-    }
-
-    const normalized: ChatSession[] = [];
-    const privateIndexByContact = new Map<string, number>();
-
-    for (const id of idOrder) {
-        const session = byId.get(id);
-        if (!session) continue;
-        if (session.isGroup) {
-            normalized.push(session);
-            continue;
-        }
-
-        const existingIndex = privateIndexByContact.get(session.contactId);
-        if (existingIndex === undefined) {
-            privateIndexByContact.set(session.contactId, normalized.length);
-            normalized.push(session);
-            continue;
-        }
-
-        changed = true;
-        if (isPreferredSession(session, normalized[existingIndex])) {
-            const previous = normalized[existingIndex];
-            if (previous.id !== session.id) redirects.set(previous.id, session.id);
-            normalized[existingIndex] = session;
-        } else if (session.id !== normalized[existingIndex].id) {
-            redirects.set(session.id, normalized[existingIndex].id);
-        }
-    }
-
-    return { items: normalized, changed, redirects };
-}
-
 // ── 用户主动删除的好友（墓碑）────────────────────────
 // 删好友是「删联系人、留会话」——会话留着，重新加回来才能接上历史记录。
 // 但下面的 restoreContactsForPrivateSessions 是条数据抢救逻辑：它看到
@@ -969,7 +847,7 @@ export function hydrateChatStorage(): Promise<void> {
             dbPutMessages(normalizedToolHistory.changedMessages);
         }
         let normalizedContacts = normalizeChatContacts(data.contacts);
-        const normalizedSessions = normalizeChatSessions(data.sessions);
+        const normalizedSessions = normalizeChatSessions(data.sessions, getLastVisibleSessionMessage);
         const redirectedMessages = redirectMessagesToPreferredSessions(normalizedSessions.redirects);
         const refreshedSessions = refreshSessionPreviewMetadata(normalizedSessions.items);
         normalizedContacts = restoreContactsForPrivateSessions(normalizedContacts.items, normalizedSessions.items);
@@ -1047,7 +925,7 @@ export function removeChatContact(characterId: string) {
 // ── CRUD for Sessions ─────────────────────────
 export function loadChatSessions(): ChatSession[] {
     if (!_hydrated && typeof window !== "undefined") void hydrateChatStorage();
-    const normalized = normalizeChatSessions(_sessionsCache);
+    const normalized = normalizeChatSessions(_sessionsCache, getLastVisibleSessionMessage);
     const redirectedMessages = redirectMessagesToPreferredSessions(normalized.redirects);
     const refreshed = refreshSessionPreviewMetadata(normalized.items);
     if (normalized.changed || redirectedMessages > 0 || refreshed.changed) {
@@ -1058,7 +936,7 @@ export function loadChatSessions(): ChatSession[] {
 }
 
 export function saveChatSessions(sessions: ChatSession[]) {
-    const normalized = normalizeChatSessions(sessions);
+    const normalized = normalizeChatSessions(sessions, getLastVisibleSessionMessage);
     const redirectedMessages = redirectMessagesToPreferredSessions(normalized.redirects);
     const refreshed = refreshSessionPreviewMetadata(normalized.items);
     _sessionsCache = refreshed.items;
