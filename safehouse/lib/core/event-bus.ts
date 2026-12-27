@@ -5,6 +5,7 @@
 import type { IconId } from "@/lib/desktop-config";
 
 export interface SafehouseEventMap {
+  "collapse-app-overlays": void;
   "open-app": { appId: IconId | string; subPage?: string };
   "safehouse-achievement-unlocked": { id: string; title: string; description?: string };
   "chat-history-changed": void;

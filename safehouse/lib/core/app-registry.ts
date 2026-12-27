@@ -3,7 +3,7 @@
 // a feature requires only its own folder + 1 registration call instead of editing desktop-shell.tsx.
 
 import type { ComponentType } from "react";
-import type { IconId } from "@/lib/desktop-config";
+import type { DesktopIconId, IconId } from "@/lib/desktop-config";
 import type { AppNavigationParams } from "./app-navigation";
 import {
   registerAppChatContext,
@@ -32,6 +32,7 @@ export interface SafehouseAppManifest {
   tone?: string;
   /** Lazy or eager React component rendered inside DesktopShell's AppChunkBoundary */
   Component: ComponentType<SafehouseAppHostProps>;
+  ShellOverlay?: ComponentType<{ activeApp: DesktopIconId | null }>;
   /** Optional async storage hydration executed during desktop startup */
   hydrate?: () => Promise<unknown>;
 }
@@ -78,6 +79,7 @@ export function defineApp(definition: SafehouseAppDefinition): {
         tone: definition.tone,
         Component: definition.Component,
         hydrate: definition.hydrate,
+        ShellOverlay: definition.ShellOverlay,
       });
       if (definition.chatContext) {
         registerAppChatContext({

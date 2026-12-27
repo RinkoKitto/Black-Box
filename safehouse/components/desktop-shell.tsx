@@ -7,11 +7,12 @@ import { updateStatusBarTone } from "@/lib/bg-tone";
 import { AppChunkBoundary, DesktopAppHost, PhoneChatApp } from "@/components/desktop/app-host";
 import { startDesktopBootstrap } from "@/components/desktop/desktop-bootstrap";
 import type { ResourceSubPage } from "@/components/phone-resources-app";
-import { MusicShellOverlays, type MusicOverlayController } from "@/features/music/shell-overlays";
 import { hydrateKvDb, kvGet, kvRemove, kvSet, kvSetAsync } from "@/lib/kv-db";
 import {
   closeApp as closeNavApp,
   ensureBuiltinAppsRegistered,
+  listRegisteredApps,
+  emitAppEvent,
   openApp as navigateToApp,
   subscribeNavigation,
   syncNavigationState,
@@ -55,7 +56,6 @@ import {
 import { Capacitor } from "@capacitor/core";
 import { App as CapacitorApp } from "@capacitor/app";
 import { applyPerfMode } from "@/lib/perf-mode";
-import { DesktopCustomizer } from "@/components/desktop-customizer";
 import {
   collectThemeAssetIds,
   getThemeAssetMap,
@@ -90,7 +90,6 @@ import {
     type DesktopPageKey,
 } from "@/lib/desktop-layout-storage";
 import { WidgetRenderer } from "@/components/widgets/widget-renderer";
-import { AdvancedWidgetCodeModal, WidgetQuickMenu } from "@/components/widgets/widget-quick-menu";
 import type { DIYWidgetTemplate } from "@/lib/widget-types";
 import { DebugPromptGate } from "@/components/debug-prompt-gate";
 import { QuickActionFloat } from "@/components/quick-action-float";
@@ -104,6 +103,9 @@ import type { ChatSharePayload } from "@/lib/chat-share";
 import { LayoutGrid } from "lucide-react";
 
 // ── 桌面浮层组件按需加载 ──
+const DesktopCustomizer = lazy(() => import("@/components/desktop-customizer").then(m => ({ default: m.DesktopCustomizer })));
+const WidgetQuickMenu = lazy(() => import("@/components/widgets/widget-quick-menu").then(m => ({ default: m.WidgetQuickMenu })));
+const AdvancedWidgetCodeModal = lazy(() => import("@/components/widgets/widget-quick-menu").then(m => ({ default: m.AdvancedWidgetCodeModal })));
 const MiniAppWindow = lazy(() => import("@/components/ui/mini-app-window"));
 
 ensureBuiltinAppsRegistered();
@@ -211,10 +213,6 @@ function readInitialThemeProfile(): ThemeProfile {
 }
 
 export function DesktopShell({ initialThemeProfile, initialThemeAssets }: DesktopShellProps) {
-  const musicOverlayControllerRef = useRef<MusicOverlayController | null>(null);
-  const handleMusicOverlayControllerChange = useCallback((controller: MusicOverlayController | null) => {
-    musicOverlayControllerRef.current = controller;
-  }, []);
   useAndroidCaretKeyboardLift();
   const [currentPageIndex, setCurrentPageIndex] = useState(0);
   const [layout, setLayout] = useState<DesktopLayout>(DEFAULT_LAYOUT);
@@ -247,9 +245,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   const [widgets, setWidgets] = useState<WidgetInstance[]>([]);
   // 全局聊天提示音（新消息/发送消息）：监听消息落库事件，按各会话配置播放（角色专属优先于全局）
   useEffect(() => installChatSoundListener(), []);
-  const [musicCustomCss, setMusicCustomCss] = useState(() =>
-    typeof window !== "undefined" ? kvGet("music-custom-css") || "" : ""
-  );
   const [draftTheme, setDraftTheme] = useState<ThemeProfile>(() => initialThemeProfile ?? readInitialThemeProfile());
   useEffect(() => {
     activeAppRef.current = activeApp;
@@ -719,15 +714,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     return () => window.removeEventListener(THEME_PACKAGE_INSTALLED_EVENT, onThemePackage);
   }, []);
 
-  // Listen for music custom CSS changes from music app
-  useEffect(() => {
-    const handler = (e: Event) => {
-      setMusicCustomCss((e as CustomEvent).detail ?? "");
-    };
-    window.addEventListener("music-css-change", handler);
-    return () => window.removeEventListener("music-css-change", handler);
-  }, []);
-
   // Start background services after storage hydration so they don't read half-initialized state.
   useEffect(() => startDesktopBootstrap(), []);
 
@@ -1036,7 +1022,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   const handleMiniShareDone = useCallback(() => setMiniSharePayload(null), []);
   const handleMiniChatExpand = useCallback(() => {
     setShowMiniChat(false);
-    musicOverlayControllerRef.current?.closeFullPlayer();
+    emitAppEvent("collapse-app-overlays");
     setActiveApp("chat" as IconId);
     const sid = miniSessionRef.current?.id;
     if (sid) setChatInitSessionId(sid);
@@ -2350,14 +2336,11 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                 onOpen={openChatSessionFromNotice}
               />
 
-              {/* Music custom CSS — injected at shell level so it persists across apps */}
-              {musicCustomCss && <style dangerouslySetInnerHTML={{ __html: musicCustomCss }} />}
-
-              {/* Music overlays are isolated so playback progress does not rerender the desktop shell. */}
-              <MusicShellOverlays
-                activeApp={activeApp}
-                onControllerChange={handleMusicOverlayControllerChange}
-              />
+              {listRegisteredApps().map(({ id, ShellOverlay }) => ShellOverlay ? (
+                <AppChunkBoundary key={id}>
+                  <Suspense fallback={null}><ShellOverlay activeApp={activeApp} /></Suspense>
+                </AppChunkBoundary>
+              ) : null)}
 
               {/* Mini chat window — persists across music pages */}
               <AppChunkBoundary>
@@ -2717,12 +2700,14 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                 </div>
               )}
               {showDesktopCustomizer && (
+                <AppChunkBoundary><Suspense fallback={null}>
                 <DesktopCustomizer
                   draft={draftTheme}
                   onDraftChange={setDraftTheme}
                   onApply={applyTheme}
                   onClose={() => setShowDesktopCustomizer(false)}
                 />
+                </Suspense></AppChunkBoundary>
               )}
 
               {/* 文件夹面板：整屏压暗 + 毛玻璃，材质随 data-icon-effect 和图标底色走 */}
@@ -2815,6 +2800,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
               <div ref={ghostRef} className="drag-ghost" />
 
               {widgetContextTarget ? (
+                <AppChunkBoundary><Suspense fallback={null}>
                 <WidgetQuickMenu
                   widget={widgetContextTarget.widget}
                   anchor={widgetContextTarget.anchor}
@@ -2823,9 +2809,11 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                   onChangeStyle={() => setShowWidgetPicker(true)}
                   onEditHomeScreen={() => beginEditing()}
                 />
+                </Suspense></AppChunkBoundary>
               ) : null}
 
               {editingCodeWidget ? (
+                <AppChunkBoundary><Suspense fallback={null}>
                 <AdvancedWidgetCodeModal
                   widget={editingCodeWidget}
                   onClose={() => setEditingCodeWidget(null)}
@@ -2834,6 +2822,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                     setNotice(msg);
                   }}
                 />
+                </Suspense></AppChunkBoundary>
               ) : null}
             </div>
           </div>

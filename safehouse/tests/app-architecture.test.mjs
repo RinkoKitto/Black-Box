@@ -54,6 +54,7 @@ test("Stage 2: defineApp registers and unregisters UI, chatContext, and tools in
     id: "calendar",
     label: "Test Calendar",
     Component: DummyComponent,
+    ShellOverlay: DummyComponent,
     chatContext: {
       appId: "calendar",
       label: "Test Calendar",
@@ -77,6 +78,7 @@ test("Stage 2: defineApp registers and unregisters UI, chatContext, and tools in
 
   app.register();
   assert.equal(core.getRegisteredApp("calendar")?.Component, DummyComponent);
+  assert.equal(core.getRegisteredApp("calendar")?.ShellOverlay, DummyComponent);
   assert.equal(core.hasRegisteredTool("test_cal_read"), true);
   assert.equal(core.hasRegisteredTool("test_cal_write"), true);
   assert.equal(

@@ -104,6 +104,9 @@ export default defineConfig(({ mode }) => {
                         // vite 运行时 helper（modulepreload 等）被所有 lazy chunk 依赖——
                         // 若落在某个大 vendor chunk 里，主入口会被迫 preload 整个 chunk。
                         if (id.includes("preload-helper") || id.includes("vite/modulepreload")) return "vendor-runtime";
+                        if (id.endsWith("/lib/chat-storage.ts")) return "chat-data";
+                        if (id.endsWith("/lib/chat-engine.ts")) return "chat-runtime";
+                        if (id.includes("/node_modules/pinyin-pro/")) return "vendor-pinyin";
                         if (!id.includes("node_modules")) return;
                         if (/\/react-dom\/|\/react\//.test(id)) return "vendor-react";
                         if (id.includes("dexie")) return "vendor-dexie";
