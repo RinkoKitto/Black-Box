@@ -1,17 +1,18 @@
 "use client";
 
-import { lazy, memo, Suspense, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { minimizeCallWindow } from "@/features/phone-call/call-window";
 import { updateStatusBarTone } from "@/lib/bg-tone";
 import { AppChunkBoundary, DesktopAppHost, PhoneChatApp } from "@/components/desktop/app-host";
 import { startDesktopBootstrap } from "@/components/desktop/desktop-bootstrap";
 import type { ResourceSubPage } from "@/components/phone-resources-app";
-import { useMusicControlsOptional } from "@/lib/music-context";
 import { hydrateKvDb, kvGet, kvRemove, kvSet, kvSetAsync } from "@/lib/kv-db";
 import {
   closeApp as closeNavApp,
   ensureBuiltinAppsRegistered,
+  listRegisteredApps,
+  emitAppEvent,
   openApp as navigateToApp,
   subscribeNavigation,
   syncNavigationState,
@@ -55,7 +56,6 @@ import {
 import { Capacitor } from "@capacitor/core";
 import { App as CapacitorApp } from "@capacitor/app";
 import { applyPerfMode } from "@/lib/perf-mode";
-import { DesktopCustomizer } from "@/components/desktop-customizer";
 import {
   collectThemeAssetIds,
   getThemeAssetMap,
@@ -90,22 +90,22 @@ import {
     type DesktopPageKey,
 } from "@/lib/desktop-layout-storage";
 import { WidgetRenderer } from "@/components/widgets/widget-renderer";
-import { AdvancedWidgetCodeModal, WidgetQuickMenu } from "@/components/widgets/widget-quick-menu";
 import type { DIYWidgetTemplate } from "@/lib/widget-types";
 import { DebugPromptGate } from "@/components/debug-prompt-gate";
 import { QuickActionFloat } from "@/components/quick-action-float";
 import { CHAT_REQUEST_REPLY_EVENT, loadChatSessions, type ChatSession } from "@/lib/chat-storage";
-import { loadCharacters } from "@/lib/character-storage";
+import { ChatNotice } from "@/components/desktop/chat-notice";
 import { stopCloudRealtimeListener, syncCloudLifecycle } from "@/lib/cloud-sync";
-import { CHAT_MESSAGE_NOTICE_EVENT, CHAT_OPEN_SESSION_EVENT, type ChatMessageNoticeDetail } from "@/lib/chat-notification-events";
+import { CHAT_OPEN_SESSION_EVENT } from "@/lib/chat-notification-events";
 import { installChatSoundListener, setMiniChatSoundSessionId } from "@/lib/chat-sound";
 const DESKTOP_WIDGETS_CHANGED_EVENT = "desktop-widgets-changed";
 import type { ChatSharePayload } from "@/lib/chat-share";
 import { LayoutGrid } from "lucide-react";
 
 // ── 桌面浮层组件按需加载 ──
-const MusicPlayer = lazy(() => import("@/components/music/music-player"));
-const MusicFloat = lazy(() => import("@/components/music/music-float"));
+const DesktopCustomizer = lazy(() => import("@/components/desktop-customizer").then(m => ({ default: m.DesktopCustomizer })));
+const WidgetQuickMenu = lazy(() => import("@/components/widgets/widget-quick-menu").then(m => ({ default: m.WidgetQuickMenu })));
+const AdvancedWidgetCodeModal = lazy(() => import("@/components/widgets/widget-quick-menu").then(m => ({ default: m.AdvancedWidgetCodeModal })));
 const MiniAppWindow = lazy(() => import("@/components/ui/mini-app-window"));
 
 ensureBuiltinAppsRegistered();
@@ -212,39 +212,7 @@ function readInitialThemeProfile(): ThemeProfile {
   return readThemeProfile();
 }
 
-type MusicOverlayController = {
-  closeFullPlayer: () => void;
-};
-
-const MusicShellOverlays = memo(function MusicShellOverlays({
-  activeApp,
-  onControllerChange,
-}: {
-  activeApp: DesktopIconId | null;
-  onControllerChange: (controller: MusicOverlayController | null) => void;
-}) {
-  const musicPlayer = useMusicControlsOptional();
-
-  useEffect(() => {
-    onControllerChange(musicPlayer ? { closeFullPlayer: musicPlayer.closeFullPlayer } : null);
-  }, [musicPlayer?.closeFullPlayer, onControllerChange]);
-
-  return (
-    <>
-      {musicPlayer?.showFullPlayer && musicPlayer.currentTrack && <Suspense fallback={null}><MusicPlayer /></Suspense>}
-      {/* 没在放歌时 MusicFloat 只 return null，挂上去等于白下载一个 chunk */}
-      {musicPlayer?.currentTrack ? (
-        <Suspense fallback={null}><MusicFloat hidden={activeApp === "music" || musicPlayer?.showFullPlayer} /></Suspense>
-      ) : null}
-    </>
-  );
-});
-
 export function DesktopShell({ initialThemeProfile, initialThemeAssets }: DesktopShellProps) {
-  const musicOverlayControllerRef = useRef<MusicOverlayController | null>(null);
-  const handleMusicOverlayControllerChange = useCallback((controller: MusicOverlayController | null) => {
-    musicOverlayControllerRef.current = controller;
-  }, []);
   useAndroidCaretKeyboardLift();
   const [currentPageIndex, setCurrentPageIndex] = useState(0);
   const [layout, setLayout] = useState<DesktopLayout>(DEFAULT_LAYOUT);
@@ -282,21 +250,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   },[widgets,dock,folders]);
   // 全局聊天提示音（新消息/发送消息）：监听消息落库事件，按各会话配置播放（角色专属优先于全局）
   useEffect(() => installChatSoundListener(), []);
-  const [chatMessageNotice, setChatMessageNotice] = useState<{
-    sessionId: string;
-    title: string;
-    body: string;
-    avatar: string | null;
-    isGroup?: boolean;
-  } | null>(null);
-  const chatMessageNoticeTimerRef = useRef<number | null>(null);
-  // Swipe-up-to-dismiss state for the chat message notice banner.
-  const [noticeDragY, setNoticeDragY] = useState(0);
-  const noticeDragRef = useRef({ startY: 0, dy: 0, dragging: false, far: false });
-  const [musicCustomCss, setMusicCustomCss] = useState(() =>
-    typeof window !== "undefined" ? kvGet("music-custom-css") || "" : ""
-  );
-  const [savedTheme, setSavedTheme] = useState<ThemeProfile>(() => initialThemeProfile ?? readInitialThemeProfile());
   const [draftTheme, setDraftTheme] = useState<ThemeProfile>(() => initialThemeProfile ?? readInitialThemeProfile());
   useEffect(() => {
     activeAppRef.current = activeApp;
@@ -701,7 +654,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   useEffect(() => {
     hydrateKvDb().then(() => {
       const stored = readThemeProfile();
-      setSavedTheme(stored);
       setDraftTheme(stored);
 
       // Reload widgets + layout after hydration
@@ -766,15 +718,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     };
     window.addEventListener(THEME_PACKAGE_INSTALLED_EVENT, onThemePackage);
     return () => window.removeEventListener(THEME_PACKAGE_INSTALLED_EVENT, onThemePackage);
-  }, []);
-
-  // Listen for music custom CSS changes from music app
-  useEffect(() => {
-    const handler = (e: Event) => {
-      setMusicCustomCss((e as CustomEvent).detail ?? "");
-    };
-    window.addEventListener("music-css-change", handler);
-    return () => window.removeEventListener("music-css-change", handler);
   }, []);
 
   // Start background services after storage hydration so they don't read half-initialized state.
@@ -1085,7 +1028,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   const handleMiniShareDone = useCallback(() => setMiniSharePayload(null), []);
   const handleMiniChatExpand = useCallback(() => {
     setShowMiniChat(false);
-    musicOverlayControllerRef.current?.closeFullPlayer();
+    emitAppEvent("collapse-app-overlays");
     setActiveApp("chat" as IconId);
     const sid = miniSessionRef.current?.id;
     if (sid) setChatInitSessionId(sid);
@@ -1102,11 +1045,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   }, []);
 
   const openChatSessionFromNotice = useCallback((sessionId: string) => {
-    if (chatMessageNoticeTimerRef.current !== null) {
-      window.clearTimeout(chatMessageNoticeTimerRef.current);
-      chatMessageNoticeTimerRef.current = null;
-    }
-    setChatMessageNotice(null);
     setShowMiniChat(false);
     setActiveApp("chat" as IconId);
     setChatInitSessionId(sessionId);
@@ -1142,105 +1080,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
 
     window.addEventListener(CHAT_REQUEST_REPLY_EVENT, handler);
     return () => window.removeEventListener(CHAT_REQUEST_REPLY_EVENT, handler);
-  }, []);
-
-  // Swipe up to dismiss the message notice; tap still opens the chat. Auto-dismiss
-  // pauses while the finger is down and resumes if the swipe doesn't pass threshold.
-  const armNoticeAutoDismiss = useCallback(() => {
-    if (chatMessageNoticeTimerRef.current !== null) window.clearTimeout(chatMessageNoticeTimerRef.current);
-    chatMessageNoticeTimerRef.current = window.setTimeout(() => {
-      setChatMessageNotice(null);
-      chatMessageNoticeTimerRef.current = null;
-    }, 6000);
-  }, []);
-
-  const handleNoticePointerDown = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
-    noticeDragRef.current = { startY: e.clientY, dy: 0, dragging: true, far: false };
-    if (chatMessageNoticeTimerRef.current !== null) {
-      window.clearTimeout(chatMessageNoticeTimerRef.current);
-      chatMessageNoticeTimerRef.current = null;
-    }
-    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-  }, []);
-
-  const handleNoticePointerMove = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
-    const drag = noticeDragRef.current;
-    if (!drag.dragging) return;
-    let dy = e.clientY - drag.startY;
-    if (dy > 0) dy = Math.min(12, dy * 0.3); // rubber-band a little when pulled down
-    drag.dy = dy;
-    if (Math.abs(dy) > 6) drag.far = true;
-    setNoticeDragY(dy);
-  }, []);
-
-  const handleNoticePointerUp = useCallback(() => {
-    const drag = noticeDragRef.current;
-    if (!drag.dragging) return;
-    drag.dragging = false;
-    if (drag.dy < -44) {
-      setNoticeDragY(-220); // slide away, then unmount
-      window.setTimeout(() => setChatMessageNotice(null), 170);
-    } else {
-      setNoticeDragY(0); // bounce back + resume auto-dismiss
-      armNoticeAutoDismiss();
-    }
-  }, [armNoticeAutoDismiss]);
-
-  const handleNoticeClick = useCallback(() => {
-    if (noticeDragRef.current.far) { noticeDragRef.current.far = false; return; }
-    if (chatMessageNotice) openChatSessionFromNotice(chatMessageNotice.sessionId);
-  }, [chatMessageNotice, openChatSessionFromNotice]);
-
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const detail = (e as CustomEvent<ChatMessageNoticeDetail>).detail;
-      if (!detail?.sessionId || !detail.body?.trim()) return;
-
-      const isCurrentMainChat = activeApp === "chat" && activeChatSession?.id === detail.sessionId;
-      const isCurrentMiniChat = showMiniChat && miniSessionRef.current?.id === detail.sessionId;
-      // 测试弹窗（提示音设置里触发）不受“正在实时聊天则不弹横幅”限制
-      if (!detail.isTest && (isCurrentMainChat || isCurrentMiniChat)) return;
-
-      const sessions = loadChatSessions();
-      const session = sessions.find(s => s.id === detail.sessionId);
-      if (!session) return;
-
-      const chars = loadCharacters();
-      const isGroup = detail.isGroup ?? !!session.isGroup;
-      const char = !isGroup ? chars.find(c => c.id === session.contactId) : null;
-      const detailSenderName = detail.senderName?.trim();
-      const title = detailSenderName && detailSenderName !== "对方"
-        ? detailSenderName
-        : (isGroup ? session.groupName || "群聊" : session.alias || char?.name || "新消息");
-
-      if (chatMessageNoticeTimerRef.current !== null) {
-        window.clearTimeout(chatMessageNoticeTimerRef.current);
-      }
-      noticeDragRef.current = { startY: 0, dy: 0, dragging: false, far: false };
-      setNoticeDragY(0);
-      setChatMessageNotice({
-        sessionId: detail.sessionId,
-        title,
-        body: detail.body.trim(),
-        avatar: detail.avatar ?? char?.avatar ?? null,
-        isGroup,
-      });
-      chatMessageNoticeTimerRef.current = window.setTimeout(() => {
-        setChatMessageNotice(null);
-        chatMessageNoticeTimerRef.current = null;
-      }, 6000);
-    };
-
-    window.addEventListener(CHAT_MESSAGE_NOTICE_EVENT, handler);
-    return () => window.removeEventListener(CHAT_MESSAGE_NOTICE_EVENT, handler);
-  }, [activeApp, activeChatSession?.id, showMiniChat]);
-
-  useEffect(() => {
-    return () => {
-      if (chatMessageNoticeTimerRef.current !== null) {
-        window.clearTimeout(chatMessageNoticeTimerRef.current);
-      }
-    };
   }, []);
 
   // ── Edit mode: drag & drop helpers ──
@@ -2041,7 +1880,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
 
   async function applyTheme(nextTheme: ThemeProfile): Promise<void> {
     const persisted = writeThemeProfile(nextTheme);
-    setSavedTheme(persisted);
     setDraftTheme(persisted);
   }
 
@@ -2498,48 +2336,17 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                 </div>
               ) : null}
 
-              {chatMessageNotice ? (
-                <button
-                  type="button"
-                  className="chat-message-notice-bar"
-                  style={{
-                    transform: noticeDragY ? `translateY(${noticeDragY}px)` : undefined,
-                    opacity: noticeDragY < 0 ? Math.max(0, 1 + noticeDragY / 160) : 1,
-                    transition: noticeDragRef.current.dragging ? "none" : "transform 180ms ease, opacity 180ms ease",
-                    touchAction: "none",
-                  }}
-                  onPointerDown={handleNoticePointerDown}
-                  onPointerMove={handleNoticePointerMove}
-                  onPointerUp={handleNoticePointerUp}
-                  onPointerCancel={handleNoticePointerUp}
-                  onClick={handleNoticeClick}
-                  aria-label={`查看 ${chatMessageNotice.title} 的新消息`}
-                >
-                  <div className="chat-message-notice-info">
-                    {chatMessageNotice.avatar ? (
-                      <img src={chatMessageNotice.avatar} alt="" className="chat-message-notice-avatar" />
-                    ) : (
-                      <span className="chat-message-notice-avatar chat-message-notice-avatar-fallback">
-                        {chatMessageNotice.title[0] || "消"}
-                      </span>
-                    )}
-                    <div className="chat-message-notice-text">
-                      <span className="chat-message-notice-name">{chatMessageNotice.title}</span>
-                      <span className="chat-message-notice-body">{chatMessageNotice.body}</span>
-                    </div>
-                  </div>
-                  <span className="chat-message-notice-action">查看</span>
-                </button>
-              ) : null}
-
-              {/* Music custom CSS — injected at shell level so it persists across apps */}
-              {musicCustomCss && <style dangerouslySetInnerHTML={{ __html: musicCustomCss }} />}
-
-              {/* Music overlays are isolated so playback progress does not rerender the desktop shell. */}
-              <MusicShellOverlays
-                activeApp={activeApp}
-                onControllerChange={handleMusicOverlayControllerChange}
+              <ChatNotice
+                currentSessionId={activeApp === "chat" ? activeChatSession?.id : undefined}
+                miniSession={showMiniChat ? miniSessionRef : null}
+                onOpen={openChatSessionFromNotice}
               />
+
+              {listRegisteredApps().map(({ id, ShellOverlay }) => ShellOverlay ? (
+                <AppChunkBoundary key={id}>
+                  <Suspense fallback={null}><ShellOverlay activeApp={activeApp} /></Suspense>
+                </AppChunkBoundary>
+              ) : null)}
 
               {/* Mini chat window — persists across music pages */}
               <AppChunkBoundary>
@@ -2899,12 +2706,14 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                 </div>
               )}
               {showDesktopCustomizer && (
+                <AppChunkBoundary><Suspense fallback={null}>
                 <DesktopCustomizer
                   draft={draftTheme}
                   onDraftChange={setDraftTheme}
                   onApply={applyTheme}
                   onClose={() => setShowDesktopCustomizer(false)}
                 />
+                </Suspense></AppChunkBoundary>
               )}
 
               {/* 文件夹面板：整屏压暗 + 毛玻璃，材质随 data-icon-effect 和图标底色走 */}
@@ -2997,6 +2806,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
               <div ref={ghostRef} className="drag-ghost" />
 
               {widgetContextTarget ? (
+                <AppChunkBoundary><Suspense fallback={null}>
                 <WidgetQuickMenu
                   widget={widgetContextTarget.widget}
                   anchor={widgetContextTarget.anchor}
@@ -3005,9 +2815,11 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                   onChangeStyle={() => setShowWidgetPicker(true)}
                   onEditHomeScreen={() => beginEditing()}
                 />
+                </Suspense></AppChunkBoundary>
               ) : null}
 
               {editingCodeWidget ? (
+                <AppChunkBoundary><Suspense fallback={null}>
                 <AdvancedWidgetCodeModal
                   widget={editingCodeWidget}
                   onClose={() => setEditingCodeWidget(null)}
@@ -3016,6 +2828,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
                     setNotice(msg);
                   }}
                 />
+                </Suspense></AppChunkBoundary>
               ) : null}
             </div>
           </div>

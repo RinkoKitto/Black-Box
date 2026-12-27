@@ -1,13 +1,13 @@
-import { workshop } from "@/features/workshop";
-import {meet,worlds} from "@/features/stories";
-import { reader } from "@/features/reader";
-import { linkTool } from "@/features/group-chat/links";
-import { registerToolHandler } from "./tool-registry";
 // lib/core/builtin-apps.ts
 // Single registration entry for all built-in Safehouse feature modules and system tools.
 // Every App lives under `features/<name>/` and declares its UI, read-only chatContext, and AI tools via `defineApp`.
 // To delete any App: delete its folder under `features/` and remove its 1 registration line here.
 
+import { workshop } from "@/features/workshop";
+import { meet, worlds } from "@/features/stories";
+import { reader } from "@/features/reader";
+import { linkTool } from "@/features/group-chat/links";
+import { registerToolHandler } from "./tool-registry";
 import { musicApp } from "@/features/music";
 import { calendarApp } from "@/features/calendar";
 import { healthApp } from "@/features/health";

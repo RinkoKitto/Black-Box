@@ -1,4 +1,5 @@
 "use client";
+import { openApp } from "@/lib/core/app-navigation";
 import { autoTranslateMessages } from "@/lib/chat-auto-translate";
 import { chatLanguageSettings } from "@/lib/chat-language";
 import { isTransientMessage } from "./chat-message-window";
@@ -549,9 +550,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const handleMeetingInviteAction = async (invite: ChatMessage, action: "accept" | "decline") => {
         if (action==="accept") {
             try {
-                const {acceptInvite}=await import("@/features/stories/link");
-                await acceptInvite(invite);
-                syncMessagesFromStorage();
+                const opened = await openApp("feature:meet", { session: invite.sessionId, accept: invite.id });
+                if (!opened) showChatToast("暂时无法进入线下");
             } catch(e){showChatToast(e instanceof Error?e.message:"打开见面失败")}
             return;
         }

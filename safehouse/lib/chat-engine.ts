@@ -1,11 +1,14 @@
+import { getRegisteredApp } from "@/lib/core/app-registry";
 import { groupHint } from "@/features/group-chat/links";
 import { localPrompt } from "@/features/memory/local";
 import { forModel } from "@/lib/ai-history";
 // lib/chat-engine.ts
 
+import { ChatEngineError, createStreamingTimestampStripper, parseSseEvents, readSseStream,
+    type ChatCompletionStreamCallbacks, type ChatCompletionStreamResult } from "./chat/stream";
+export { ChatEngineError, type ChatCompletionStreamCallbacks, type ChatCompletionStreamResult } from "./chat/stream";
 import { createSseJsonParser } from "./sse-json";
 import { fetchLlmPayload } from "./llm-http";
-import { httpFetch } from "./native-http";
 import { loadCharacters } from "./character-storage";
 import type { Character } from "./character-types";
 import { buildCharacterMoneyHint } from "./character-currency";
@@ -19,7 +22,6 @@ import {
     loadChatSessions,
     saveChatSessions,
     getLatestCharacterStateValues,
-    normalizeVisionImagePromptLimit,
     resolveVisionImagePromptLimit,
     createResponseBatchId,
     createToolExecutionId,
@@ -103,7 +105,6 @@ import { buildDailyWorldMarker } from "./daily-world-storage";
 import { kvGet, kvSet, kvRemove, registerKvMigration } from "./kv-db";
 import { stripStateAndInnerForPrompt } from "./prompt-sanitizer";
 import { getInternalCapability, getInternalCapabilitySubToolDefinitions } from "./internal-capability-storage";
-import { isMediaStoreRef, loadMediaBlob } from "./media-cache-storage";
 import {
     DEFAULT_CHAT_BILINGUAL_PROMPT,
     DEFAULT_GROUP_CHAT_BILINGUAL_PROMPT,
@@ -113,216 +114,10 @@ import {
 } from "./bilingual-prompt-defaults";
 import { throwIfAborted } from "./abort-utils";
 
-export class ChatEngineError extends Error {
-    constructor(message: string) {
-        super(message);
-        this.name = "ChatEngineError";
-    }
-}
-
-const LLM_IMAGE_MAX_SIDE = 512;
-const LLM_IMAGE_JPEG_QUALITY = 0.72;
-
-function blobToDataUrl(blob: Blob): Promise<string> {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ""));
-        reader.onerror = () => reject(new Error("图片读取失败"));
-        reader.readAsDataURL(blob);
-    });
-}
-
-function loadImageFromBlob(blob: Blob): Promise<HTMLImageElement> {
-    return new Promise((resolve, reject) => {
-        const url = URL.createObjectURL(blob);
-        const image = new Image();
-        image.onload = () => {
-            URL.revokeObjectURL(url);
-            resolve(image);
-        };
-        image.onerror = () => {
-            URL.revokeObjectURL(url);
-            reject(new Error("图片解码失败"));
-        };
-        image.src = url;
-    });
-}
-
-function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string, quality?: number): Promise<Blob | null> {
-    return new Promise((resolve) => {
-        canvas.toBlob(resolve, mimeType, quality);
-    });
-}
-
-function dataUrlToBlob(dataUrl: string): Blob | null {
-    const match = dataUrl.match(/^data:([^;,]+)(;base64)?,(.*)$/);
-    if (!match) return null;
-    const mimeType = match[1] || "application/octet-stream";
-    const isBase64 = Boolean(match[2]);
-    try {
-        const raw = isBase64 ? atob(match[3]) : decodeURIComponent(match[3]);
-        const bytes = new Uint8Array(raw.length);
-        for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
-        return new Blob([bytes], { type: mimeType });
-    } catch {
-        return null;
-    }
-}
-
-export async function readCompressedImageDataUrl(blob: Blob): Promise<string> {
-    return (await rasterizeImageBlobToJpegDataUrl(blob)) ?? blobToDataUrl(blob);
-}
-
-async function rasterizeImageBlobToJpegDataUrl(blob: Blob): Promise<string | null> {
-    if (typeof document === "undefined" || typeof Image === "undefined") {
-        return null;
-    }
-
-    try {
-        const image = await loadImageFromBlob(blob);
-        const sourceWidth = image.naturalWidth || image.width;
-        const sourceHeight = image.naturalHeight || image.height;
-        if (!sourceWidth || !sourceHeight) return null;
-
-        const scale = Math.min(1, LLM_IMAGE_MAX_SIDE / Math.max(sourceWidth, sourceHeight));
-        const width = Math.max(1, Math.round(sourceWidth * scale));
-        const height = Math.max(1, Math.round(sourceHeight * scale));
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        const context = canvas.getContext("2d");
-        if (!context) return null;
-
-        context.fillStyle = "#fff";
-        context.fillRect(0, 0, width, height);
-        context.drawImage(image, 0, 0, width, height);
-
-        const compressed = await canvasToBlob(canvas, "image/jpeg", LLM_IMAGE_JPEG_QUALITY);
-        return compressed ? blobToDataUrl(compressed) : null;
-    } catch {
-        return null;
-    }
-}
-
-function getImageRefMimeType(imageRef: string): string {
-    const match = imageRef.match(/^data:([^;,]+)/i);
-    return match?.[1]?.toLowerCase() ?? "";
-}
-
-function isGifMimeType(mimeType: string | undefined): boolean {
-    return (mimeType || "").toLowerCase().includes("image/gif");
-}
-
-function isLikelyGifImageRef(imageRef: string): boolean {
-    if (/^data:image\/gif[;,]/i.test(imageRef)) return true;
-    try {
-        const parsed = new URL(imageRef);
-        return parsed.pathname.toLowerCase().endsWith(".gif");
-    } catch {
-        return /\.gif(?:$|[?#])/i.test(imageRef);
-    }
-}
-
-async function fetchRemoteImageBlob(url: string): Promise<Blob | null> {
-    if (typeof fetch === "undefined") return null;
-    try {
-        const response = await httpFetch(url);
-        if (!response.ok) return null;
-        return response.blob();
-    } catch {
-        return null;
-    }
-}
-
-export async function resolveCompressedImageDataUrl(imageRef: string): Promise<string | null> {
-    if (isMediaStoreRef(imageRef)) {
-        const result = await loadMediaBlob(imageRef);
-        return result ? readCompressedImageDataUrl(result.blob) : null;
-    }
-    if (imageRef.startsWith("data:image/")) {
-        const blob = dataUrlToBlob(imageRef);
-        return blob ? readCompressedImageDataUrl(blob) : imageRef;
-    }
-    return imageRef;
-}
-
-type VisionImageResolveResult =
-    | { url: string }
-    | { drop: true }
-    | { keep: true };
-
-async function resolveVisionImageRefForApi(imageRef: string): Promise<VisionImageResolveResult> {
-    if (isMediaStoreRef(imageRef)) {
-        const result = await loadMediaBlob(imageRef);
-        if (!result) return { keep: true };
-        if (isGifMimeType(result.mimeType) || isGifMimeType(result.blob.type)) {
-            const staticDataUrl = await rasterizeImageBlobToJpegDataUrl(result.blob);
-            return staticDataUrl ? { url: staticDataUrl } : { drop: true };
-        }
-        return { url: await readCompressedImageDataUrl(result.blob) };
-    }
-
-    if (imageRef.startsWith("data:image/")) {
-        const blob = dataUrlToBlob(imageRef);
-        if (!blob) return { keep: true };
-        if (isGifMimeType(getImageRefMimeType(imageRef)) || isGifMimeType(blob.type)) {
-            const staticDataUrl = await rasterizeImageBlobToJpegDataUrl(blob);
-            return staticDataUrl ? { url: staticDataUrl } : { drop: true };
-        }
-        return { url: await readCompressedImageDataUrl(blob) };
-    }
-
-    try {
-        const parsed = new URL(imageRef);
-        const isLegacyShortcutMedia = parsed.pathname === "/api/push/shortcut-commands/media";
-        const isShortcutResultMedia = parsed.pathname.endsWith("/functions/v1/push-shortcut-result")
-            && parsed.searchParams.get("download") === "1";
-        if (isLegacyShortcutMedia || isShortcutResultMedia) return { drop: true };
-    } catch {
-        // 非 URL 引用继续交给下方的常规判断。
-    }
-
-    if (isLikelyGifImageRef(imageRef)) {
-        const blob = await fetchRemoteImageBlob(imageRef);
-        if (!blob) return { drop: true };
-        const staticDataUrl = await rasterizeImageBlobToJpegDataUrl(blob);
-        return staticDataUrl ? { url: staticDataUrl } : { drop: true };
-    }
-
-    return { url: imageRef };
-}
-
-export async function prepareVisionPromptImageMessage(msg: ChatMessage): Promise<void> {
-    if (!isVisionPromptImageMessage(msg) || !msg.mediaUrl) return;
-    const result = await resolveVisionImageRefForApi(msg.mediaUrl);
-    if ("url" in result) {
-        msg.mediaUrl = result.url;
-    } else if ("drop" in result) {
-        msg.mediaUrl = undefined;
-    }
-}
-
-function isVisionPromptImageMessage(msg: ChatMessage): boolean {
-    return msg.mediaType === "image"
-        || (msg.mediaType === "media_file" && msg.mediaData?.fileType === "image");
-}
-
-export function applyVisionImagePromptLimit(history: ChatMessage[], limitValue: unknown): ChatMessage[] {
-    const limit = normalizeVisionImagePromptLimit(limitValue);
-    let remaining = limit;
-
-    for (let index = history.length - 1; index >= 0; index -= 1) {
-        const msg = history[index];
-        if (!isVisionPromptImageMessage(msg) || !msg.mediaUrl) continue;
-        if (remaining > 0) {
-            remaining -= 1;
-            continue;
-        }
-        history[index] = { ...msg, mediaUrl: undefined };
-    }
-
-    return history;
-}
+import { applyVisionImagePromptLimit } from "./chat/vision-policy";
+export { applyVisionImagePromptLimit } from "./chat/vision-policy";
+import { prepareVisionPromptImageMessage, resolveCompressedImageDataUrl } from "./chat/vision";
+export * from "./chat/vision";
 
 // API Log store — captures recent request/response history for inspection
 export type DebugInfo = {
@@ -580,18 +375,6 @@ export function previewMessagesForApi(
     }));
 }
 
-export type ChatCompletionStreamResult = {
-    content: string;
-    rawResponse: string;
-    providerKind: LlmProviderKind;
-};
-
-export type ChatCompletionStreamCallbacks = {
-    onDelta?: (text: string) => void | Promise<void>;
-    onReasoningDelta?: (text: string) => void | Promise<void>;
-    onToolCallStart?: (info: { id: string; name: string; index: number }) => void | Promise<void>;
-};
-
 function attachExternalAbort(internal: AbortController, external?: AbortSignal): () => void {
     if (!external) return () => {};
     if (external.aborted) {
@@ -601,40 +384,6 @@ function attachExternalAbort(internal: AbortController, external?: AbortSignal):
     const handler = () => internal.abort();
     external.addEventListener("abort", handler);
     return () => external.removeEventListener("abort", handler);
-}
-
-function parseSseEvents(buffer: string): { events: string[]; rest: string } {
-    const normalized = buffer.replace(/\r\n/g, "\n");
-    const parts = normalized.split("\n\n");
-    return {
-        events: parts.slice(0, -1),
-        rest: parts[parts.length - 1] || "",
-    };
-}
-
-function createStreamingTimestampStripper() {
-    const tailLength = 64;
-    let pending = "";
-    return {
-        push(text: string): string {
-            pending += text;
-            if (pending.length <= tailLength) return "";
-            let emitEnd = pending.length - tailLength;
-            const nearbyParen = pending.lastIndexOf("(", emitEnd);
-            if (nearbyParen >= Math.max(0, emitEnd - tailLength)) {
-                emitEnd = nearbyParen;
-            }
-            if (emitEnd <= 0) return "";
-            const emit = pending.slice(0, emitEnd);
-            pending = pending.slice(emitEnd);
-            return stripHallucinatedTimestamps(emit);
-        },
-        flush(): string {
-            const emit = stripHallucinatedTimestamps(pending);
-            pending = "";
-            return emit;
-        },
-    };
 }
 
 function emptyResponseDetails(data: unknown): {
@@ -652,73 +401,6 @@ function emptyResponseDetails(data: unknown): {
     const safetyRatings = firstCandidate.safetyRatings;
     const message = `LLM returned empty content${finishReason ? ` (finishReason: ${finishReason})` : ""}${blockReason ? ` (blockReason: ${blockReason})` : ""}.`;
     return { finishReason, blockReason, safetyRatings, message };
-}
-
-async function readSseStream(
-    response: Response,
-    providerKind: ChatCompletionStreamResult["providerKind"],
-    callbacks?: ChatCompletionStreamCallbacks,
-    stripTimestamps = true,
-): Promise<{ content: string; rawResponse: string }> {
-    if (!response.body) throw new ChatEngineError("流式响应没有 body。");
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let content = "";
-    let rawResponse = "";
-    // 时间戳剥离器会一直扣住流尾巴的 64 个字符等括号闭合，流结束才吐出来。
-    // 要求"所见即模型所写"的调用方（独家特调）把它整个关掉：增量来一个字出一个字，
-    // 否则模型在末尾写机括标记行（〔记〕这类）时，整行都压在扣留窗里，看起来像卡死。
-    const contentStripper = stripTimestamps
-        ? createStreamingTimestampStripper()
-        : { push: (text: string) => text, flush: () => "" };
-
-    // 容错解析：中转把长 JSON 行切开时做碎片重组，不再静默丢增量（见 sse-json.ts）
-    const sseParser = createSseJsonParser();
-    const handleParsed = async (parsed: unknown) => {
-        const parts = parseProviderStreamDelta(providerKind, parsed);
-        if (parts.reasoning) {
-            await callbacks?.onReasoningDelta?.(parts.reasoning);
-        }
-        if (parts.content) {
-            const cleanDelta = contentStripper.push(parts.content);
-            if (cleanDelta) {
-                content += cleanDelta;
-                await callbacks?.onDelta?.(cleanDelta);
-            }
-        }
-    };
-    const handleEvent = async (eventText: string) => {
-        // 原始流只为调试快照保留头部：长输出整条累积会把低内存设备的 WebView 顶爆
-        if (rawResponse.length < 65_536) rawResponse += `${eventText}\n`;
-        for (const parsed of sseParser.pushEvent(eventText)) {
-            await handleParsed(parsed);
-        }
-    };
-
-    while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const parsed = parseSseEvents(buffer);
-        buffer = parsed.rest;
-        for (const eventText of parsed.events) {
-            await handleEvent(eventText);
-        }
-    }
-    buffer += decoder.decode();
-    if (buffer.trim()) {
-        await handleEvent(buffer);
-    }
-    for (const parsed of sseParser.flush()) {
-        await handleParsed(parsed);
-    }
-    const finalContent = contentStripper.flush();
-    if (finalContent) {
-        content += finalContent;
-        await callbacks?.onDelta?.(finalContent);
-    }
-    return { content, rawResponse };
 }
 
 export async function sendLLMStreamRequest(
@@ -754,7 +436,7 @@ export async function sendLLMStreamRequest(
             const errorText = await response.text();
             throw new ChatEngineError(`API Stream Error ${response.status}: ${errorText}`);
         }
-        const { content: streamedContent, rawResponse } = await readSseStream(response, request.providerKind, callbacks ?? callbacks, !options?.skipTimestampStrip);
+        const { content: streamedContent, rawResponse } = await readSseStream(response, request.providerKind, callbacks, !options?.skipTimestampStrip);
         if (!streamedContent.trim()) {
             throw new ChatEngineError("流式响应没有解析到文本增量。");
         }
@@ -1885,7 +1567,7 @@ export async function buildChatPromptMessages(
         const moneyHint = buildCharacterMoneyHint(character);
         if (moneyHint) llmMessages.push({ role: "system", content: moneyHint });
     }
-    if (!session.isGroup && !isOfflineMode && resolvedAppId === "chat") {
+    if (!session.isGroup && !isOfflineMode && resolvedAppId === "chat" && getRegisteredApp("feature:meet")) {
         const meetingInviteConfig = resolveMeetingInviteCardConfig(loadChatAppSettings());
         llmMessages.push({
             role: "system",

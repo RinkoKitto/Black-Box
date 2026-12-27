@@ -10,7 +10,7 @@ import {
   Send,
   Feather,
 } from "lucide-react";
-import type { SafehouseAppHostProps } from "@/lib/core/app-registry";
+import { getRegisteredApp, type SafehouseAppHostProps } from "@/lib/core/app-registry";
 import { loadCharacters } from "@/lib/character-storage";
 import { loadChatSessions, pushChatMessage } from "@/lib/chat-storage";
 import { flushPendingWrites } from "@/lib/pending-writes";
@@ -28,7 +28,7 @@ import {
   type Story,
   type Setup,
 } from "./store";
-import { generate, finish, profile } from "./link";
+import { generate, finish, profile, acceptInvite } from "./link";
 import "./story.css";
 
 export function Meet(props: SafehouseAppHostProps) {
@@ -40,6 +40,7 @@ export function Worlds(props: SafehouseAppHostProps) {
 const blank: Setup = { actor: "", name: "", me: "我", persona: "", mine: "", title: "", background: "" };
 type Draft = Setup & { memory: string; session?: string };
 function Studio({ mode, onClose, navigationParams }: SafehouseAppHostProps & { mode: Mode }) {
+  const importText = getRegisteredApp("feature:reader")?.importText;
   const world = mode === "world",
     db = archives[mode].stories;
   const [list, setList] = useState<Story[]>([]),
@@ -102,11 +103,22 @@ function Studio({ mode, onClose, navigationParams }: SafehouseAppHostProps & { m
   }
   useEffect(() => {
     void run(async () => {
-      if (!world && typeof navigationParams?.invite === "string") start(navigationParams.invite);
+      if (
+        !world &&
+        typeof navigationParams?.accept === "string" &&
+        typeof navigationParams.session === "string"
+      ) {
+        await load(await acceptInvite(navigationParams.session, navigationParams.accept));
+      } else if (!world && typeof navigationParams?.invite === "string") start(navigationParams.invite);
       else await load(typeof navigationParams?.story === "string" ? navigationParams.story : undefined);
     });
     return () => request.current?.abort();
-  }, [navigationParams?.story, navigationParams?.invite]);
+  }, [
+    navigationParams?.story,
+    navigationParams?.invite,
+    navigationParams?.accept,
+    navigationParams?.session,
+  ]);
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "end" });
   }, [story?.id, story?.turns.length, form]);
@@ -424,21 +436,22 @@ function Studio({ mode, onClose, navigationParams }: SafehouseAppHostProps & { m
           <footer>
             <div className="story-tools">
               {world ? (
-                <button
-                  disabled={!latest || busy}
-                  onClick={() =>
-                    void run(async () => {
-                      if (!confirm("仅导出当前分支选中的正文版本到一起看，不带私密设定与记忆。继续吗？"))
-                        return;
-                      const { importStory } = await import("../reader/store");
-                      await importStory(story.title, transcript(story));
-                      setError("已导出到一起看，打开书架选择角色即可共读。");
-                    })
-                  }
-                >
-                  <BookOpen size={14} />
-                  导出到一起看
-                </button>
+                importText && (
+                  <button
+                    disabled={!latest || busy}
+                    onClick={() =>
+                      void run(async () => {
+                        if (!confirm("仅导出当前分支选中的正文版本到一起看，不带私密设定与记忆。继续吗？"))
+                          return;
+                        await importText(story.title, transcript(story));
+                        setError("已导出到一起看，打开书架选择角色即可共读。");
+                      })
+                    }
+                  >
+                    <BookOpen size={14} />
+                    导出到一起看
+                  </button>
+                )
               ) : story.ended ? (
                 <span>已结束 · 聊天记录已同步</span>
               ) : (

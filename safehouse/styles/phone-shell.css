@@ -1,3 +1,15 @@
+/* Desktop and mouse-driven narrow windows do not receive mobile viewport tokens. */
+:root {
+  --phone-screen-width: min(390px, calc(92vw - 26px));
+  --phone-screen-height: clamp(640px, calc(100vh - 82px), 844px);
+  --phone-frame-size: 6px;
+  --phone-case-padding: 2px;
+  --phone-case-border-size: 1px;
+  --phone-screen-radius: 34px;
+  --phone-frame-radius: 40px;
+  --phone-case-radius: 43px;
+}
+
 /* ── Phone shell ── */
 
 .phone-shell-wrap {

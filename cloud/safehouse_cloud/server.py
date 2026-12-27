@@ -11,7 +11,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from .engine import HeartbeatEngine
+from .engine import HeartbeatBusy, HeartbeatEngine
 from .store import CloudStore
 
 SERVICE = {"service": "safehouse-cloud", "version": "0.1.2", "capabilities": ["world-v1"]}
@@ -204,7 +204,11 @@ def create_server(
                 return
 
             if path == "/trigger/once":
-                results = engine.tick(force=True)
+                try:
+                    results = engine.tick(force=True)
+                except HeartbeatBusy:
+                    self._send_json(409, {"ok": False, "error": "heartbeat_busy"})
+                    return
                 self._send_json(200, {"ok": True, "results": results})
                 return
 

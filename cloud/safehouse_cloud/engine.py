@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+import logging
 import random
 import re
 import threading
@@ -25,11 +26,6 @@ DECISION_SYSTEM_PROMPT = (
     "3. 如本轮主动联系需要使用工具，在消息里自然说明打算做什么，设 toolFollowup 为 true，手机会自行判断和执行。不要声称已经完成，不输出工具代码。普通问候用 false。\n"
     "4. 严格只输出 JSON：{\"send\": true, \"messages\": [\"第一句\", \"第二句\"], \"toolFollowup\": false} 或 {\"send\": false, \"messages\": []}\n"
 )
-
-
-def now_shanghai(now_ms: int | None = None) -> datetime:
-    sec = time.time() if now_ms is None else now_ms / 1000.0
-    return datetime.fromtimestamp(sec, tz=TZ_SHANGHAI)
 
 
 def is_in_dnd(now_dt: datetime, dnd_enabled: bool, dnd_start: str, dnd_end: str) -> bool:
@@ -135,6 +131,10 @@ def send_push_webhook(webhook_url: str, title: str, body: str) -> None:
         pass
 
 
+class HeartbeatBusy(RuntimeError):
+    """A manual trigger collided with an in-flight heartbeat."""
+
+
 class HeartbeatEngine:
     def __init__(
         self,
@@ -150,6 +150,7 @@ class HeartbeatEngine:
         self.push_webhook_url = push_webhook_url
         self.weather = WeatherCache()
         self._stop = threading.Event()
+        self._tick_lock = threading.Lock()
         self._thread: threading.Thread | None = None
 
     def start(self, poll_interval_sec: float = 30.0) -> None:
@@ -161,7 +162,7 @@ class HeartbeatEngine:
 
     def stop(self) -> None:
         self._stop.set()
-        if self._thread:
+        if self._thread and self._thread is not threading.current_thread():
             self._thread.join(timeout=3)
 
     def _loop(self, poll_interval_sec: float) -> None:
@@ -173,6 +174,18 @@ class HeartbeatEngine:
             self._stop.wait(poll_interval_sec)
 
     def tick(self, *, force: bool = False, now_ms: int | None = None) -> list[dict[str, Any]]:
+        # HTTP triggers and the scheduler share this engine. Never queue a second
+        # generation behind a slow model request.
+        if not self._tick_lock.acquire(blocking=False):
+            if force:
+                raise HeartbeatBusy()
+            return []
+        try:
+            return self._tick(force, now_ms)
+        finally:
+            self._tick_lock.release()
+
+    def _tick(self, force: bool, now_ms: int | None) -> list[dict[str, Any]]:
         state = self.store.load_state()
         if not state:
             return []
@@ -181,63 +194,65 @@ class HeartbeatEngine:
         if not force and not bg.get("enabled"):
             return []
 
-        cur_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
-        # Legacy payloads used Shanghai. Mapped cities and fixed time never control DND.
-        now_dt = (datetime.fromtimestamp(cur_ms / 1000, tz=zone(bg["deviceZone"]))
-                  if bg.get("deviceZone") else now_shanghai(cur_ms))
-        today = now_dt.strftime("%Y-%m-%d")
+        device_zone = zone(bg["deviceZone"]) if bg.get("deviceZone") else TZ_SHANGHAI
 
-        if not force and is_in_dnd(
-            now_dt,
-            bool(bg.get("dndEnabled")),
-            str(bg.get("dndStart") or ""),
-            str(bg.get("dndEnd") or ""),
-        ):
-            return []
+        def clock_ms() -> int:
+            return int(time.time() * 1000) if now_ms is None else int(now_ms)
+
+        def allowed(stamp: int) -> bool:
+            return not self._stop.is_set() and (force or not is_in_dnd(
+                datetime.fromtimestamp(stamp / 1000, tz=device_zone),
+                bool(bg.get("dndEnabled")), str(bg.get("dndStart") or ""),
+                str(bg.get("dndEnd") or ""),
+            ))
 
         api = state.get("api") or {}
         characters = state.get("characters") or []
         results: list[dict[str, Any]] = []
 
         for char in characters:
+            cur_ms = clock_ms()
+            if not allowed(cur_ms):
+                break
+            now_dt = datetime.fromtimestamp(cur_ms / 1000, tz=device_zone)
             char_id = str(char.get("characterId") or "")
             char_name = str(char.get("name") or char_id)
             if not char_id:
                 continue
 
             sched = self.store.get_schedule(char_id)
-            daily_count = sched["daily_count"] if (sched and sched["daily_date"] == today) else 0
 
-            if not force:
-                if sched is None:
-                    # 初次启用：排一个随机下次醒来时间，不立刻狂发
-                    first_wake = compute_next_wake_ms(
-                        cur_ms,
-                        int(bg.get("intervalValue") or 5),
-                        str(bg.get("intervalUnit") or "hours"),
-                        str(char.get("frequency") or "medium"),
-                    )
-                    self.store.upsert_schedule(char_id, first_wake, daily_date=today, daily_count=0)
-                    continue
-                if cur_ms < int(sched["next_wake_ms"]):
-                    continue
-                if char.get("limitCountEnabled") and daily_count >= int(char.get("maxProactiveCount") or 3):
-                    next_wake = compute_next_wake_ms(
-                        cur_ms,
-                        int(bg.get("intervalValue") or 5),
-                        str(bg.get("intervalUnit") or "hours"),
-                        str(char.get("frequency") or "medium"),
-                    )
-                    self.store.upsert_schedule(char_id, next_wake, daily_date=today, daily_count=daily_count)
-                    continue
+            def count_for(day: str) -> int:
+                return sched["daily_count"] if sched and sched["daily_date"] == day else 0
 
-            next_wake = compute_next_wake_ms(
-                cur_ms,
-                int(bg.get("intervalValue") or 5),
-                str(bg.get("intervalUnit") or "hours"),
-                str(char.get("frequency") or "medium"),
-            )
+            def is_current(current: dict) -> bool:
+                return (allowed(clock_ms()) and current.get("bgConfig", {}) == bg
+                        and (current.get("api") or {}) == api
+                        and char in current.get("characters", []))
 
+            if not force and sched and cur_ms < int(sched["next_wake_ms"]):
+                continue
+
+            owner = None
+
+            def finish(messages: list[str], followup: bool = False):
+                completed = clock_ms()
+                day = datetime.fromtimestamp(completed / 1000, tz=device_zone).date().isoformat()
+                next_wake = compute_next_wake_ms(
+                    completed, int(bg.get("intervalValue") or 5), str(bg.get("intervalUnit") or "hours"),
+                    str(char.get("frequency") or "medium"),
+                )
+                return self.store.finish_round(char_id, char_name, sched, next_wake, day,
+                                               count_for(day), completed, messages, followup, is_current, owner)
+
+            if not force and (sched is None or (
+                char.get("limitCountEnabled")
+                and count_for(now_dt.date().isoformat()) >= int(char.get("maxProactiveCount") or 3)
+            )):
+                finish([])
+                continue
+            if not is_current(self.store.load_state() or {}):
+                continue
             world = char.get("world")
             context = world_prompt(world, cur_ms, self.weather) if world else f"当前时间：{now_dt:%Y-%m-%d %H:%M}"
             recent_lines = char.get("recentActivity") or "\n".join(
@@ -255,61 +270,50 @@ class HeartbeatEngine:
                 f"【最近对话】\n{recent_lines}\n"
             )
 
-            try:
-                decision = self.llm_caller(api, DECISION_SYSTEM_PROMPT, user_prompt)
-            except Exception as exc:
-                self.store.upsert_schedule(char_id, next_wake, daily_date=today, daily_count=daily_count)
-                results.append({"characterId": char_id, "characterName": char_name, "status": "error", "error": str(exc)})
-                continue
-
-            should_send = bool(decision.get("send"))
-            raw_msgs = decision.get("messages") if isinstance(decision.get("messages"), list) else []
-            clean_msgs = []
-            for message in raw_msgs:
-                if not isinstance(message, str):
+            with self.store.generation_lease(char_id, sched) as owner:
+                if owner is None:
+                    if force:
+                        results.append({"characterId": char_id, "characterName": char_name,
+                                        "status": "error", "error": "该角色正在生成消息，请稍后再试"})
                     continue
-                text = re.sub(r"[\[【]\s*(?:表情包?|贴纸|貼紙|sticker|stamp|スタンプ|CHAT_EMOJI)\s*[:：][^\]】]*[\]】]", "", message, flags=re.I).strip()
-                if text:
-                    clean_msgs.append(text)
-                if len(clean_msgs) == 3:
-                    break
+                if not is_current(self.store.load_state() or {}):
+                    continue
+                try:
+                    decision = self.llm_caller(api, DECISION_SYSTEM_PROMPT, user_prompt)
+                except Exception as exc:
+                    finish([])
+                    results.append({"characterId": char_id, "characterName": char_name, "status": "error", "error": str(exc)})
+                    continue
 
-            # A user may have disabled or changed a world while the weather/model was in flight.
-            current = self.store.load_state() or {}
-            latest = next((c for c in current.get("characters", []) if c.get("characterId") == char_id), None)
-            if not latest or latest.get("world") != world or (not force and not current.get("bgConfig", {}).get("enabled")):
+                should_send = decision.get("send") is True
+                raw_msgs = decision.get("messages") if isinstance(decision.get("messages"), list) else []
+                clean_msgs = []
+                for message in raw_msgs:
+                    if not isinstance(message, str):
+                        continue
+                    text = re.sub(r"[\[【]\s*(?:表情包?|贴纸|貼紙|sticker|stamp|スタンプ|CHAT_EMOJI)\s*[:：][^\]】]*[\]】]", "", message, flags=re.I).strip()
+                    if text:
+                        clean_msgs.append(text)
+                    if len(clean_msgs) == 3:
+                        break
+
+                emitted = finish(clean_msgs if should_send else [], decision.get("toolFollowup") is True)
+            if emitted is None:
                 continue
-
-            if not should_send or not clean_msgs:
-                self.store.upsert_schedule(char_id, next_wake, daily_date=today, daily_count=daily_count)
+            if not emitted:
                 results.append({"characterId": char_id, "characterName": char_name, "status": "skipped", "messages": []})
                 continue
 
-            emitted: list[dict[str, Any]] = []
-            for idx, text in enumerate(clean_msgs):
-                stamp_ms = cur_ms + idx * 1200
-                stamp_iso = datetime.fromtimestamp(stamp_ms / 1000.0, tz=timezone.utc).isoformat().replace("+00:00", "Z")
-                msg_obj = self.store.enqueue_message(
-                    char_id,
-                    char_name,
-                    text,
-                    created_at_iso=stamp_iso,
-                    created_at_ms=stamp_ms,
-                    tool_followup=idx == len(clean_msgs) - 1 and decision.get("toolFollowup") is True,
-                )
-                emitted.append(msg_obj)
+            # SQLite is authoritative. A failed live notification can be recovered by pulling.
+            for msg_obj in emitted:
                 if self.on_new_message:
-                    self.on_new_message(msg_obj)
+                    try:
+                        self.on_new_message(msg_obj)
+                    except Exception:
+                        logging.warning("Live notification failed for %s", msg_obj["id"])
                 if self.push_webhook_url:
-                    send_push_webhook(self.push_webhook_url, char_name, text)
+                    send_push_webhook(self.push_webhook_url, char_name, msg_obj["content"])
 
-            self.store.upsert_schedule(
-                char_id,
-                next_wake,
-                last_sent_ms=cur_ms,
-                daily_date=today,
-                daily_count=daily_count + 1,
-            )
             results.append({"characterId": char_id, "characterName": char_name, "status": "sent", "messages": emitted})
 
         return results

@@ -4,9 +4,9 @@ import { useState, useEffect, useCallback, useRef, useMemo, memo, useId } from "
 import { findCustomStickerByName, resolveCustomStickerUrl } from "@/lib/custom-sticker-storage";
 import { isMediaStoreRef, loadMediaObjectUrl } from "@/lib/media-cache-storage";
 import { getChatImageFromIndexedDB } from "@/lib/chat-asset-storage";
-import { addChatContact, ChatMessage, createOrGetSession, loadChatAppSettings, resolveMeetingInviteCardConfig, updateMessageMediaStatus, updateMessageMediaData } from "@/lib/chat-storage";
+import { addChatContact, ChatMessage, createOrGetSession, updateMessageMediaStatus, updateMessageMediaData } from "@/lib/chat-storage";
 import { createNpcFromContactCard, ensureRichNpcFromContactCard, resolveContactCard } from "@/lib/contact-card";
-import { CHAT_OPEN_SESSION_EVENT, dispatchOpenAddContact } from "@/lib/chat-notification-events";
+import { CHAT_OPEN_SESSION_EVENT } from "@/lib/chat-notification-events";
 import { MediaPreviewOverlay } from "@/components/chat/media-preview-overlay";
 import { FilePreviewModal } from "@/components/chat/file-preview-modal";
 import { findStickerByName } from "@/lib/sticker-data";
@@ -17,10 +17,11 @@ import rehypeRaw from "rehype-raw";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 import { createPortal } from "react-dom";
-import { Blocks, Maximize2, ReceiptText } from "lucide-react";
+import { AppCardBubble } from "./app-card-bubble";
+import { Maximize2 } from "lucide-react";
 import { retryChatGeneratedImage } from "@/lib/generated-image-retry";
 import { GeneratedImageErrorDialog } from "./generated-image-error-dialog";
-import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
+import { MeetingInviteBubble } from "./meeting-invite-bubble";
 import { anchorGeneratedCss, isHostDocumentHtml, scopeGeneratedCss } from "@/lib/css-scoper";
 
 interface MessageBubbleProps {
@@ -55,7 +56,7 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
         case "payment_request":
             return <PaymentRequestBubble msg={msg} charName={charName} userName={userName} onShowDetail={onShowDetail} />;
         case "app_card":
-            return <AppCardBubble msg={msg} characterId={characterId} characterName={msg.senderName || charName} />;
+            return <AppCardBubble msg={msg} />;
         case "image":
             return <ImageBubble msg={msg} onUpdate={onUpdate} characterId={characterId} />;
         case "location":
@@ -122,57 +123,6 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
     if (prev.defaultTranslationExpanded !== next.defaultTranslationExpanded) return false;
     return true;
 });
-
-function MeetingInviteBubble({
-    msg,
-    charName,
-    onAction,
-}: {
-    msg: ChatMessage;
-    charName?: string;
-    onAction?: (msg: ChatMessage, action: "accept" | "decline") => void;
-}) {
-    const status = msg.mediaData?.meetingInviteStatus || "pending";
-    const outgoing=msg.role==="user";
-    const resolvedLabel=outgoing?"邀请已取消":"已选择不见面";
-    const config = resolveMeetingInviteCardConfig(loadChatAppSettings());
-    const inviter = msg.mediaData?.meetingInviteCharacterName || charName || "他";
-    const raw = [
-        `邀请人=${inviter}`,
-        `标题=${inviter}想邀请你见面，是否同意？`,
-        "说明=同意后会自动建立新的剧情分线，并从这次见面开始。",
-        `状态=${status}`,
-    ].join("\n");
-    if (!outgoing && status==="pending" && config.mode === "custom" && config.renderHtml.trim()) {
-        return (
-            <section className="meeting-invite-custom-card" style={{ width: 250, maxWidth: "72vw" }}>
-                <CustomStatusFrame
-                    html={config.renderHtml}
-                    raw={raw}
-                    kind="meeting"
-                    title="邀请见面卡片"
-                    onAction={(action) => onAction?.(msg, action)}
-                />
-            </section>
-        );
-    }
-    return (
-        <section className="meeting-invite-card" data-status={status}>
-            <style>{`.meeting-invite-card{width:250px;max-width:72vw;padding:16px;border-radius:16px;background:linear-gradient(145deg,#fffaf2,#fff);border:1px solid rgba(160,120,76,.18);box-shadow:0 8px 24px rgba(82,58,34,.10);color:#47382d}.meeting-invite-eyebrow{font-size:11px;letter-spacing:.16em;opacity:.56;margin-bottom:8px}.meeting-invite-title{display:block;font-size:15px;line-height:1.45}.meeting-invite-desc{margin:7px 0 14px;font-size:12px;opacity:.65}.meeting-invite-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}.meeting-invite-actions button{border-radius:10px;padding:9px 8px}.meeting-invite-decline{border:1px solid rgba(71,56,45,.16);background:rgba(255,255,255,.72);color:inherit}.meeting-invite-accept{border:0;background:#4b4038;color:#fff}.meeting-invite-result{padding-top:3px;font-size:12px;opacity:.72}`}</style>
-            <div className="meeting-invite-eyebrow">OFFLINE INVITATION</div>
-            <strong className="meeting-invite-title">{outgoing?"你发出了见面邀请":(charName||"TA")+" 想邀请你见面"}</strong>
-            <p className="meeting-invite-desc">{outgoing?msg.content:"同意后进入线下，结束时将见面记录同步到这里。"}</p>
-            {status === "pending" ? (
-                <div className="meeting-invite-actions">
-                    <button type="button" className="meeting-invite-decline" onClick={() => onAction?.(msg, "decline")}>{outgoing?"取消邀请":"暂不见面"}</button>
-                    <button type="button" className="meeting-invite-accept" onClick={() => onAction?.(msg, "accept")}>{outgoing?"开始见面":"同意"}</button>
-                </div>
-            ) : (
-                status==="accepted"?<button type="button" className="meeting-invite-accept" onClick={()=>onAction?.(msg,"accept")}>打开见面记录</button>:<div className="meeting-invite-result">{resolvedLabel}</div>
-            )}
-        </section>
-    );
-}
 
 function FriendRequestBubble({
     msg,
@@ -832,214 +782,6 @@ function PaymentRequestBubble({ msg, charName, userName, onShowDetail }: {
             </div>
         </div>
     );
-}
-
-// ── Custom App Card ─────────────────────────────
-
-function AppCardBubble({ msg, characterId, characterName }: { msg: ChatMessage; characterId?: string; characterName?: string }) {
-    const d = msg.mediaData;
-    const appName = d?.appName || "APP";
-    const layout = normalizeAppCardLayout(d?.appCardLayout);
-    const title = layout.title || d?.appCardTitle || d?.label || appName;
-    const subtitle = layout.subtitle;
-    const body = d?.appDirectiveId
-        ? (layout.body || d?.appCardBody || "")
-        : (layout.body || d?.appCardBody || d?.appCardSummary || msg.content);
-    const toneClass = d?.appCardTone ? ` tone-${String(d.appCardTone).replace(/[^a-z0-9_-]/gi, "")}` : "";
-    const cardOpenDisabled = layout.openDisabled || (layout.actions.length > 0 && layout.actions.every(action => action.disabled));
-    const style = {
-        ...(layout.accentColor ? { "--chat-app-card-accent": layout.accentColor } : {}),
-        ...(layout.background ? { "--chat-app-card-bg": layout.background } : {}),
-    } as React.CSSProperties;
-    // Legacy custom-app runner has been retired; historical app_card messages remain readable
-    // in chat history without dispatching dead `custom_app:*` launchContext events.
-    const openApp = () => {
-        if (cardOpenDisabled) return;
-    };
-
-    if (layout.html) {
-        return (
-            <div className={`chat-app-custom-card${toneClass}`} data-disabled={cardOpenDisabled || undefined} style={style} onClick={openApp}>
-                <iframe
-                    title={title}
-                    className="chat-app-custom-card-frame"
-                    sandbox=""
-                    style={{ height: layout.height }}
-                    srcDoc={buildAppCardSrcDoc(layout.html)}
-                />
-            </div>
-        );
-    }
-
-    return (
-        <div className={`chat-app-card${toneClass}`} data-disabled={cardOpenDisabled || undefined} style={style} onClick={openApp}>
-            <div className="chat-app-card-head">
-                <span className="chat-app-card-icon" aria-hidden>
-                    <Blocks size={18} strokeWidth={2} />
-                </span>
-                <span className="chat-app-card-name">{layout.appLabel || appName}</span>
-                {layout.status ? <span className="chat-app-card-status">{layout.status}</span> : null}
-            </div>
-            {layout.image ? <img decoding="async" className="chat-app-card-image" src={layout.image} alt="" /> : null}
-            <div className="chat-app-card-title">{title}</div>
-            {subtitle ? <div className="chat-app-card-subtitle">{subtitle}</div> : null}
-            {body ? <div className="chat-app-card-body">{body}</div> : null}
-            {layout.sections.length > 0 ? (
-                <div className="chat-app-card-sections">
-                    {layout.sections.map((section, index) => (
-                        <div className="chat-app-card-section" key={`${section.title || "section"}-${index}`}>
-                            {section.title ? <div className="chat-app-card-section-title">{section.title}</div> : null}
-                            {section.text ? <div className="chat-app-card-section-text">{section.text}</div> : null}
-                            {section.rows.length > 0 ? (
-                                <div className="chat-app-card-rows">
-                                    {section.rows.map((row, rowIndex) => (
-                                        <div className="chat-app-card-row" key={`${row.label}-${rowIndex}`}>
-                                            <span>{row.label}</span>
-                                            <strong>{row.value}</strong>
-                                        </div>
-                                    ))}
-                                </div>
-                            ) : null}
-                            {section.chips.length > 0 ? (
-                                <div className="chat-app-card-chips">
-                                    {section.chips.map((chip, chipIndex) => <span key={`${chip}-${chipIndex}`}>{chip}</span>)}
-                                </div>
-                            ) : null}
-                        </div>
-                    ))}
-                </div>
-            ) : null}
-            {layout.actions.length > 0 ? (
-                <div className="chat-app-card-actions">
-                    {layout.actions.map((action, index) => (
-                        <button
-                            type="button"
-                            key={`${action.label}-${index}`}
-                            data-style={action.style || "default"}
-                            disabled={action.disabled}
-                            onClick={(event) => {
-                                event.stopPropagation();
-                                if (action.disabled) return;
-                                openApp();
-                            }}
-                        >
-                            {action.label}
-                        </button>
-                    ))}
-                </div>
-            ) : null}
-        </div>
-    );
-}
-
-type NormalizedAppCardLayout = {
-    appLabel: string;
-    title: string;
-    subtitle: string;
-    body: string;
-    html: string;
-    height: number;
-    status: string;
-    image: string;
-    accentColor: string;
-    background: string;
-    openDisabled: boolean;
-    sections: Array<{
-        title: string;
-        text: string;
-        rows: Array<{ label: string; value: string }>;
-        chips: string[];
-    }>;
-    actions: Array<{ label: string; style: string; disabled: boolean }>;
-};
-
-function cardRecord(value: unknown): Record<string, unknown> {
-    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-}
-
-function cardText(value: unknown, max = 240): string {
-    return String(value ?? "").replace(/\u0000/g, "").trim().slice(0, max);
-}
-
-function cardTextArray(value: unknown, maxItems = 6): string[] {
-    if (!Array.isArray(value)) return [];
-    return value.map(item => cardText(item, 80)).filter(Boolean).slice(0, maxItems);
-}
-
-function cardNumber(value: unknown, fallback: number, min: number, max: number): number {
-    const parsed = Number(value);
-    if (!Number.isFinite(parsed)) return fallback;
-    return Math.max(min, Math.min(max, Math.round(parsed)));
-}
-
-function stripAppCardExecutableHtml(html: string): string {
-    return html
-        .replace(/<script\b[\s\S]*?<\/script>/gi, "")
-        .replace(/\s+on[a-z]+\s*=\s*"[^"]*"/gi, "")
-        .replace(/\s+on[a-z]+\s*=\s*'[^']*'/gi, "")
-        .replace(/\s+on[a-z]+\s*=\s*[^\s>]+/gi, "");
-}
-
-function buildAppCardSrcDoc(html: string): string {
-    const safeHtml = stripAppCardExecutableHtml(html);
-    if (/<html[\s>]/i.test(safeHtml)) return safeHtml;
-    return `<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-  <style>
-    html,body{margin:0;padding:0;background:transparent;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;}
-    *{box-sizing:border-box;}
-  </style>
-</head>
-<body>${safeHtml}</body>
-</html>`;
-}
-
-function normalizeAppCardLayout(value: unknown): NormalizedAppCardLayout {
-    const record = cardRecord(value);
-    const sections = Array.isArray(record.sections) ? record.sections : [];
-    const rows = Array.isArray(record.rows) ? [{ title: record.rowsTitle, rows: record.rows }] : [];
-    const normalizedSections = [...sections, ...rows].map(item => {
-        const section = cardRecord(item);
-        const sectionRows = Array.isArray(section.rows) ? section.rows : [];
-        return {
-            title: cardText(section.title, 80),
-            text: cardText(section.text ?? section.body, 500),
-            rows: sectionRows.map(row => {
-                const rowRecord = cardRecord(row);
-                return {
-                    label: cardText(rowRecord.label ?? rowRecord.name, 80),
-                    value: cardText(rowRecord.value ?? rowRecord.text, 160),
-                };
-            }).filter(row => row.label || row.value).slice(0, 8),
-            chips: cardTextArray(section.chips ?? section.tags),
-        };
-    }).filter(section => section.title || section.text || section.rows.length || section.chips.length).slice(0, 6);
-    const actions = Array.isArray(record.actions) ? record.actions : [];
-    return {
-        appLabel: cardText(record.appLabel, 60),
-        title: cardText(record.title, 100),
-        subtitle: cardText(record.subtitle, 160),
-        body: cardText(record.body ?? record.text, 1000),
-        html: cardText(record.html, 20000),
-        height: cardNumber(record.height ?? record.cardHeight, 220, 96, 520),
-        status: cardText(record.status, 60),
-        image: cardText(record.image ?? record.imageUrl, 2000),
-        accentColor: cardText(record.accentColor, 40),
-        background: cardText(record.background, 120),
-        openDisabled: record.openDisabled === true || record.clickDisabled === true || record.disabled === true || record.clickable === false,
-        sections: normalizedSections,
-        actions: actions.map(item => {
-            const action = cardRecord(item);
-            return {
-                label: cardText(action.label ?? action.text, 40),
-                style: cardText(action.style, 30),
-                disabled: action.disabled === true || action.enabled === false,
-            };
-        }).filter(action => action.label).slice(0, 3),
-    };
 }
 
 // ── Contact card（推荐联系人名片） ─────────────────────────────

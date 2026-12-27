@@ -1,4 +1,5 @@
 "use client";
+import { getRegisteredApp } from "@/lib/core/app-registry";
 
 import { useRef, useState } from "react";
 import { openApp } from "@/lib/core/app-navigation";
@@ -680,7 +681,7 @@ export function ChatStage({
                                             defaultTranslationExpanded={expandTranslation}
                                         />
                                     </div>}
-                                        {msg.meetingRecord && <button type="button" className="block mt-2 text-xs underline" onClick={e=>{e.stopPropagation();void openApp("feature:meet",{story:msg.meetingRecord})}}>查看线下全文 →</button>}
+                                        {msg.meetingRecord && getRegisteredApp("feature:meet") && <button type="button" className="block mt-2 text-xs underline" onClick={e=>{e.stopPropagation();void openApp("feature:meet",{story:msg.meetingRecord})}}>查看线下全文 →</button>}
                                         {parsedAction.actionsAfter.map((act, idx) => (
                                             <div key={`aa_${idx}`} className="im-action-strip is-after">
                                                 {act}

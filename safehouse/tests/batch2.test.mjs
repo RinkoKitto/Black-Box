@@ -206,6 +206,7 @@ test("book pages and notes persist, read context stays private, removal cleans t
   try {
     m.reader.register();
     assert.ok(m.ICONS[m.id]);
+    assert.equal(m.getRegisteredApp(m.id).importText, m.importStory);
     await m.db.books.put(b);
     m.current.save({ ...b, passage: "虚构段落" });
     assert.equal(m.snapshot("b"), null);
@@ -588,4 +589,30 @@ test("story apps register and remove independently", async () => {
   assert.ok(m.getRegisteredApp(m.meet.id));
   m.meet.unregister();
   assert.ok(!m.PAGE_2_DEFAULT.includes(m.meet.id));
+});
+
+test("workshop removal unpins its child apps and preserves installed HTML for re-registration", async () => {
+  const m = await load(
+    'export * from "@/features/workshop";export * from "@/lib/core/app-registry";export * from "@/lib/desktop-config";export {default as Dexie} from "dexie"',
+    { "kv-db": { kvGet: () => null, registerKvMigration: () => {} } },
+  );
+  const previous = globalThis.window;
+  globalThis.window = new EventTarget();
+  const fixture = new m.Dexie("SafehouseWorkshop");
+  fixture.version(1).stores({ apps: "id" });
+  try {
+    await fixture.apps.put({ id: "demo", name: "示例", html: "<p>测试</p>", pin: true, script: false });
+    for (let i = 0; i < 2; i++) {
+      m.workshop.register();
+      await m.hydrateRegisteredApps();
+      assert.equal(m.ICONS["feature:html-demo"].label, "示例");
+      m.workshop.unregister();
+      assert.equal(m.getRegisteredApp("feature:html-demo"), undefined);
+      assert.ok(!m.PAGE_2_DEFAULT.includes("feature:html-demo"));
+    }
+    assert.equal(await fixture.apps.count(), 1);
+  } finally {
+    await fixture.delete();
+    globalThis.window = previous;
+  }
 });

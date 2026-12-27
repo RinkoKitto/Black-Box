@@ -203,6 +203,19 @@ class Stage2Test(unittest.TestCase):
         finally:
             store.close()
 
+    def test_vector_top_k_orders_ties_and_preserves_scope(self):
+        store = Store(self.db_path)
+        try:
+            for i in range(8):
+                character = "other" if i == 7 else "c"
+                mid = int(store.record("t", character, f"fixture {i}")[4:])
+                store.upsert_embedding("t", character, "memory", mid, "model", [1, 0] if i else [0, 1])
+            for k in [0, 2, 20]:
+                hits = store.vector_search_memories("t", "c", "model", [1, 0], limit=k)
+                self.assertEqual([text for _, text, _ in hits], [f"fixture {i}" for i in range(6, 0, -1)][:k])
+        finally:
+            store.close()
+
     def test_hybrid_search_semantic_and_timeout_fallback(self):
         store = Store(self.db_path)
         try:

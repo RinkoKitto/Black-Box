@@ -1,11 +1,12 @@
 import { lazy } from "react";
 import { mdiBookOpenVariant } from "@mdi/js";
 import { defineApp } from "@/lib/core/app-registry";
-import { snapshot, describe, addNote, id } from "./store";
+import { snapshot, describe, addNote, importStory, id } from "./store";
 
 export const reader = defineApp({
   id,
   label: "一起看",
+  importText: importStory,
   iconPath: mdiBookOpenVariant,
   Component: lazy(() => import("./Reader")),
   chatContext: {

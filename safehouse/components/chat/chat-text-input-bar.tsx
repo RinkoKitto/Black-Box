@@ -1,4 +1,5 @@
 "use client";
+import { getRegisteredApp } from "@/lib/core/app-registry";
 
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { ChatMessage } from "@/lib/chat-storage";
@@ -296,7 +297,7 @@ export const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
             </div>
 
             {showPlusMenu && <PlusMenu close={onClosePanels} open={onOpenRichModal}
-                extensions={!isGroup&&sessionId?{invite:()=>void openApp("feature:meet",{invite:sessionId})}:undefined}
+                extensions={!isGroup && sessionId && getRegisteredApp("feature:meet") ?{invite:()=>void openApp("feature:meet",{invite:sessionId})}:undefined}
                 generating={isGenerating} more={onTriggerAIResponse} reroll={onRerollLastReply} />}
             {showEmojiPanel && (
                 <EmojiPanel

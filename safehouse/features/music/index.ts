@@ -15,6 +15,7 @@ import {
   buildListenTogetherPromptHint,
 } from "@/lib/listen-together";
 import { getMusicCloudSummary, getMusicLocalSummary, getMusicOnlineHint } from "@/lib/music-sync";
+import { MusicShellOverlays } from "./shell-overlays";
 import { MUSIC_TOOLS } from "./tools";
 
 export const MUSIC_CHAT_CONTEXT: AppChatContextProvider = {
@@ -44,6 +45,7 @@ export const musicApp = defineApp({
   id: "music",
   label: "音乐",
   Component: lazy(() => import("@/components/music/music-app")) as ComponentType<SafehouseAppHostProps>,
+  ShellOverlay: MusicShellOverlays,
   chatContext: MUSIC_CHAT_CONTEXT,
   tools: MUSIC_TOOLS,
 });

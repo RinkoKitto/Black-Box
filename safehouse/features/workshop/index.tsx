@@ -1,7 +1,13 @@
 import Dexie, { type Table } from "dexie";
 import { useState, useEffect } from "react";
 import { mdiWidgetsOutline, mdiApplicationBracketsOutline } from "@mdi/js";
-import { defineApp, registerApp, unregisterApp, type SafehouseAppHostProps } from "@/lib/core/app-registry";
+import {
+  defineApp,
+  registerApp,
+  unregisterApp,
+  getRegisteredApp,
+  type SafehouseAppHostProps,
+} from "@/lib/core/app-registry";
 import { openApp } from "@/lib/core/app-navigation";
 type LocalApp = { id: string; name: string; html: string; pin: boolean; script: boolean };
 class Catalog extends Dexie {
@@ -13,9 +19,12 @@ class Catalog extends Dexie {
 }
 const db = new Catalog();
 const appId = (id: string) => `feature:html-${id}` as const;
+const pinned = new Set<string>();
 function sync(item: LocalApp) {
+  if (!getRegisteredApp("feature:workshop")) return;
   const id = appId(item.id);
-  if (item.pin)
+  if (item.pin) {
+    pinned.add(id);
     registerApp({
       id,
       label: item.name,
@@ -23,7 +32,10 @@ function sync(item: LocalApp) {
       tone: "#397c84",
       Component: ({ onClose }) => <Frame item={item} close={onClose} />,
     });
-  else unregisterApp(id);
+  } else {
+    pinned.delete(id);
+    unregisterApp(id);
+  }
 }
 function Frame({ item, close }: { item: LocalApp; close: () => void }) {
   const policy = `default-src 'none'; base-uri 'none'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; form-action 'none'; frame-src 'none'; script-src ${item.script ? "'unsafe-inline'" : "'none'"}`;
@@ -204,6 +216,11 @@ export const workshop = defineApp({
   iconPath: mdiWidgetsOutline,
   tone: "#327e83",
   Component: Workshop,
+  dispose: () => {
+    for (const id of pinned) unregisterApp(id);
+    pinned.clear();
+    window.dispatchEvent(new Event("safehouse-apps-changed"));
+  },
   hydrate: async () => {
     for (const app of await db.apps.toArray()) if (app.pin) sync(app);
     window.dispatchEvent(new Event("safehouse-apps-changed"));

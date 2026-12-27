@@ -3,7 +3,7 @@
 // a feature requires only its own folder + 1 registration call instead of editing desktop-shell.tsx.
 
 import type { ComponentType } from "react";
-import { ICONS, PAGE_2_DEFAULT, type IconId } from "@/lib/desktop-config";
+import { ICONS, PAGE_2_DEFAULT, type IconId, type DesktopIconId } from "@/lib/desktop-config";
 import type { AppNavigationParams } from "./app-navigation";
 import {
   registerAppChatContext,
@@ -33,6 +33,9 @@ export interface SafehouseAppManifest {
   iconPath?: string;
   /** Lazy or eager React component rendered inside DesktopShell's AppChunkBoundary */
   Component: ComponentType<SafehouseAppHostProps>;
+  importText?: (title: string, lines: string[]) => Promise<unknown>;
+  dispose?: () => void;
+  ShellOverlay?: ComponentType<{ activeApp: DesktopIconId | null }>;
   /** Optional async storage hydration executed during desktop startup */
   hydrate?: () => Promise<unknown>;
 }
@@ -56,7 +59,9 @@ export function registerApp(manifest: SafehouseAppManifest): void {
 }
 
 export function unregisterApp(id: string): void {
+  const manifest = registry.get(id);
   registry.delete(id);
+  manifest?.dispose?.();
   if(id.startsWith("feature:")){
     delete ICONS[id as IconId];
     const index=PAGE_2_DEFAULT.indexOf(id as IconId);
@@ -90,6 +95,9 @@ export function defineApp(definition: SafehouseAppDefinition): {
         iconPath: definition.iconPath,
         Component: definition.Component,
         hydrate: definition.hydrate,
+        ShellOverlay: definition.ShellOverlay,
+        importText: definition.importText,
+        dispose: definition.dispose,
       });
       if (definition.chatContext) {
         registerAppChatContext({

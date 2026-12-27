@@ -1,8 +1,7 @@
 "use client";
 
-import { memo, useState, useEffect, useRef } from "react";
+import { lazy, Suspense, memo, useState, useEffect, useRef } from "react";
 import { ChatMessageList } from "./chat-message-list";
-import { ChatContactsList } from "./chat-contacts-list";
 import { ChatRoom } from "./chat-room";
 import { UserProfilePanel } from "./user-profile-panel";
 import { MessageCircle, Users, Aperture, UserRound, Star } from "lucide-react";
@@ -16,6 +15,8 @@ import { CHAT_SESSIONS_MERGED_EVENT, type ChatSessionsMergedDetail } from "@/lib
 import "@/styles/chat.css";
 
 type TabKey = "messages" | "contacts" | "favorites" | "feeds" | "me";
+
+const ChatContactsList = lazy(() => import("./chat-contacts-list").then(m => ({ default: m.ChatContactsList })));
 
 export type PhoneChatAppProps = {
     onClose: () => void;
@@ -245,6 +246,7 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
             <div className="chat-main-content relative flex-1 flex flex-col overflow-hidden" {...(activeSession || activeMascot ? { "data-covered-by-room": "" } : {})}>
                 {activeTab === "messages" && <ChatMessageList onCloseApp={onClose} activeSession={activeSession} onSelectSession={(session) => { setActiveMascot(false); setActiveSession(session); }} onSelectMascot={handleSelectMascot} />}
                 {activeTab === "contacts" && (
+                    <Suspense fallback={<div role="status">正在加载联系人…</div>}>
                     <ChatContactsList
                         onCloseApp={onClose}
                         onSelectSession={handleSelectContact}
@@ -261,6 +263,7 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
                             setActiveTab("messages");
                         }}
                     />
+                    </Suspense>
                 )}
                 {activeTab === "favorites" && <FavoritesTab onCloseApp={onClose} />}
                 {activeTab === "feeds" && <div style={{ padding: 24, textAlign: "center", opacity: 0.6 }}>朋友圈模块已移除，等待后续以通用底座重构。</div>}

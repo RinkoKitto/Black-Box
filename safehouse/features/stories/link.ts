@@ -3,7 +3,6 @@ import {
   loadChatSessions,
   persistCloudChatMessage,
   updateMessageMediaData,
-  type ChatMessage,
 } from "@/lib/chat-storage";
 import { loadCharacters } from "@/lib/character-storage";
 import {
@@ -13,7 +12,6 @@ import {
   resolveBinding,
 } from "@/lib/settings-storage";
 import { simpleLLMCall } from "@/lib/api-helpers";
-import { openApp } from "@/lib/core/app-navigation";
 import { archives, create, save, context, transcript, type Story, type Setup } from "./store";
 
 export function profile(actor: string): Setup {
@@ -36,9 +34,9 @@ function sessionFor(session: string, actor?: string) {
     throw Error("请先恢复原来的单人聊天");
   return room;
 }
-export async function acceptInvite(msg: ChatMessage) {
-  const room = sessionFor(msg.sessionId);
-  const live = loadChatMessages(room.id).find((row) => row.id === msg.id);
+export async function acceptInvite(sessionId: string, messageId: string) {
+  const room = sessionFor(sessionId);
+  const live = loadChatMessages(room.id).find((row) => row.id === messageId);
   if (
     !live ||
     live.mediaType !== "meeting_invite" ||
@@ -65,7 +63,8 @@ export async function acceptInvite(msg: ChatMessage) {
     meetingInviteResolvedAt: live.mediaData?.meetingInviteResolvedAt || new Date().toISOString(),
     meetingInviteStorySessionId: id,
   });
-  if (!(await openApp("feature:meet", { story: id }))) throw Error("请从线下打开已保存的见面");
+  window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId } }));
+  return id;
 }
 export function recent(session: string, actor: string) {
   sessionFor(session, actor);
